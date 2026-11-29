@@ -1,0 +1,486 @@
+{
+  "issue": 2,
+  "sendDate": "2026-12-01",
+  "briefs": [
+    {
+      "sector": "Engineering and Technical",
+      "subject": "The Gap Brief: Your most experienced engineers are closer to retirement than you think",
+      "problemIds": [
+        "gp-eng-2"
+      ],
+      "content": {
+        "preheader": "Around 60% of UK telecoms engineers are over 50.",
+        "headline": "Experience is leaving.",
+        "headlineGold": "Who is learning from it?",
+        "intro": "the engineers who know your systems best are the ones nearest to retirement, and the pipeline behind them is thin. Here is one sector's warning and what it means for yours.",
+        "numberValue": "60%",
+        "numberText": "of **UK telecoms engineers are over 50**, according to the Digital Connectivity Forum report published in September 2026.",
+        "stateTitle": "1 Where things stand: an ageing workforce and a thin pipeline",
+        "statePoints": [
+          "Around **60% of UK telecoms engineers** are over 50, and the report estimates a **30,000-person engineering shortfall** over ten years.",
+          "The report sets a graduate pipeline of **14,000 a year** against as many as **200,000 engineers** across parts of the industry expected to leave by 2030, though it says it is unclear how many of those leave for new roles.",
+          "Telecoms is one sector, but the same pattern of **long-serving engineers and few replacements** is one many UK technical employers will recognise."
+        ],
+        "futureTitle": "2 What the best employers do: move the knowledge before the person",
+        "futurePoints": [
+          "They **name a successor for every critical engineer** and start the handover while the expert is still at full strength.",
+          "They **pair experienced engineers with apprentices and graduates** on live work, not only in the classroom.",
+          "They **build links with colleges and apprenticeship routes** so the next cohort already knows their name."
+        ],
+        "gapText": "3 Mind the gap: when an expert retires, their know-how leaves with them. Projects lose their most reliable people, and the team is left working it out from scratch.",
+        "maths": "A **£62,000** senior engineering role left empty for **12 weeks** is ==£14,308== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "How many of your engineers are within five years of retiring?",
+          "Who would take over their work today?",
+          "How many apprentices or graduates have you brought in over the last two years?"
+        ],
+        "checkAsk": "",
+        "myth": "We will worry about retirements when they happen",
+        "reality": "By then the handover window has closed, and the people who could have learned from them have not been hired.",
+        "roleType": "engineers",
+        "sources": "Digital Connectivity Forum, Expanding the Network report, as reported by ISPreview, 2 September 2026 (telecoms sector, UK; the page gives no survey period for the over-50 figure, and the report's own estimate of 200,000 leavers is described there as uncertain). Quick maths is salary only (£62,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "Manufacturing and Industrial",
+      "subject": "The Gap Brief: Night shifts are the hardest roles to fill. Is your rota part of the reason?",
+      "problemIds": [
+        "gp-mfg-2"
+      ],
+      "content": {
+        "preheader": "Rotas built around the machine can put candidates off.",
+        "headline": "People work the shift.",
+        "headlineGold": "Does the shift work for them?",
+        "intro": "night and weekend vacancies stay open longest, and the rota is often the reason a good candidate says no. Here is how the best manufacturers are handling it.",
+        "numberValue": "Rotas",
+        "numberText": "are where many production vacancies are won or lost.",
+        "stateTitle": "1 Where things stand: the shift pattern is part of the offer",
+        "statePoints": [
+          "Night, weekend and rotating shifts are **the hardest to fill**, and the advert often hides the pattern until late.",
+          "Existing staff then **cover the gaps with overtime**, which pushes up fatigue and, in time, leavers.",
+          "Candidates compare **pattern, notice and premium** side by side across employers, not pay alone."
+        ],
+        "futureTitle": "2 What the best employers do: design the rota around people as well as machines",
+        "futurePoints": [
+          "They **show the full shift pattern and any premium** in the advert, so nobody is surprised at interview.",
+          "They **review rotas at least yearly** and ask leavers what they thought of them.",
+          "They **offer notice of changes and some choice** over swaps, because predictability keeps good operatives."
+        ],
+        "gapText": "3 Mind the gap: a night shift that never fills leaves the day team stretched and the line at risk. The cost shows up as overtime, errors and the next resignation.",
+        "maths": "A **£29,000** production role left empty for **8 weeks** is ==£4,462== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "Which shifts are hardest to fill?",
+          "Have you reviewed shift patterns in the last year?",
+          "What do leavers say about them?"
+        ],
+        "checkAsk": "",
+        "myth": "Shift work is just part of the job",
+        "reality": "Candidates compare rotas across employers, so a pattern designed around the machine loses people to one designed around them.",
+        "roleType": "production operatives",
+        "sources": "No current UK figure for manufacturing shift patterns could be verified for this brief (the latest Make UK shift premium analysis found is from May 2024), so it uses a qualitative, number-free angle. Quick maths is salary only (£29,000 divided by 52, multiplied by 8 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "Procurement and Supply Chain",
+      "subject": "The Gap Brief: When a supplier fails, it takes 25 days to replace them",
+      "problemIds": [
+        "gp-proc-2"
+      ],
+      "content": {
+        "preheader": "Most firms are reacting to supplier failure, not preventing it.",
+        "headline": "A supplier will fail.",
+        "headlineGold": "Is anyone ready?",
+        "intro": "most organisations have already seen a critical supplier fail, and replacing one takes weeks. The buyers who plan for that are rare. Here is what the research shows.",
+        "numberValue": "25 days",
+        "numberText": "the average time organisations take to **identify and onboard a replacement supplier**, in an Ivalua survey of 800 procurement leaders across the UK, US, Germany and France.",
+        "stateTitle": "1 Where things stand: failures are common, resilience is thin",
+        "statePoints": [
+          "**70% of organisations** had between one and five critical suppliers fail in the past 12 months.",
+          "During those **25 days**, 74% are exposed to shortages or significant operational disruption, and **57% admit they are reacting rather than preventing**.",
+          "**45% have no single, trusted view** of supplier risk across the business (survey covers the UK, US, Germany and France together; the UK-only results are not published)."
+        ],
+        "futureTitle": "2 What the best employers do: measure risk, not just unit price",
+        "futurePoints": [
+          "They **map single-source inputs** and agree a second route before a failure forces one.",
+          "They **measure buyers on resilience** alongside savings, so risk is part of the job.",
+          "They **stress-test the supply base** on a schedule and act on what it shows."
+        ],
+        "gapText": "3 Mind the gap: a single-source supplier that fails means stock-outs, price spikes and emergency buying. The cost lands on whoever has no plan and no spare buyer.",
+        "maths": "A **£55,000** buyer role left empty for **12 weeks** is ==£12,692== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "Which of your inputs has a single supplier?",
+          "How quickly could you switch?",
+          "When did you last stress-test the supply base?"
+        ],
+        "checkAsk": "",
+        "myth": "Buyers should be judged on unit price",
+        "reality": "Judged only on price, buyers choose single sources, and resilience is the first thing lost.",
+        "roleType": "buyers",
+        "sources": "Ivalua supplier risk survey conducted by Sapio Research, March 2026 (800 supply chain and procurement decision-makers, 200 in each of the UK, US, Germany and France; figures are pooled, not UK-only; vendor-commissioned), as published on Supply Chain Dive, 30 July 2026. Quick maths is salary only (£55,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "Sales and Business Development",
+      "subject": "The Gap Brief: Why your sales hires leave, and what they take with them",
+      "problemIds": [
+        "gp-sales-2"
+      ],
+      "content": {
+        "preheader": "Unclear territory and commission is the quiet reason sellers go.",
+        "headline": "Sellers leave quickly.",
+        "headlineGold": "Their accounts go too.",
+        "intro": "when a seller moves on within a couple of years, pipeline and client relationships often move with them. The cause is usually set at offer stage. Here is what to look at.",
+        "numberValue": "Day one",
+        "numberText": "is when the commission and territory conversation needs to be clear.",
+        "stateTitle": "1 Where things stand: the exit usually starts at offer",
+        "statePoints": [
+          "Sellers who find **territory, targets or commission unclear or unfair** begin looking within months.",
+          "When they leave, **client relationships and live pipeline go with them** unless the account is documented.",
+          "Replacing them means **another ramp-up**, so the cost of one exit repeats."
+        ],
+        "futureTitle": "2 What the best employers do: make the deal clear before the start date",
+        "futurePoints": [
+          "They **explain commission with a worked example** at offer stage, not after joining.",
+          "They **define territory and handover rules** so accounts stay with the business.",
+          "They **review targets against the real market** so they feel fair, not punitive."
+        ],
+        "gapText": "3 Mind the gap: every exit leaves a cold territory and a client who has to be won over again. A rival can reach your accounts while the seat is empty.",
+        "maths": "A **£60,000** sales role (basic salary only) left empty for **12 weeks** is ==£13,846== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "How long does a seller typically stay?",
+          "What happens to their accounts when they leave?",
+          "How is commission explained at offer stage?"
+        ],
+        "checkAsk": "",
+        "myth": "Good sellers will work out the commission for themselves",
+        "reality": "Unclear terms are one of the main reasons sellers go, and the accounts walk out with them.",
+        "roleType": "sales professionals",
+        "sources": "No current UK figure for sales staff turnover could be verified (the Warwick Business School State of Sales 2026 survey results were not yet published), so this brief uses a qualitative, number-free angle. Quick maths is salary only (£60,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "Accountancy and Finance",
+      "subject": "The Gap Brief: What happens to your month end if one person is off?",
+      "problemIds": [
+        "gp-fin-2"
+      ],
+      "content": {
+        "preheader": "One or two people holding all the knowledge is a risk.",
+        "headline": "Month end shouldn't depend",
+        "headlineGold": "on one person.",
+        "intro": "many finance teams rely on a person or two who hold all the knowledge. The first holiday, illness or resignation shows how much. Here is how to find out before it does.",
+        "numberValue": "1 or 2",
+        "numberText": "people often hold the knowledge of the close, payroll and key reports.",
+        "stateTitle": "1 Where things stand: knowledge held in heads, not in process",
+        "statePoints": [
+          "Processes are **undocumented** and cross-training is rare, so cover is a hope rather than a plan.",
+          "A **holiday, illness or resignation** can stop reporting for days.",
+          "The people holding everything are also the ones **most likely to be approached** by other employers."
+        ],
+        "futureTitle": "2 What the best employers do: make the close repeatable",
+        "futurePoints": [
+          "They **document month end** so a competent colleague could run it from the notes.",
+          "They **cross-train on payroll and the close** and test the cover before it is needed.",
+          "They **keep a named backup** for each critical finance task."
+        ],
+        "gapText": "3 Mind the gap: if the one person who knows the close is unavailable, reporting, payroll and audit prep all wait. Interim cover is the costly fallback.",
+        "maths": "A **£52,000** finance role left empty for **10 weeks** is ==£10,000== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "What would break if your finance manager left?",
+          "Is month end documented?",
+          "Who can cover payroll?"
+        ],
+        "checkAsk": "",
+        "myth": "Our finance team is fine, they just know what to do",
+        "reality": "If the knowledge is only in two heads, one absence stops reporting.",
+        "roleType": "finance professionals",
+        "sources": "No current UK figure for finance key-person dependency could be verified (the Crowe self-assessment page found contains no statistics), so this brief uses a qualitative, number-free angle. Quick maths is salary only (£52,000 divided by 52, multiplied by 10 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "IT and Technology",
+      "subject": "The Gap Brief: Your IT team is firefighting. What is not getting done?",
+      "problemIds": [
+        "gp-it-2"
+      ],
+      "content": {
+        "preheader": "More than half of UK IT staff are pulled away by routine problems.",
+        "headline": "IT is stuck firefighting.",
+        "headlineGold": "What is waiting behind it?",
+        "intro": "when IT support is reactive and stretched, patching, projects and security wait. A recent UK survey shows how common that is. Here is the picture.",
+        "numberValue": "53%",
+        "numberText": "of UK IT workers said they are **regularly called upon to troubleshoot minor issues**, in a TOPdesk survey of 1,000 IT workers.",
+        "stateTitle": "1 Where things stand: routine problems crowd out the rest",
+        "statePoints": [
+          "**53%** are regularly called on to fix minor issues, which takes time from planned work.",
+          "**43%** said their department lacks the resources to tackle disruptions effectively.",
+          "Only **36%** have automation on service desk tickets, so much of the routine load is still manual."
+        ],
+        "futureTitle": "2 What the best employers do: protect the time for the work that matters",
+        "futurePoints": [
+          "They **size the team to the number of users and systems**, not to last year's headcount.",
+          "They **automate the routine tickets** so people spend time on fixes that count.",
+          "They **track what is not getting done**, such as patching and projects, and treat it as a cost."
+        ],
+        "gapText": "3 Mind the gap: unpatched systems, downtime and frustrated staff are the price of a team too small for its workload. Cover for the next resignation is rarely ready.",
+        "maths": "A **£45,000** IT support role left empty for **8 weeks** is ==£6,923== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "How many tickets are open right now?",
+          "How long does a typical fix take?",
+          "What is not getting done because of firefighting?"
+        ],
+        "checkAsk": "",
+        "myth": "A busy IT team means a productive one",
+        "reality": "A team that is always firefighting is not getting to patching, projects or security.",
+        "roleType": "IT professionals",
+        "sources": "TOPdesk survey of 1,000 UK IT workers, as reported by Compare the Cloud, 7 April 2026 (older than two months, but the most recent UK figure verified; fieldwork dates not stated). Quick maths is salary only (£45,000 divided by 52, multiplied by 8 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "Construction and Infrastructure",
+      "subject": "The Gap Brief: Late bids and mispriced jobs start with a shortage of estimators",
+      "problemIds": [
+        "gp-con-2"
+      ],
+      "content": {
+        "preheader": "Estimating capacity decides which work you can win.",
+        "headline": "A bid you can't price",
+        "headlineGold": "is a bid you can't win.",
+        "intro": "estimators and quantity surveyors are scarce, and the cost shows up as late tenders and thin margins. Here is what the latest industry survey says about labour in the sector.",
+        "numberValue": "36%",
+        "numberText": "of surveyors in the RICS UK Construction Monitor for Q3 2026 said **shortages of labour were a factor limiting activity**, unchanged on the previous quarter.",
+        "stateTitle": "1 Where things stand: labour is still holding the sector back",
+        "statePoints": [
+          "The RICS Q3 2026 monitor reports labour shortages as a limit on activity for **36% of respondents**, unchanged on Q2.",
+          "That is a general labour figure, not one for estimators alone, but **the same shortage reaches estimating and quantity surveying**.",
+          "Many estimating teams are **ageing**, and few new entrants are coming through."
+        ],
+        "futureTitle": "2 What the best employers do: protect bid capacity",
+        "futurePoints": [
+          "They **track bids passed on for lack of capacity**, so the cost of the shortage is visible.",
+          "They **develop younger estimators alongside seniors** rather than relying on a few veterans.",
+          "They **hire ahead of the tender calendar**, not after the work is already in."
+        ],
+        "gapText": "3 Mind the gap: bids that go late or out at the wrong price lose work or margin. A short estimating team can hold back the whole order book.",
+        "maths": "A **£58,000** estimating role left empty for **12 weeks** is ==£13,385== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "How many bids did you pass on for lack of capacity?",
+          "How old is your estimating team?",
+          "Who is being developed?"
+        ],
+        "checkAsk": "",
+        "myth": "Estimators are easy to find when the market is slow",
+        "reality": "Capacity is thin even in a slow market, and the few good estimators are already in post.",
+        "roleType": "estimators and quantity surveyors",
+        "sources": "RICS UK Construction Monitor, Q3 2026 (884 chartered surveyor responses per the report; labour shortage figure is general, not specific to estimators or quantity surveyors; publication date not stated in the report, headline readings cover Great Britain). Quick maths is salary only (£58,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "Health and Social Care",
+      "subject": "The Gap Brief: The RCN says the nurse shortfall is 55,000, more than double the vacancy count",
+      "problemIds": [
+        "gp-health-2"
+      ],
+      "content": {
+        "preheader": "The real nurse shortage may be far larger than the vacancy figure.",
+        "headline": "The vacancy count understates it.",
+        "headlineGold": "Is your cover plan realistic?",
+        "intro": "registered nurses and senior carers are in short supply, and official vacancy numbers may not show the whole gap. Here is the latest analysis.",
+        "numberValue": "55,000",
+        "numberText": "the estimated **shortage of registered nurses in the NHS in England** needed to deliver care safely, according to RCN analysis published in September 2026.",
+        "stateTitle": "1 Where things stand: more than double the official vacancies",
+        "statePoints": [
+          "The RCN estimates a shortage of about **55,000 registered nurses** in England, against **23,046 official NHS vacancies** in August 2026.",
+          "Nurse numbers grew by **1%** in the last year, while the RCN says an increase of **2.5% to 5.7%** is needed.",
+          "That pressure falls on employers across health and social care, which compete for the same registered staff."
+        ],
+        "futureTitle": "2 What the best employers do: compete on the whole role",
+        "futurePoints": [
+          "They **benchmark pay locally** and make sure it reflects the responsibility of registered and senior posts.",
+          "They **show progression and rota flexibility** from the first advert.",
+          "They **track agency spend per post** so the cost of an empty seat is visible."
+        ],
+        "gapText": "3 Mind the gap: every registered post left open means reduced capacity, agency spend and strain on the staff who remain. That strain is the next resignation.",
+        "maths": "A **£38,000** registered clinical role left empty for **8 weeks** is ==£5,846== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "How many registered posts are open?",
+          "What do you spend on agency cover?",
+          "How does your pay compare locally?"
+        ],
+        "checkAsk": "",
+        "myth": "If vacancies are falling, nurses are easy to find",
+        "reality": "The RCN's estimate of the shortfall is more than double the official vacancy count.",
+        "roleType": "registered nurses and senior carers",
+        "sources": "Royal College of Nursing, UK nurse shortage far worse than first thought, 22 September 2026 (England only; vacancy count of 23,046 for August 2026; the 55,000 estimate has no stated reference period in the article). Quick maths is salary only (£38,000 divided by 52, multiplied by 8 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "AI and Emerging Technologies",
+      "subject": "The Gap Brief: Who owns AI in your business?",
+      "problemIds": [
+        "gp-ai-2"
+      ],
+      "content": {
+        "preheader": "Governance is the top barrier holding UK AI pilots back.",
+        "headline": "AI needs an owner.",
+        "headlineGold": "Who is yours?",
+        "intro": "most firms want AI and many have started pilots, but pilots only reach daily use when someone owns the result. Here is what UK decision-makers report.",
+        "numberValue": "37%",
+        "numberText": "of UK businesses name **governance and compliance** as the biggest barrier to moving AI beyond the pilot stage, in a Turbotic survey of more than 1,000 senior decision-makers.",
+        "stateTitle": "1 Where things stand: pilots stall without a clear owner",
+        "statePoints": [
+          "Governance and compliance is the most cited barrier at **37%**, ahead of a lack of internal AI skills and poor data quality at **34% each**.",
+          "Only **26%** said their organisation defines how success will be measured before every AI pilot begins.",
+          "The research does not measure ownership directly, but a pilot with **no named owner and no success measure** has little to hold it to account."
+        ],
+        "futureTitle": "2 What the best employers do: treat AI as a business capability",
+        "futurePoints": [
+          "They **name one accountable owner** for AI, with a seat in business decisions, not just IT.",
+          "They **define the result before the pilot** and check it at set dates.",
+          "They **hire for the business outcome** as well as the technical skill."
+        ],
+        "gapText": "3 Mind the gap: pilots stall, tools go unused and spend continues without a result. Without an owner the next pilot meets the same fate.",
+        "maths": "A **£70,000** AI role left empty for **10 weeks** is ==£13,462== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "Who owns AI in your business?",
+          "How many pilots reached daily use?",
+          "What result do you want in a year?"
+        ],
+        "checkAsk": "",
+        "myth": "AI is an IT project",
+        "reality": "Pilots stall when no one owns the business result, whatever the technology.",
+        "roleType": "AI specialists",
+        "sources": "Turbotic research of more than 1,000 UK senior decision-makers, as reported by European Business Magazine, 29 September 2026 (the survey does not report an ownership figure; 37% is governance and compliance as a barrier). Quick maths is salary only (£70,000 divided by 52, multiplied by 10 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "HR and People Management",
+      "subject": "The Gap Brief: HR is busy with admin. Who is doing the strategy?",
+      "problemIds": [
+        "gp-hr-2"
+      ],
+      "content": {
+        "preheader": "When HR is stretched, the strategic work waits.",
+        "headline": "HR is stretched thin.",
+        "headlineGold": "Where is the strategy?",
+        "intro": "HR teams are asked to advise, hire and run admin in one week, and the strategic project is the one that slips.",
+        "numberValue": "Admin",
+        "numberText": "is where much HR time goes, and where strategic work gets squeezed out.",
+        "stateTitle": "1 Where things stand: advice, hiring and admin in one role",
+        "statePoints": [
+          "HR is often staffed for **administration**, and strategy is squeezed into what is left.",
+          "Line managers lean on HR for **advice and hiring** as well, so the day fills before planning starts.",
+          "The project that would help most, such as **workforce planning or retention**, is the one that stalls."
+        ],
+        "futureTitle": "2 What the best employers do: give HR room to lead",
+        "futurePoints": [
+          "They **separate admin from advice** and automate or share what does not need an HR specialist.",
+          "They **protect time** for a small number of strategic projects with a named sponsor.",
+          "They **support HR with the right level of cover** for hiring peaks."
+        ],
+        "gapText": "3 Mind the gap: the strategic project never starts and the same problems return each quarter. A single resignation in a small HR team can stall the lot.",
+        "maths": "A **£48,000** HR role left empty for **10 weeks** is ==£9,231== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "What share of your week is admin?",
+          "What strategic project is stuck?",
+          "Who supports you?"
+        ],
+        "checkAsk": "",
+        "myth": "HR can do strategy alongside the admin",
+        "reality": "Without protected time the admin wins every week, and the strategic project never starts.",
+        "roleType": "HR professionals",
+        "sources": "No current UK figure for HR workload could be verified (the HiBob HR Health Check found is from November 2025 and gives no admin share; the CIPD HR pulse page carries no workload figures), so this brief uses a qualitative, number-free angle. Quick maths is salary only (£48,000 divided by 52, multiplied by 10 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "Corporate and Executive",
+      "subject": "The Gap Brief: If a director left tomorrow, who steps up?",
+      "problemIds": [
+        "gp-exec-2"
+      ],
+      "content": {
+        "preheader": "Succession for senior roles is often discussed and rarely reviewed.",
+        "headline": "Succession is discussed.",
+        "headlineGold": "Is it planned?",
+        "intro": "most boards agree succession matters, but few review it in writing. If a senior leader left tomorrow, the gap would show immediately. Here is how to test yours.",
+        "numberValue": "Named",
+        "numberText": "successors are what separate a plan from a conversation.",
+        "stateTitle": "1 Where things stand: succession is informal",
+        "statePoints": [
+          "Succession is often **discussed informally** and never reviewed, so the list of ready successors is out of date.",
+          "A sudden departure then leaves a gap with **no ready internal option**.",
+          "Boards that have to search from scratch are **competing for leaders who are rarely looking**."
+        ],
+        "futureTitle": "2 What the best employers do: review succession on a schedule",
+        "futurePoints": [
+          "They **name a successor and an emergency cover** for each senior post and review both yearly.",
+          "They **develop internal candidates** and test them on real responsibility.",
+          "They **know the external market** so they can compare an internal option against the best available."
+        ],
+        "gapText": "3 Mind the gap: a sudden exit stalls strategy and puts interim cover in place at a premium. A rushed appointment costs far more than preparation.",
+        "maths": "A **£150,000** senior role left empty for **20 weeks** is ==£57,692== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "Who is the successor to each senior post?",
+          "When did you last review?",
+          "What would you do tomorrow if one of them left?"
+        ],
+        "checkAsk": "",
+        "myth": "We would sort it out if it happened",
+        "reality": "A search that starts after the exit starts with no brief, no shortlist and the business waiting.",
+        "roleType": "senior leaders",
+        "sources": "No current UK figure for executive succession could be verified (the only figure found, from HR Recruit via HRreview in April 2026, gave no sample size and is older than two months), so this brief uses a qualitative, number-free angle. Quick maths is salary only (£150,000 divided by 52, multiplied by 20 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    },
+    {
+      "sector": "Driving and Logistics",
+      "subject": "The Gap Brief: 30,000 fewer HGV drivers in a year, and only 4% are under 25",
+      "problemIds": [
+        "gp-log-2"
+      ],
+      "content": {
+        "preheader": "UK HGV driver numbers fell from 313,000 to 283,000.",
+        "headline": "The driver base is ageing.",
+        "headlineGold": "Who replaces them?",
+        "intro": "the UK has lost around 30,000 HGV drivers in a year and the people left are getting older. Here is what that means for your costs and your cover.",
+        "numberValue": "61.6%",
+        "numberText": "of UK HGV drivers are **aged 45 or over**, and only 4.2% are aged 16 to 24, according to the Logistics UK Employment and Skills Report 2026.",
+        "stateTitle": "1 Where things stand: fewer drivers, and older ones",
+        "statePoints": [
+          "The number of UK HGV drivers fell from **313,000 to 283,000** within a year, according to Logistics UK.",
+          "The average driver is **48.1 years old**, and **21.1% are 60 or older**.",
+          "Only **4.2% are aged 16 to 24**, against 11.7% of the working-age population."
+        ],
+        "futureTitle": "2 What the best employers do: recruit the next generation now",
+        "futurePoints": [
+          "They **offer clear routes** from LGV training to a first full role.",
+          "They **make shift patterns and pay clear** in the advert.",
+          "They **plan for retirements** rather than waiting for the last-minute resignation."
+        ],
+        "gapText": "3 Mind the gap: a smaller, older driver pool pushes wages and agency rates up and can mean refused contracts. Each retirement widens the gap.",
+        "maths": "A **£38,000** driver role left empty for **8 weeks** is ==£5,846== of salary value that is not at work for you.",
+        "checkTitle": "How wide is your gap?",
+        "questions": [
+          "How many drivers are you short?",
+          "What do you pay for agency cover?",
+          "How old is your driver base?"
+        ],
+        "checkAsk": "",
+        "myth": "Drivers will keep coming through the usual routes",
+        "reality": "With 4.2% of drivers aged 16 to 24, the usual routes are not replacing those retiring.",
+        "roleType": "drivers",
+        "sources": "Logistics UK Employment and Skills Report 2026, as reported by trans.info, 9 October 2026 (UK; sample size not stated). Quick maths is salary only (£38,000 divided by 52, multiplied by 8 weeks; illustrative salary, no on-costs, agency or other costs)."
+      }
+    }
+  ]
+}
