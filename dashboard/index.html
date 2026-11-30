@@ -1513,16 +1513,18 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
         <h2>KPI Reporting</h2>
         <button id="addKPIBtn" onclick="openAddKPIModal()">+ Add Target</button>
       </div>
-      <div id="kpiContent" style="flex:1;overflow-y:auto;padding:18px 24px;">
+      <!-- Page build 75: KPI Reporting split into tabs (k75 functions). Every block in kpiContent carries data-ktab. -->
+      <div id="k75Tabs" role="tablist"></div>
+      <div id="kpiContent" data-ktab-active="overview" style="flex:1;overflow-y:auto;padding:18px 24px;">
         <!-- Build 62: the owner's view (Ella sees her own activity only). Filled by k62Load(). -->
         <div id="k62Owner" style="margin-bottom:32px;"></div>
-        <div id="p64Payroll" style="margin-bottom:32px;"></div>
-        <div id="p65Reports" style="margin-bottom:32px;"></div>
-        <div id="p66Mail" style="margin-bottom:32px;"></div>
-        <div id="p67Targets" style="margin-bottom:32px;"></div>
+        <div id="p64Payroll" data-ktab="payroll" style="margin-bottom:32px;"></div>
+        <div id="p65Reports" data-ktab="reports" style="margin-bottom:32px;"></div>
+        <div id="p66Mail" data-ktab="settings" style="margin-bottom:32px;"></div>
+        <div id="p67Targets" data-ktab="targets" style="margin-bottom:32px;"></div>
         
         <!-- KPI Targets Section -->
-        <div style="margin-bottom:32px;">
+        <div data-ktab="targets" style="margin-bottom:32px;">
           <h3 style="font-size:16px;color:var(--dark);margin-bottom:14px;font-weight:500;">Quarterly Targets</h3>
           <div style="background:var(--white);border:1px solid var(--border);border-radius:2px;overflow:hidden;">
             <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr 1fr auto;gap:0;background:var(--lightbg);border-bottom:1px solid var(--border);">
@@ -1539,7 +1541,7 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
         </div>
 
         <!-- Progress Metrics Section -->
-        <div style="margin-bottom:32px;">
+        <div data-ktab="targets" style="margin-bottom:32px;">
           <h3 style="font-size:16px;color:var(--dark);margin-bottom:14px;font-weight:500;">This Quarter - Progress</h3>
           <div id="progressMetricsContainer" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(280px, 1fr));gap:16px;">
             <div style="background:var(--white);border:1px solid var(--border);border-radius:2px;padding:16px;">
@@ -1562,14 +1564,14 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
 
         <!-- Business Health Dashboard (Dan Only) -->
         <div id="businessHealthSection" style="display:none;">
-          <details id="k62OldHealth"><summary>Payroll, team and cost inputs</summary>
-          <div class="note-line" style="margin:-6px 0 14px;">The figures above are worked out from what is entered here: team members and pay, other overheads, extra advertising and the payroll email. The bank balance box stays until the Starling feed replaces it in build 63.</div>
-          
           <!-- Backup status -->
-          <div id="backupBar" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:18px;background:#fff;border:1px solid var(--border);border-left:3px solid var(--gold);border-radius:2px;">
+          <div id="backupBar" data-ktab="settings" style="display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;padding:12px 16px;margin-bottom:18px;background:#fff;border:1px solid var(--border);border-left:3px solid var(--gold);border-radius:2px;">
             <div id="backupStatusText" style="font-size:13px;color:var(--grey);">Checking backups...</div>
             <button id="backupNowBtn" onclick="runBackupNow()" style="padding:8px 16px;background:var(--gold);border:none;color:var(--dark);border-radius:2px;cursor:pointer;font-size:12.5px;font-weight:600;white-space:nowrap;">Back up now</button>
           </div>
+          <details id="k62OldHealth" data-ktab="finance"><summary>Payroll, team and cost inputs</summary>
+          <div class="note-line" style="margin:-6px 0 14px;">The figures above are worked out from what is entered here: team members and pay, other overheads, extra advertising and the payroll email. The bank balance box stays until the Starling feed replaces it in build 63.</div>
+          
 
           <!-- Controls -->
           <div style="display:flex;gap:16px;margin-bottom:20px;align-items:flex-end;flex-wrap:wrap;">
@@ -1690,13 +1692,15 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
           </div>
           <div id="clientPerformanceEmpty" style="text-align:center;padding:20px;color:#999;font-size:13px;display:none;">No client data yet</div>
           </details>
+          <div data-ktab="targets">
           <h3 style="font-size:16px;color:var(--dark);margin:28px 0 6px;font-weight:500;">Previous Quarters - Target vs Actual</h3>
           <div style="font-size:12px;color:#999;margin-bottom:12px;">Team targets against what actually happened, so you can set the next quarter from real numbers. Fill speed counts days from role opened to offer.</div>
           <div id="quarterHistoryBody" style="background:#fff;border:1px solid var(--border);border-radius:2px;overflow-x:auto;"><div style="padding:16px;font-size:13px;color:#999;">Loading...</div></div>
+          </div>
         </div>
 
         <!-- Weekly Cold Call Report (Dan Only) -->
-        <div id="weeklyCallReportSection" style="display:none;margin-top:32px;">
+        <div id="weeklyCallReportSection" data-ktab="team" style="display:none;margin-top:32px;">
           <h3 style="font-size:16px;color:var(--dark);margin-bottom:14px;font-weight:500;">Cold Call - Weekly Report</h3>
           <div style="display:grid;grid-template-columns:repeat(auto-fit, minmax(200px, 1fr));gap:12px;margin-bottom:20px;">
             <div style="background:var(--white);border:1px solid var(--border);border-radius:2px;padding:14px;">
@@ -1729,7 +1733,7 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
         </div>
 
         <!-- Lead Clients Cold Call Tracking (Ella's KPI) -->
-        <div id="ellaLeadClientsSection" style="margin-top:32px;">
+        <div id="ellaLeadClientsSection" data-ktab="team" style="margin-top:32px;">
           <h3 style="font-size:16px;color:var(--dark);margin-bottom:14px;font-weight:500;">Lead Clients - Cold Call Tracking</h3>
           <p style="font-size:13px;color:#999;margin-bottom:12px;">Track contact attempts and schedule follow-ups for potential clients</p>
           <div style="background:var(--white);border:1px solid var(--border);border-radius:2px;overflow:hidden;">
@@ -3991,7 +3995,7 @@ function switchTab(tab){
   if(tab === 'clients') loadClients();
   if(tab === 'invoices') loadInvoices();
   if(tab === 'tasks') loadTasks('active');
-  if(tab === 'kpi'){ loadKPITargets(); if(typeof k62Load === 'function') k62Load(); }
+  if(tab === 'kpi'){ if(typeof k75Init === 'function') k75Init(); loadKPITargets(); if(typeof k62Load === 'function') k62Load(); }
   if(tab === 'coldCalls') loadColdCalls();
 }
 
@@ -14774,7 +14778,7 @@ function renderPayrollTools(){
       <button onclick="savePaySettings()" style="padding:8px 14px;background:none;border:1px solid var(--border);border-radius:2px;cursor:pointer;font-size:12px;">Save settings</button>
     </div>
     <div class="note-line" style="margin-top:6px;">Employer NI only applies to people marked "Not exempt" under Pension and NI on the team list. 2026/27 rate and threshold are 15% and £5,000 a year.</div>
-    <div class="note-line" style="margin-top:6px;">Commission is included once the client has paid on or before the cut-off day (if no cut-off is set, up to the pay date). Anything paid later moves to the next month. The pay date, the payroll pack and the payroll email itself are in the Payroll panel at the top of KPI Reporting (build 64).</div>`;
+    <div class="note-line" style="margin-top:6px;">Commission is included once the client has paid on or before the cut-off day (if no cut-off is set, up to the pay date). Anything paid later moves to the next month. The pay date, the payroll pack and the payroll email itself are on the Payroll tab of KPI Reporting.</div>`;
 }
 /* ---------- Build 64: payroll control (Daniel Brown only; the server refuses everyone else) ---------- */
 var P64 = {status: null, at: 0, pack: null, month: '', loading: false};
@@ -14800,7 +14804,7 @@ async function p64RenderBanner(force){
     '<div><strong>' + (over ? 'Payroll overdue' : today ? 'Payroll due today' : 'Payroll coming up') + '</strong><div>' + esc(b.text) + '</div></div>' +
     '<div style="display:flex;gap:8px;flex-wrap:wrap;"><button class="p64-btn gold" onclick="p64OpenEmail(true)">Open payroll email</button><button class="p64-btn" onclick="p64GoPanel()">Payroll pack</button></div></div>';
 }
-function p64GoPanel(){ switchTab('kpi'); setTimeout(function(){ var el = document.getElementById('p64Payroll'); if(el) el.scrollIntoView({behavior: 'smooth', block: 'start'}); }, 600); }
+function p64GoPanel(){ K75.tab = 'payroll'; K75.ready = true; k75Save(); switchTab('kpi'); }
 
 // KPI Reporting: the payroll panel
 async function p64Load(month){
@@ -18066,7 +18070,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '25 Nov 2026 - build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))';
+var PAGE_BUILD = '30 Nov 2026 - build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -22312,7 +22316,7 @@ async function c47ActivityRender(){
   const view = document.getElementById('kpiReportingView'); if(!view) return;
   let sec = document.getElementById('c47ActivitySection');
   if(!sec){
-    sec = document.createElement('div'); sec.id = 'c47ActivitySection'; sec.style.marginTop = '32px';
+    sec = document.createElement('div'); sec.id = 'c47ActivitySection'; sec.setAttribute('data-ktab', 'team'); sec.style.marginTop = '32px';
     const anchor = document.getElementById('weeklyCallReportSection');
     if(anchor && anchor.parentNode) anchor.parentNode.insertBefore(sec, anchor); else (view.querySelector('.view-body') || view).appendChild(sec);
   }
@@ -23115,6 +23119,21 @@ function rtDelete(id, category, recordId){
 
 <style>
   /* Build 62: KPI owner view */
+  /* page build 75: KPI Reporting tabs */
+  #k75Tabs{display:flex;gap:2px;padding:0 24px;border-bottom:1px solid var(--border);background:#fff;overflow-x:auto;flex-shrink:0;}
+  #k75Tabs .k75-tab{position:relative;padding:11px 16px 10px;background:none;border:0;border-bottom:3px solid transparent;cursor:pointer;font-family:inherit;font-size:13px;color:#666;white-space:nowrap;}
+  #k75Tabs .k75-tab:hover{color:var(--dark);}
+  #k75Tabs .k75-tab.on{color:var(--dark);font-weight:600;border-bottom-color:var(--gold);}
+  #k75Tabs .k75-dot{display:none;position:absolute;top:8px;right:5px;width:8px;height:8px;border-radius:50%;}
+  #k75Tabs .k75-dot.red{display:block;background:#B3372B;} #k75Tabs .k75-dot.amber{display:block;background:#c9703f;}
+  #kpiContent[data-ktab-active="overview"] [data-ktab]:not([data-ktab="overview"]),
+  #kpiContent[data-ktab-active="targets"] [data-ktab]:not([data-ktab="targets"]),
+  #kpiContent[data-ktab-active="team"] [data-ktab]:not([data-ktab="team"]),
+  #kpiContent[data-ktab-active="finance"] [data-ktab]:not([data-ktab="finance"]),
+  #kpiContent[data-ktab-active="payroll"] [data-ktab]:not([data-ktab="payroll"]),
+  #kpiContent[data-ktab-active="reports"] [data-ktab]:not([data-ktab="reports"]),
+  #kpiContent[data-ktab-active="settings"] [data-ktab]:not([data-ktab="settings"]){display:none !important;}
+  #kpiContent [data-ktab] > .k62-h:first-child{margin-top:0;}
   #k62Owner .k62-h{font-size:16px;color:var(--dark);margin:26px 0 12px;font-weight:500;display:flex;align-items:baseline;gap:10px;flex-wrap:wrap;}
   #k62Owner .k62-h:first-child{margin-top:0;}
   #k62Owner .k62-h small{font-size:11.5px;color:#999;font-weight:400;}
@@ -23320,6 +23339,64 @@ async function p65Pdf(id){
 </script>
 <script>
 /* ============================================================
+   Page build 75: KPI Reporting tabs.
+   Every block in #kpiContent carries data-ktab (overview, targets, team, finance, payroll, reports, settings).
+   CSS shows only the blocks of the active tab. Ella sees Overview, Targets and Team and activity only.
+   The payroll, reports, mailbox sync and targets panels load the first time their tab is opened.
+   ============================================================ */
+var K75 = {tab: 'overview', loaded: {}, ready: false};
+var K75_TABS = [
+  {key: 'overview', label: 'Overview', owner: false},
+  {key: 'targets', label: 'Targets', owner: false},
+  {key: 'team', label: 'Team and activity', owner: false},
+  {key: 'finance', label: 'Finance', owner: true},
+  {key: 'payroll', label: 'Payroll', owner: true},
+  {key: 'reports', label: 'Reports', owner: true},
+  {key: 'settings', label: 'Settings', owner: true}
+];
+var K75_LOADERS = {payroll: 'p64Load', reports: 'p65Load', settings: 'p66Load', targets: 'p67Load'};
+function k75IsOwner(){ return !!(signedInUser && signedInUser.admin); } // same rule as the owner view (k62Render); each panel still checks its own access
+function k75Allowed(){ var own = k75IsOwner(); return K75_TABS.filter(function(t){ return own || !t.owner; }); }
+function k75Save(){ try{ localStorage.setItem('l2h_kpi_tab', K75.tab); }catch(e){} }
+function k75Init(){
+  if(!K75.ready){ try{ var t = localStorage.getItem('l2h_kpi_tab'); if(t) K75.tab = t; }catch(e){} K75.ready = true; }
+  if(!k75Allowed().some(function(t){ return t.key === K75.tab; })) K75.tab = 'overview';
+  k75RenderBar();
+  k75Apply();
+  k75LoadTab(K75.tab);
+}
+function k75RenderBar(){
+  var bar = document.getElementById('k75Tabs'); if(!bar) return;
+  bar.innerHTML = k75Allowed().map(function(t){
+    return '<button type="button" role="tab" class="k75-tab' + (t.key === K75.tab ? ' on' : '') + '" data-k75="' + t.key + '" aria-selected="' + (t.key === K75.tab) + '" onclick="k75Show(\'' + t.key + '\')">' +
+      esc(t.label) + (t.key === 'payroll' ? '<span class="k75-dot" id="k75PayDot"></span>' : '') + '</button>';
+  }).join('');
+  k75PayrollDot(true);
+}
+function k75Apply(){
+  var c = document.getElementById('kpiContent'); if(c) c.setAttribute('data-ktab-active', K75.tab);
+  var add = document.getElementById('addKPIBtn'); if(add) add.style.display = K75.tab === 'targets' ? '' : 'none';
+  document.querySelectorAll('#k75Tabs .k75-tab').forEach(function(b){ var on = b.getAttribute('data-k75') === K75.tab; b.classList.toggle('on', on); b.setAttribute('aria-selected', on); });
+}
+function k75Show(tab){
+  K75.tab = tab; k75Save(); k75Apply();
+  var c = document.getElementById('kpiContent'); if(c) c.scrollTop = 0;
+  k75LoadTab(tab);
+}
+function k75LoadTab(tab){
+  if(!k75IsOwner() || typeof K62 === 'undefined' || !K62.data || K75.loaded[tab]) return;
+  var fn = K75_LOADERS[tab];
+  if(fn && typeof window[fn] === 'function'){ K75.loaded[tab] = true; try{ window[fn](); }catch(e){ console.error('KPI tab ' + tab + ':', e.message); } }
+}
+async function k75PayrollDot(cached){
+  if(!k75IsOwner() || typeof p64Status !== 'function' || !document.getElementById('k75PayDot')) return;
+  var s = cached && P64.status ? P64.status : await p64Status(false);
+  var b = s && s.banner, dot = document.getElementById('k75PayDot'); if(!dot) return;
+  dot.className = 'k75-dot' + (b ? (b.level === 'overdue' || b.level === 'today' ? ' red' : ' amber') : '');
+  dot.title = b ? b.text : '';
+}
+
+/* ============================================================
    Build 62: KPI Reporting as an owner's view.
    Every figure comes from the server (GET /api/kpi/owner), so the screen, the monthly
    reports (build 65) and the alerts all show the same numbers. Ella gets GET /api/kpi/mine,
@@ -23345,7 +23422,7 @@ function k62Bank(label){
     if(/^Costs/.test(label)) return k62Tile('Money out this month', k62Money(b.outMonth), {sub: 'Last month ' + k62Money(b.outLast) + '. Types are in the Bank section'});
     return k62Tile('Bank balance', k63Gbp(b.balance), {cls: b.belowFloor ? 'warn' : 'gold', sub: 'Spendable after tax reserve ' + k62Money(b.spendable) + '. Lowest in 90 days ' + k62Money(b.forecastLowest && b.forecastLowest.balance)});
   }
-  return '<div class="tile static off"><div class="n">Not connected</div><div class="l">' + esc(label) + '</div><div class="s">Add STARLING_TOKEN in Render, see Bank below</div></div>';
+  return '<div class="tile static off"><div class="n">Not connected</div><div class="l">' + esc(label) + '</div><div class="s">Add STARLING_TOKEN in Render, see the Finance tab</div></div>';
 }
 function k62Table(head, rows, empty, minWidth){
   if(!rows.length) return '<div class="panel"><div class="panel-empty">' + esc(empty) + '</div></div>';
@@ -23575,7 +23652,8 @@ async function k62Load(fresh){
 function k62Render(k){
   var host = document.getElementById('k62Owner');
   var m = k.money, p = k.pipeline, c = k.clients, co = k.cost, s = k.staff, v = k.vat, vs = k.comparedWith;
-  var h = '';
+  var h = '<div data-ktab="overview">';
+  var k75To = function(tab){ return '</div><div data-ktab="' + tab + '">'; };
 
   /* What changed this month */
   h += '<div class="k62-changes"><h3>What changed in ' + esc(k.month) + '</h3><ul style="margin:0;padding:0;">' +
@@ -23592,7 +23670,7 @@ function k62Render(k){
     k62Tile('Average fee', k62Money(m.avgFee), {sub: 'Revenue per client: ' + k62Money(m.revenuePerClient)}) +
     k62Bank('Bank balance and cash forecast') +
     '</div>';
-  h += k63Section(k);
+  h += k75To('finance') + k63Section(k) + k75To('overview');
   var f = m.forecast;
   h += '<div class="k62-two"><div><div class="k62-sub">Forecast against actual</div>' + k62Table(['Measure', '#Amount'], [
       '<tr><td class="strong">Weighted forecast today</td><td class="num">' + k62Money(f.weighted) + '</td></tr>',
@@ -23637,7 +23715,7 @@ function k62Render(k){
 
   /* Cost */
   var rc = co.recurring;
-  h += '<div class="k62-h">Cost <small>year to date unless stated</small></div><div class="tile-grid">' +
+  h += k75To('finance') + '<div class="k62-h">Cost <small>year to date unless stated</small></div><div class="tile-grid">' +
     k62Tile('Margin after team and advertising', k62Money(co.profitYtd), {cls: co.profitYtd < 0 ? 'warn' : 'gold', sub: (co.marginPct == null ? '' : co.marginPct + '% of revenue. ') + 'Salary, pension, commission and advertising taken off'}) +
     k62Tile('Team cost', k62Money(co.teamCostYtd), {sub: 'Salary ' + k62Money(co.salaryYtd) + ', pension ' + k62Money(co.pensionYtd) + ', commission ' + k62Money(co.commissionYtd)}) +
     k62Tile('Team cost this month', k62Money(co.teamCostMonth.now), {arrow: k62Arrow(co.teamCostMonth, true, vs)}) +
@@ -23650,12 +23728,12 @@ function k62Render(k){
       return '<tr><td class="strong">' + esc(r.role) + '</td><td>' + esc(r.company) + '</td><td class="num">' + k62Money(r.spend) + '</td></tr>'; }).concat(co.adSpendGeneral ? ['<tr><td>General, not tied to a role</td><td></td><td class="num">' + k62Money(co.adSpendGeneral) + '</td></tr>'] : []), 'No advertising logged this year.', 320) +
       '<div class="note-line">From Sourcing. Spend marked "all open roles" is split across the roles open on that day.</div></div>' +
     '<div><div class="k62-sub">Recurring monthly commitments</div>' + k62Table(['Item', '#A month'], ['<tr><td class="strong">Payroll with employer pension</td><td class="num">' + k62Money(rc.payroll) + '</td></tr>'].concat(rc.advertising.map(function(a){
-      return '<tr><td>' + esc(a.name) + '</td><td class="num">' + k62Money(a.amount) + '</td></tr>'; })).concat(['<tr><td>Other overheads (entered below)</td><td class="num">' + k62Money(rc.overheads) + '</td></tr>']), '', 300) +
+      return '<tr><td>' + esc(a.name) + '</td><td class="num">' + k62Money(a.amount) + '</td></tr>'; })).concat(['<tr><td>Other overheads (entered under Payroll, team and cost inputs)</td><td class="num">' + k62Money(rc.overheads) + '</td></tr>']), '', 300) +
       '<div class="note-line">' + esc(co.marginNote) + '</div></div></div>';
 
   /* Staff */
   var cm = s.commission;
-  h += '<div class="k62-h">Staff <small>only you can see this section</small></div>' + k62Table(['Name', '#Submitted', '#Interviews booked', '#Interviews attended', '#Emails', '#Calls', '#Placements ' + s.quarter, 'Target ' + s.quarter, '#Revenue this year', '#Employment cost', '#Return'], s.people.map(function(x){
+  h += k75To('team') + '<div class="k62-h">Staff <small>only you can see this section</small></div>' + k62Table(['Name', '#Submitted', '#Interviews booked', '#Interviews attended', '#Emails', '#Calls', '#Placements ' + s.quarter, 'Target ' + s.quarter, '#Revenue this year', '#Employment cost', '#Return'], s.people.map(function(x){
       var t = x.target ? x.placementsQuarter + ' of ' + x.target.targetRoles + ' roles' : '<span style="color:#bbb;">No target set</span>';
       return '<tr><td class="strong">' + esc(x.name) + '<div class="pool-muted">' + esc(x.role) + '</div></td><td class="num">' + k62Act(x.activity, 'submissions') + '</td><td class="num">' + k62Act(x.activity, 'interviewsBooked') + '</td><td class="num">' + k662Att(x.activity) + '</td><td class="num">' + k62Act(x.activity, 'emails') + '</td><td class="num">' + k62Act(x.activity, 'calls') + '</td><td class="num">' + x.placementsQuarter + '</td><td>' + t + '</td><td class="num">' + k62Money(x.revenueYtd) + '</td><td class="num" title="Salary and pension ' + k62Money(x.salaryAndPension) + ', commission ' + k62Money(x.commission) + '">' + k62Money(x.employmentCostYtd) + '</td><td class="num"><strong>' + (x.roiPct == null ? '-' : x.roiPct + '%') + '</strong></td></tr>';
     }).concat(s.others.map(function(o){
@@ -23665,7 +23743,7 @@ function k62Render(k){
   /* VAT threshold watch */
   var barCls = v.status === 'over' ? 'over' : v.status === 'warn' ? 'warn' : '';
   var maxM = Math.max.apply(null, v.monthly.map(function(x){ return x.amount; }).concat([1]));
-  h += '<div class="k62-h">VAT threshold watch <small>not VAT registered</small></div><div class="k62-two"><div class="panel" style="padding:16px;">' +
+  h += k75To('finance') + '<div class="k62-h">VAT threshold watch <small>not VAT registered</small></div><div class="k62-two"><div class="panel" style="padding:16px;">' +
     '<div style="font-size:24px;font-weight:500;color:' + (v.status === 'ok' ? 'var(--dark)' : '#B3372B') + ';">' + v.pct + '% <span style="font-size:13px;color:#999;font-weight:400;">of the ' + k62Money(v.threshold) + ' registration threshold</span></div>' +
     '<div class="k62-bar"><i class="' + barCls + '" style="width:' + Math.min(100, v.pct) + '%;"></i>' + v.levels.map(function(l){ return '<b style="left:' + l + '%;" title="Alert at ' + l + '%"></b>'; }).join('') + '</div>' +
     '<div style="font-size:12.5px;color:#666;line-height:1.6;">Turnover in the last 12 months: <strong>' + k62Money(v.turnover12m) + '</strong> (invoices ' + k62Money(v.invoices) + ', Talent Suite ' + k62Money(v.otherSales) + ').<br>Headroom before registration is needed: <strong>' + k62Money(Math.max(0, v.headroom)) + '</strong>.<br>Alerts to you at ' + v.levels.join('% and ') + '%' + (Object.keys(v.alertsSent || {}).length ? '. Already sent: ' + Object.keys(v.alertsSent).map(function(l){ return l + '% on ' + ukDate(v.alertsSent[l]); }).join(', ') : '') + '.</div>' +
@@ -23675,7 +23753,7 @@ function k62Render(k){
 
   /* Settings */
   var st = k.settings;
-  h += '<div class="k62-h">KPI settings</div><div class="panel" style="padding:16px;"><div class="k62-set" style="margin-top:0;">' +
+  h += k75To('settings') + '<div class="k62-h">KPI settings</div><div class="panel" style="padding:16px;"><div class="k62-set" style="margin-top:0;">' +
     '<div><label>VAT threshold (£)</label><input id="k62VatThreshold" value="' + esc(st.vat_threshold) + '"></div>' +
     '<div><label>VAT alert levels (%)</label><input id="k62VatPcts" value="' + esc(st.vat_alert_pcts) + '"></div>' +
     '<div><label>Top client warning (%)</label><input id="k62Conc" value="' + esc(st.concentration_warn_pct) + '"></div>' +
@@ -23685,12 +23763,12 @@ function k62Render(k){
     '<button class="k62-btn" onclick="k62VatTest()">Send me a test alert</button></div>' +
     '<div class="note-line">The threshold is the HMRC registration figure (£90,000 when checked on 16 Nov 2026). Change it here if HMRC changes it. The test sends one email marked TEST and stores nothing.</div></div>';
 
-  host.innerHTML = h;
+  host.innerHTML = h + '</div>';
   k63After(k);
-  p64Load(); // build 64: the payroll panel under the owner view
-  if(typeof p65Load === 'function') p65Load(); // build 65: the reports panel under the payroll panel
-  if(typeof p66Load === 'function') p66Load(); // build 66: the mailbox sync panel under the reports panel
-  if(typeof p67Load === 'function') p67Load(); // build 67: targets and profitability under the mailbox sync panel
+  // page build 75: the payroll, reports, mailbox sync and targets panels load when their tab is first opened
+  K75.loaded = {};
+  k75LoadTab(K75.tab);
+  k75PayrollDot();
 }
 
 function k62RenderMine(k){
@@ -23703,7 +23781,8 @@ function k62RenderMine(k){
     tile('Emails logged', 'emails') + tile('Calls logged', 'calls') + tile('Tasks completed', 'tasksDone') +
     k62Tile('Your placements this quarter', k.placements.quarter, {cls: 'gold', sub: (t ? 'Target for ' + esc(k.quarter) + ': ' + t.targetRoles + ' roles' : 'No personal target set for ' + esc(k.quarter)) + '. This year: ' + k.placements.ytd}) +
     k62Tile('Team roles filled this quarter', k.teamRolesFilledQuarter, {sub: tt ? 'Team target: ' + tt.targetRoles + ' roles' : ''}) +
-    '</div><div id="p67Mine"></div>';
+    '</div><div id="p67Mine" data-ktab="targets"></div>';
+  host.querySelectorAll(':scope > :not([data-ktab])').forEach(function(el){ el.setAttribute('data-ktab', 'overview'); });
   if(typeof p67LoadMine === 'function') p67LoadMine(); // build 67: counts only, no money
 }
 
