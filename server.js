@@ -4181,7 +4181,8 @@ app.get('/pay/invoice/:number/go', async (req, res) => {
     const base = tpPublicBase();
     const p = new URLSearchParams({
       mode: 'payment',
-      'payment_method_types[0]': 'pay_by_bank',
+      // Stripe API 2026-09-30.endive removed payment_method_types on Checkout Sessions; allowed_payment_method_types replaces it
+      'allowed_payment_method_types[0]': 'pay_by_bank',
       'line_items[0][quantity]': '1',
       'line_items[0][price_data][currency]': 'gbp',
       'line_items[0][price_data][unit_amount]': String(Math.round(Number(inv.amountDue || inv.amount) * 100)),
@@ -4204,6 +4205,13 @@ app.get('/pay/invoice/:number/go', async (req, res) => {
       body: p.toString(),
     });
     const j = await r.json().catch(() => ({}));
+    // allowed_payment_method_types filters silently: if Pay by Bank is not active the session comes back without it
+    const offered = Array.isArray(j.payment_method_types) ? j.payment_method_types : [];
+    if (r.ok && j.url && !offered.includes('pay_by_bank')) {
+      if (j.id) fetch(`https://api.stripe.com/v1/checkout/sessions/${encodeURIComponent(j.id)}/expire`, { method: 'POST', agent: tsStripeAgent, headers: { Authorization: `Bearer ${process.env.STRIPE_SECRET_KEY}`, 'Stripe-Version': STRIPE_API_VERSION } }).catch(() => {});
+      j.url = '';
+      j.error = { message: `Stripe did not offer pay_by_bank for this session (offered: ${offered.join(', ') || 'nothing'}). Pay by Bank may be switched off in Stripe.` };
+    }
     if (!r.ok || !j.url) {
       const why = (j.error && j.error.message) || `status ${r.status}`;
       console.error(`[invoice-pay] Stripe session failed for ${inv.number}:`, why);
@@ -17735,7 +17743,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '24 Nov 2026 - build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))';
+const SERVER_BUILD = '30 Nov 2026 - build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -24230,34 +24238,97 @@ app.post('/api/payroll/settings', payrollGuard, async (req, res) => {
   } catch (e) { console.error('POST /api/payroll/settings error:', e.message); res.status(500).json({ error: e.message }); }
 });
 
-// Mark as sent: only after Daniel Brown has reviewed and sent the payroll email himself
+// Mark as sent: only after Daniel Brown has reviewed and sent the payroll email himself.
+// Shared by the KPI Reporting button and the one-click link in the payroll reminder emails (build 73).
+async function payrollMarkSent({ month, gross, to, note, actor }) {
+  if (isPreview()) return { status: 409, error: 'Preview: nothing is marked as sent here. Use the live workspace.' };
+  if (!payrollStoreReady()) return { status: 409, error: 'Payroll data is only kept in the database, and the database is not connected.' };
+  if (!/^\d{4}-\d{2}$/.test(String(month || ''))) return { status: 400, error: 'Choose a month' };
+  const s = await payrollState();
+  if (s.sentMonths.includes(month)) return { status: 409, error: `Payroll for ${payrollMonthName(month)} is already marked as sent`, already: true };
+  const built = await payrollBuildPack(month, s);
+  // the figures must be the ones Daniel Brown reviewed: if anything changed since the pack was opened, reopen it
+  if (gross !== undefined && Math.abs((parseFloat(gross) || 0) - built.pack.totals.gross) > 0.005) {
+    return { status: 409, error: `The figures have changed since you opened the pack (gross is now £${built.pack.totals.gross.toFixed(2)}). Reopen the payroll pack and check the email before marking it sent.` };
+  }
+  const at = new Date().toISOString();
+  const { run, ledger } = runRecords(built.pack, { by: actor, at, to: String(to || built.to || '').slice(0, 200), bankCheck: built.bankCheck });
+  run.note = String(note || '').slice(0, 300);
+  for (const l of ledger) await commissionLedgerTable.upsert(l);
+  let stamped = 0;
+  try { stamped = await payrollStampInvoices(built.pack.invoices, s.today); }
+  catch (e) { console.error('Payroll: stamping commission paid failed:', e.message); run.note = [run.note, 'Commission paid date not stamped on the invoices: ' + e.message].filter(Boolean).join(' | '); }
+  await payrollRunsTable.upsert(run);
+  auditLog(actor, 'payroll_sent', 'payroll', month, `pay date ${run.pay_date}; salary £${run.salary}; commission £${run.commission}; pension £${run.pension}; gross £${run.gross}; employer cost £${run.employer_cost}; invoices ${run.invoices || 'none'}; to ${run.to || 'not recorded'}`);
+  const closed = await closeAutoTasks(key => key.startsWith(`payroll-${month}-`) ? `payroll for ${payrollMonthName(month)} was marked as sent` : null).catch(() => []);
+  kpiCache.clear();
+  return { status: 200, body: { ok: true, run, ledger: ledger.length, invoicesStamped: stamped, tasksClosed: closed.length } };
+}
+
 app.post('/api/payroll/mark-sent', payrollGuard, async (req, res) => {
   try {
-    if (isPreview()) return res.status(409).json({ error: 'Preview: nothing is marked as sent here. Use the live workspace.' });
-    if (!payrollStoreReady()) return res.status(409).json({ error: 'Payroll data is only kept in the database, and the database is not connected.' });
     const b = req.body || {};
-    const month = String(b.month || '');
-    if (!/^\d{4}-\d{2}$/.test(month)) return res.status(400).json({ error: 'Choose a month' });
-    const s = await payrollState();
-    if (s.sentMonths.includes(month)) return res.status(409).json({ error: `Payroll for ${payrollMonthName(month)} is already marked as sent` });
-    const built = await payrollBuildPack(month, s);
-    // the figures must be the ones Daniel Brown reviewed: if anything changed since the pack was opened, reopen it
-    if (b.gross !== undefined && Math.abs((parseFloat(b.gross) || 0) - built.pack.totals.gross) > 0.005) {
-      return res.status(409).json({ error: `The figures have changed since you opened the pack (gross is now £${built.pack.totals.gross.toFixed(2)}). Reopen the payroll pack and check the email before marking it sent.` });
-    }
-    const me = auditActorOf(req), at = new Date().toISOString();
-    const { run, ledger } = runRecords(built.pack, { by: me, at, to: String(b.to || built.to || '').slice(0, 200), bankCheck: built.bankCheck });
-    run.note = String(b.note || '').slice(0, 300);
-    for (const l of ledger) await commissionLedgerTable.upsert(l);
-    let stamped = 0;
-    try { stamped = await payrollStampInvoices(built.pack.invoices, s.today); }
-    catch (e) { console.error('Payroll: stamping commission paid failed:', e.message); run.note = [run.note, 'Commission paid date not stamped on the invoices: ' + e.message].filter(Boolean).join(' | '); }
-    await payrollRunsTable.upsert(run);
-    auditLog(me, 'payroll_sent', 'payroll', month, `pay date ${run.pay_date}; salary £${run.salary}; commission £${run.commission}; pension £${run.pension}; gross £${run.gross}; employer cost £${run.employer_cost}; invoices ${run.invoices || 'none'}; to ${run.to || 'not recorded'}`);
-    const closed = await closeAutoTasks(key => key.startsWith(`payroll-${month}-`) ? `payroll for ${payrollMonthName(month)} was marked as sent` : null).catch(() => []);
-    kpiCache.clear();
-    res.json({ ok: true, run, ledger: ledger.length, invoicesStamped: stamped, tasksClosed: closed.length });
+    const r = await payrollMarkSent({ month: String(b.month || ''), gross: b.gross, to: b.to, note: b.note, actor: auditActorOf(req) });
+    if (r.status !== 200) return res.status(r.status).json({ error: r.error });
+    res.json(r.body);
   } catch (e) { console.error('POST /api/payroll/mark-sent error:', e.message); res.status(500).json({ error: e.message }); }
+});
+
+/* ---------- Build 73: one-click "Mark as sent" from the payroll reminder emails ----------
+   The link is signed per month with the invoice link secret and only ever reaches Daniel Brown's inbox.
+   Opening it (GET) changes nothing, so mail scanners that preview links are harmless: it shows the month, pay date
+   and gross, and a button. Only pressing the button (POST) marks the month as sent, with the same checks as the
+   KPI Reporting button (figures unchanged since the page was opened, never twice, never on the preview). */
+function payrollMarkToken(month) {
+  const secret = invoiceLinkSecret();
+  if (!secret || !month) return '';
+  return crypto.createHmac('sha256', secret).update(`payroll-mark:${month}`).digest('hex').slice(0, 24);
+}
+function payrollMarkTokenOk(month, t) {
+  const want = payrollMarkToken(month), got = String(t || '');
+  return !!want && got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
+}
+function payrollMarkUrl(month) {
+  const t = payrollMarkToken(month);
+  return t ? `${tpPublicBase()}/payroll/mark/${month}?t=${t}` : '';
+}
+function payrollMarkPage(title, text, form) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex,nofollow"><title>${flEsc(title)}</title></head>
+<body style="margin:0;background:#0B0B18;color:#fff;font-family:'Gill Sans MT','Gill Sans',Calibri,sans-serif;"><div style="max-width:520px;margin:0 auto;padding:48px 16px;">
+<h1 style="font-size:22px;color:#C9A84C;">${flEsc(title)}</h1><p style="color:#C9CCD6;line-height:1.5;">${text}</p>${form || ''}</div></body></html>`;
+}
+app.get('/payroll/mark/:month', async (req, res) => {
+  res.set('Cache-Control', 'no-store'); res.set('X-Robots-Tag', 'noindex, nofollow');
+  const month = String(req.params.month || '');
+  if (!/^\d{4}-\d{2}$/.test(month) || !payrollMarkTokenOk(month, req.query.t)) return res.status(404).send(payrollMarkPage('Link not recognised', 'This payroll link is not valid. Open KPI Reporting > Payroll in the workspace instead.'));
+  try {
+    const s = await payrollState();
+    const name = payrollMonthName(month);
+    if (s.sentMonths.includes(month)) {
+      const run = s.runs.find(r => r.month === month && lc(r.status) === 'sent') || {};
+      return res.send(payrollMarkPage(`${name} payroll is already marked as sent`, `Marked on ${flEsc(String(run.sent_at || '').slice(0, 10))}. No more reminders will be sent for this month.`));
+    }
+    const b = await payrollBuildPack(month, s);
+    const w = s.watch.find(x => x.month === month) || {};
+    const gross = b.pack.totals.gross;
+    const form = `<form method="post" action="/payroll/mark/${month}?t=${encodeURIComponent(String(req.query.t))}">
+<input type="hidden" name="gross" value="${gross.toFixed(2)}">
+<button type="submit" style="background:#C9A84C;color:#0B0B18;border:0;border-radius:6px;padding:14px 22px;font-size:16px;font-weight:bold;cursor:pointer;">Yes, mark ${flEsc(name)} as sent</button></form>
+<p style="color:#8A8FA3;font-size:13px;margin-top:24px;">Only press this once the payroll email has gone. It logs the run, records each commission as paid so it is never counted twice, closes the payroll tasks and stops the reminders.</p>`;
+    res.send(payrollMarkPage(`Mark ${name} payroll as sent?`, `Pay date ${flEsc(w.payDate || b.pack.payDate || '')}. Gross pay £${gross.toFixed(2)}${b.to ? `, payroll email to ${flEsc(b.to)}` : ''}.`, form));
+  } catch (e) { console.error('GET /payroll/mark error:', e.message); res.status(500).send(payrollMarkPage('Something went wrong', 'The payroll page could not be loaded. Try again in a minute, or use KPI Reporting > Payroll.')); }
+});
+app.post('/payroll/mark/:month', express.urlencoded({ extended: false, limit: '4kb' }), async (req, res) => {
+  res.set('Cache-Control', 'no-store'); res.set('X-Robots-Tag', 'noindex, nofollow');
+  const month = String(req.params.month || '');
+  if (!/^\d{4}-\d{2}$/.test(month) || !payrollMarkTokenOk(month, req.query.t)) return res.status(404).send(payrollMarkPage('Link not recognised', 'This payroll link is not valid. Open KPI Reporting > Payroll in the workspace instead.'));
+  try {
+    const r = await payrollMarkSent({ month, gross: (req.body || {}).gross, actor: 'dan (email link)' });
+    const name = payrollMonthName(month);
+    if (r.status === 200) return res.send(payrollMarkPage(`${name} payroll marked as sent`, `Done. The reminders, tasks and Today banner for ${flEsc(name)} have stopped. ${r.body.invoicesStamped ? `${r.body.invoicesStamped} invoice commission${r.body.invoicesStamped === 1 ? '' : 's'} recorded as paid.` : ''}`));
+    if (r.already) return res.send(payrollMarkPage(`${name} payroll is already marked as sent`, 'Nothing more to do.'));
+    res.status(r.status).send(payrollMarkPage('Not marked yet', flEsc(r.error) + (r.status === 409 && /changed/.test(r.error) ? ' Open the link again from the email to see the new figures.' : '')));
+  } catch (e) { console.error('POST /payroll/mark error:', e.message); res.status(500).send(payrollMarkPage('Something went wrong', 'Payroll was not marked as sent. Try again, or use KPI Reporting > Payroll.')); }
 });
 
 // Daily job step: one task and one alert email per stage, every day once overdue. Never for a month marked sent.
@@ -24274,7 +24345,8 @@ async function payrollDailyStep() {
     await addAutoTasks([{ key: r.key, user: 'dan', title: r.title, priority: r.priority, dueDate: w.payDate, context: 'KPI Reporting > Payroll: check the payroll pack, open the payroll email, review and send it, then press Mark as sent. The Today banner stays until then.' }]).catch(e => console.error('Payroll task failed:', e.message));
     if (done) continue;
     const banner = bannerFor(w);
-    const ok = await mailDan(r.subject, `${banner ? banner.text : r.title}\n\nPay date: ${w.payDate} (${w.payDateSource}).\n\nOpen the workspace, KPI Reporting > Payroll. The payroll email opens for you to review; nothing is sent automatically. Press Mark as sent once it has gone.`);
+    const link = payrollMarkUrl(w.month);
+    const ok = await mailDan(r.subject, `${banner ? banner.text : r.title}\n\nPay date: ${w.payDate} (${w.payDateSource}).\n\nOpen the workspace, KPI Reporting > Payroll. The payroll email opens for you to review; nothing is sent automatically. Press Mark as sent once it has gone.${link ? `\n\nAlready sent the payroll email? Mark ${payrollMonthName(w.month)} as sent here (you confirm on the page):\n${link}` : ''}`);
     if (ok) await payrollSettingsTable.upsert({ id: marker, value: new Date().toISOString(), updated_by: 'system', updated_at: new Date().toISOString() });
     out.fired.push(r.key);
   }
@@ -24494,7 +24566,7 @@ async function reportsRunWeekly(today) {
     const tasks = (await getTasksSheet().catch(() => [])).map(rowToTask).filter(x => !x.archived && lc(x.status) !== 'done' && x.dueDate && x.dueDate < t);
     const pending = (await emailOutboxTable.list().catch(() => [])).filter(o => o.status === 'pending').length;
     const ps = await payrollState().catch(() => null);
-    const facts = reports.weeklyFacts({ today, k, invoices: input.invoices, audit: input.audit, roles: input.roles, tasks, outboxPending: pending, payrollBanner: ps && ps.banner ? ps.banner.text : '' });
+    const facts = reports.weeklyFacts({ today, k, invoices: input.invoices, audit: input.audit, roles: input.roles, tasks, outboxPending: pending, payrollBanner: ps && ps.banner ? ps.banner.text + (ps.current && payrollMarkUrl(ps.current.month) ? ` Already sent it? Mark it as sent: ${payrollMarkUrl(ps.current.month)}` : '') : '' });
     const mail = reports.weeklyBriefEmail(facts);
     const row = { id, kind: 'weekly', period: today, status: 'generated', generated_at: new Date().toISOString(), sent_at: '', to: dansInbox(), subject: mail.subject, snapshot: JSON.stringify(facts), note: '', ref: '' };
     const ok = await reportsMailDan(mail.subject, mail.text);
