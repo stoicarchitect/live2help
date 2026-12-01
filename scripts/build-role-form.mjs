@@ -488,6 +488,18 @@ ${def.sections.map(s => `      <fieldset>
 `;
 }
 
+// Build 76.3: every role form asks for the current employer and the reason for leaving, in About you.
+// The labels are fixed because the server reads them by label to log the employer as a prospect.
+export const STANDARD_ABOUT = [
+  { key: 'current_employer', label: 'Who is your current or most recent employer?', sheet: 'Current employer', type: 'text', max: 200,
+    hint: 'If you are not working at the moment, put your most recent employer' },
+  { key: 'reason_for_leaving', label: 'Why are you looking to leave, or why did you leave?', sheet: 'Reason for leaving', type: 'textarea', max: 1000 },
+];
+function withStandardQuestions(def) {
+  const have = new Set([...(def.about || []), ...def.sections.flatMap(s => s.questions)].map(q => q.key));
+  return { ...def, about: [...(def.about || []), ...STANDARD_ABOUT.filter(q => !have.has(q.key))] };
+}
+
 function main() {
   const args = process.argv.slice(2);
   const files = args[0] === '--all'
@@ -498,7 +510,7 @@ function main() {
   files.forEach(f => {
     const def = JSON.parse(fs.readFileSync(f, 'utf8'));
     checkNoLongDashes(def, f);
-    const html = buildForm(def, logo);
+    const html = buildForm(withStandardQuestions(def), logo);
     const dir = path.join(ROOT, 'apply', def.slug);
     fs.mkdirSync(dir, { recursive: true });
     fs.writeFileSync(path.join(dir, 'index.html'), html);

@@ -31,6 +31,8 @@ import { forceOwnerSender } from './owner-mail.js'; // build 73.1: owner only ma
 import { planMove, belongsTo, retarget, rekey, invoiceFollows, summaryText } from './role-move.js'; // build 73.3: move a candidate to another role
 import { londonToday, monthOf, readPayrollSettings, validOverride, payDateFor, payrollWatch, currentPayrollMonth, bannerFor, reminderFor, payrollPack, clawbackCheck, payrollBankCheck, payrollEmail, runRecords, monthName as payrollMonthName } from './payroll.js'; // build 64
 import { computeTargets, backwardsTargets, historicalRatios, normaliseGoal, targetsForPerson, personProgress, goalProgress, salesByLine, SERVICE_LINES, cleanLine } from './targets.js'; // build 67
+import * as growth from './growth.js'; // build 76: growth engine rules
+import { scoreCredit, termsGate as creditTermsGate, worsened as creditWorsened } from './credit-check.js'; // build 76.6
 import { computeOwnerKpi, computeMyKpi, vatAlertsDue, vatAlertText, monthKey, KPI_SETTING_DEFAULTS, KPI_SETTING_KEYS, personKey } from './kpi-owner.js'; // build 62
 
 const __filename = fileURLToPath(import.meta.url);
@@ -316,7 +318,7 @@ const TABLE_GROUPS = {
   'Applicant Roles': 'candidates', 'Candidate Details': 'candidates', 'Submission Drafts': 'candidates',
   'Interview Packs': 'candidates', 'Offer Details': 'candidates', 'Compliance': 'candidates', 'Signatures': 'candidates',
   'Pool CV Index': 'candidates', 'Pool Match Scores': 'candidates', 'Spec CVs': 'candidates', 'Spec Sends': 'candidates',
-  'Spec Checkins': 'candidates', 'Referrals': 'candidates',
+  'Spec Checkins': 'candidates', 'Referrals': 'candidates', 'Pool Releases': 'candidates', 'Candidate Employers': 'candidates', 'Credit Checks': 'clients',
   'Client Sites': 'clients', 'Client Terms': 'clients', 'Client Feedback': 'clients', 'Comms Log': 'clients',
   'Lead Pipeline': 'clients', 'Funnel Leads': 'clients', 'Site Details': 'clients', 'Reply Links': 'clients',
   'Contact Links': 'clients', 'Employees': 'hr', 'Holiday Requests': 'hr', 'Absences': 'hr', 'HR Documents': 'hr', 'Reviews': 'hr', 'Commission': 'hr',
@@ -2632,6 +2634,10 @@ async function handleRoleFormApplication(req, res, slug) {
       if (saved) await attachCvToPool(poolId, saved);
       await stampPoolSource(poolId, b);
       await mergeTalentPoolOnApplication(poolId, email, phone, vacancy);
+      // build 76.3: current employer and reason for leaving are standard questions on every role form
+      const ansOf = re => (answers.find(a => re.test(a.label)) || {}).value || '';
+      const curEmp = ansOf(/^current (or most recent )?employer$/i), whyLeave = ansOf(/^reason for leaving$/i);
+      if (curEmp) await growthCapture({ name: cleanName, email, role: vacancy, company: String(role.company || '').trim(), employer: curEmp, reason: whyLeave, source: 'Candidate employer' }).catch(e => console.error('employer capture failed:', e.message));
     } catch (poolErr) {
       console.error('Could not create pool record for application:', poolErr.message);
     }
@@ -2817,7 +2823,8 @@ app.post('/api/applications/:role', async (req, res) => {
       workEnvironment,
       location,
       salaryExpectation,
-      additionalInfo || '',
+      // build 76.3: current employer and reason for leaving ride in the notes column (this tab has a fixed layout)
+      [additionalInfo || '', req.body.currentEmployer ? 'Current employer: ' + String(req.body.currentEmployer).slice(0, 200) : '', req.body.reasonForLeaving ? 'Reason for leaving: ' + String(req.body.reasonForLeaving).slice(0, 1000) : ''].filter(Boolean).join('\n\n'),
       '',        // Company - assigned by Ella
       '',        // Contact - assigned by Ella
       'applied', // Status
@@ -2848,6 +2855,7 @@ app.post('/api/applications/:role', async (req, res) => {
       if (saved) await attachCvToPool(poolId, saved);
       await stampPoolSource(poolId, req.body);
       await mergeTalentPoolOnApplication(poolId, email, phone, roleName);
+      if (req.body.currentEmployer) await growthCapture({ name, email, role: roleName, company: '', employer: req.body.currentEmployer, reason: req.body.reasonForLeaving, source: 'Candidate employer' }).catch(e => console.error('employer capture failed:', e.message));
     } catch (poolErr) {
       console.error('Could not create pool record for application:', poolErr.message);
     }
@@ -3148,6 +3156,10 @@ app.post('/api/clients', async (req, res) => {
       insertDataOption: 'INSERT_ROWS',
       requestBody: { values: [clientToRow(newClient)] },
     });
+    // build 76.6: credit check on creation (does not hold up saving; amber or red alerts Daniel Brown)
+    if (!isPreview() && (await growthOn())) creditRun(company, { trigger: 'new client', actor: auditActorOf(req) })
+      .then(r => (r.rating !== 'green' ? mailDan(`Credit check for new client ${company}: ${r.rating}`, `${r.reasons.map(x => '- ' + x.text).join('\n')}\n\n${r.rating === 'red' ? 'Terms are blocked unless they are set to proforma (payment upfront).' : 'Review it in CRM, Credit check, before the terms are sent.'}`) : null))
+      .catch(e => console.error('credit check on new client failed:', e.message));
 
     // Once a company is a client it comes off the Lead Clients tab
     try { await removeLeadRowsForCompany(company); } catch (le) { console.error('Could not tidy the Lead Clients tab:', le.message); }
@@ -7377,6 +7389,7 @@ app.post('/api/onboarding/:clientId/link', async (req, res) => {
     const pool = onbPool(); await onbEnsure(pool);
     const cur = (await pool.query('select * from onboarding where client_id = $1', [id])).rows[0];
     if (!cur) return res.status(404).json({ error: 'Onboarding has not been started for this client' });
+    if (await growthOn()) { const cg = await creditGateFor(cur.company, auditActorOf(req)); if (!cg.ok) return res.status(409).json(cg); } // build 76.6
     const sig = (cur.recipients || {}).signatory || {};
     if (!sig.name || !sig.email) return res.status(400).json({ error: 'Choose who signs for the client first' });
     const missing = new Set();
@@ -7971,6 +7984,8 @@ app.post('/api/onboarding/:clientId/send', async (req, res) => {
     const rec = row.recipients || {}, sig = rec.signatory;
     if (!sig || !sig.email) return res.status(400).json({ error: 'Choose who signs for the client first' });
     if ((row.reminders || {}).sent_at && b.resend !== true) return res.status(409).json({ error: 'The onboarding pack was already sent', code: 'ALREADY_SENT' });
+    // build 76.6: the terms only go once the credit check allows it (red blocks unless proforma, amber needs Daniel Brown's review)
+    if (b.resend !== true && (await growthOn())) { const cg = await creditGateFor(row.company, auditActorOf(req)); if (!cg.ok) return res.status(409).json(cg); }
     const wel = rec.welcome && rec.welcome.email ? rec.welcome : sig;
     const bad = await onbBadAddresses();
     const blocked = [sig.email, wel.email].filter((e, i, a) => a.indexOf(e) === i).filter(e => bad[lc(e)] && bad[lc(e)].hard);
@@ -8343,7 +8358,7 @@ const roleNotesTable = makeSimpleTable({
 const DEFAULT_PAYMENT_TERMS_DAYS = 30;
 const clientTermsTable = makeSimpleTable({
   tab: 'Client Terms',
-  header: ['id', 'company', 'payment_terms_days', 'updated_by', 'updated_at'],
+  header: ['id', 'company', 'payment_terms_days', 'updated_by', 'updated_at', 'payment_mode'], // build 76.6: payment_mode '' or 'proforma'
   path: '/api/client-terms',
   label: 'Client terms',
   auditType: 'client terms',
@@ -12932,7 +12947,7 @@ async function buildDigest() {
   let bkLine = 'no backup recorded yet';
   try { if (bk) { const v = JSON.parse(bk.value); bkLine = v.ok ? `last ok ${v.at.slice(0, 10)}` : `FAILED ${v.at.slice(0, 10)}: ${v.error}`; } } catch (e) { /* ignore */ }
   const money = n => `£${Math.round(n).toLocaleString('en-GB')}`;
-  return `Good morning Dan,\n\nYour week at a glance.\n\nPIPELINE\n- Open roles: ${roles.length}\n- Candidates by stage: ${stageLine}\n- Interviews in the next 7 days: ${ivs.length}${ivs.length ? '\n' + ivs.map(i => `  ${formatDateUK(i.date)} ${i.time || ''} ${i.candidate_name} at ${i.company}`).join('\n') : ''}\n\nTASKS\n- Overdue tasks across the team: ${tasks.length}${tasks.length ? '\n' + tasks.slice(0, 8).map(x => `  ${x.user}: ${x.title} (due ${x.dueDate})`).join('\n') : ''}\n\nMONEY\n- Revenue invoiced this year: ${money(rev)}\n- Unpaid: ${money(unpaid.reduce((a, b) => a + b.amount, 0))} across ${unpaid.length} invoice${unpaid.length === 1 ? '' : 's'}\n- Overdue: ${money(overdue.reduce((a, b) => a + b.amount, 0))} across ${overdue.length}\n\nSYSTEM\n- Backups: ${bkLine}\n\nLive 2 Help dashboard`;
+  return `Good morning Dan,\n\nYour week at a glance.\n\nPIPELINE\n- Open roles: ${roles.length}\n- Candidates by stage: ${stageLine}\n- Interviews in the next 7 days: ${ivs.length}${ivs.length ? '\n' + ivs.map(i => `  ${formatDateUK(i.date)} ${i.time || ''} ${i.candidate_name} at ${i.company}`).join('\n') : ''}\n\nTASKS\n- Overdue tasks across the team: ${tasks.length}${tasks.length ? '\n' + tasks.slice(0, 8).map(x => `  ${x.user}: ${x.title} (due ${x.dueDate})`).join('\n') : ''}\n\nMONEY\n- Revenue invoiced this year: ${money(rev)}\n- Unpaid: ${money(unpaid.reduce((a, b) => a + b.amount, 0))} across ${unpaid.length} invoice${unpaid.length === 1 ? '' : 's'}\n- Overdue: ${money(overdue.reduce((a, b) => a + b.amount, 0))} across ${overdue.length}${(await growthOn()) ? '\n\n' + await growthWeeklyMatches().then(growthMatchesText).catch(e => 'WEEKLY MATCHES\n- Could not be built: ' + e.message) : ''}\n\nSYSTEM\n- Backups: ${bkLine}\n\nLive 2 Help dashboard`;
 }
 
 app.get('/api/cron/weekly-digest', cronOnly, async (req, res) => {
@@ -12987,6 +13002,7 @@ async function runDailyJob(skipBackup) {
   // build 64: payroll reminders (3 working days before, the day before, on the day, then daily if missed)
   await step('payrollDaily', payrollDailyStep);
   await step('checkinQueue', checkinQueueStep);
+  await step('growth', growthDailyStep); // build 76: prospect holds, backfill tasks, client care, monthly credit re-check
   await step('outboxTask', async () => {
     const n = (await emailOutboxTable.list()).filter(o => o.status === 'pending').length;
     if (!n) return 0;
@@ -13252,7 +13268,7 @@ function offerFileName(kind, vals) {
 app.post('/api/offer-docs/build', async (req, res) => {
   try {
     const { kind } = req.body || {};
-    const tpl = OFFER_EMAILS[kind];
+    const tpl = ((await growthOn()) && GROWTH_EMAILS[kind]) || OFFER_EMAILS[kind];
     if (!tpl) return res.status(400).json({ error: 'Unknown document set' });
     const c = (req.body || {}).candidate || {};
     if (!c.name || !c.company) return res.status(400).json({ error: 'candidate name and company are required' });
@@ -13280,6 +13296,12 @@ app.post('/api/offer-docs/build', async (req, res) => {
         warnings.push('The online link could not be made (' + e.message + '). Do not send this email until it can be.');
         values.portal_link = '[ONLINE LINK COULD NOT BE MADE]'; values.client_confirm_link = '[LINK COULD NOT BE MADE]'; values.testimonial_link = '[LINK COULD NOT BE MADE]';
       }
+    }
+    // build 76.4: the Week 1 and Month 1 emails carry the client feedback link; the line is dropped if there is none or they already answered
+    if (['feedback_week1', 'feedback_month1'].includes(kind) && tpl === GROWTH_EMAILS[kind]) {
+      try { if (pgLivePool && !isPreview()) { const l = await offerPortal.clientLink(offerPortalDeps(), onbPool(), id); if (l.url && !l.reviewed) values.testimonial_link = l.url + '&r=1'; } }
+      catch (e) { console.error('client feedback link failed:', e.message); }
+      if (!values.testimonial_link) tplBody = tplBody.split('\n').filter(l => !l.includes('{{testimonial_link}}')).join('\n');
     }
     for (const t of tpl.attach) {
       const buf = await offerFillDocx(t, values, missing);
@@ -13446,6 +13468,10 @@ function offerPortalDeps() {
       await addAutoTasks([{ key: `${base}-info-in`, user: 'ella', title: `${rec.candidate_name} has sent their details`, dueDate: due, priority: /^No/.test(a.start_ok) ? 'High' : 'Medium',
         context: `${opWho(rec)}. ${notes.join(' ')} Open the candidate card, Documents and emails, to see everything they entered and download any files.` }]).catch(() => {});
       await opNote(rec, `Details form submitted online. ${notes[0]}`);
+      // build 76.3: referee companies become prospects (held until the candidate starts)
+      for (const co of [a.ref1_company, a.ref2_company]) {
+        await growthCapture({ name: rec.candidate_name, email: rec.candidate_email, role: rec.role, company: rec.company, employer: co, reason: '', source: 'Referee company' }).catch(e => console.error('referee capture failed:', e.message));
+      }
       auditLog('candidate portal', 'submitted', 'offer', `${rec.candidate_name} - ${rec.role}`, 'Information form submitted online');
       // Build 72.4: the compliance record picks up what they gave us (staff still tick it off once they have seen the originals)
       try {
@@ -13612,7 +13638,7 @@ const MATCH_SCORE_BATCH = 8;
 
 const poolCvIndexTable = makeSimpleTable({
   tab: 'Pool CV Index',
-  header: ['id', 'cv_file_id', 'status', 'town', 'postcode', 'lat', 'lng', 'titles', 'skills', 'profile', 'indexed_at'],
+  header: ['id', 'cv_file_id', 'status', 'town', 'postcode', 'lat', 'lng', 'titles', 'skills', 'profile', 'indexed_at', 'employer', 'past_employers'], // build 76.3: employers from the same read
   path: null,
   label: 'CV index',
 });
@@ -13702,7 +13728,8 @@ async function resolveRoleOrigin(company, role) {
 const CVINDEX_SYSTEM = `You read a candidate's CV for a UK recruitment agency and return a short factual profile used for searching and matching.
 - Use ONLY what the CV says. Never invent.
 - town: the candidate's home town or city if shown (for example "Stoke-on-Trent"). postcode: their full home postcode only if it appears on the CV. Leave blank if not shown. Do not use an employer's address.
-- profile: about 250 words of plain factual text covering current and recent job titles, employers, sectors, systems and tools, key responsibilities, measurable achievements, qualifications and seniority. Do NOT include the person's name, email, phone number or street address. No em dashes.`;
+- profile: about 250 words of plain factual text covering current and recent job titles, employers, sectors, systems and tools, key responsibilities, measurable achievements, qualifications and seniority. Do NOT include the person's name, email, phone number or street address. No em dashes.
+- current_employer: the company in the most recent job on the CV, exactly as written (blank if none). previous_employers: up to 5 earlier companies, most recent first. Company names only.`;
 const CVINDEX_TOOL = {
   name: 'save_cv_profile',
   description: 'Return the searchable profile of the CV.',
@@ -13714,6 +13741,9 @@ const CVINDEX_TOOL = {
       recent_titles: { type: 'array', items: { type: 'string' } },
       key_skills: { type: 'array', items: { type: 'string' } },
       profile: { type: 'string' },
+      // build 76.3: employers, read in the same call (no extra AI call)
+      current_employer: { type: 'string', description: 'The employer in the most recent role on the CV, as written. Empty if not shown.' },
+      previous_employers: { type: 'array', items: { type: 'string' }, description: 'Up to 5 earlier employers, most recent first.' },
     },
     required: ['town', 'postcode', 'recent_titles', 'key_skills', 'profile'],
   },
@@ -13727,7 +13757,7 @@ async function indexOneCv(p) {
     const fileName = meta.data.name || p.cvFileName || 'CV';
     const kind = cvKind(fileName, meta.data.mimeType || '');
     if (!['pdf', 'docx', 'gdoc'].includes(kind) || Number(meta.data.size || 0) > 12 * 1024 * 1024) {
-      return { ...base, status: 'unreadable', town: '', postcode: '', lat: '', lng: '', titles: '', skills: '', profile: '' };
+      return { ...base, status: 'unreadable', town: '', postcode: '', lat: '', lng: '', titles: '', skills: '', profile: '', employer: '', past_employers: '' };
     }
     const dl = await downloadCv({ fileId: p.cvFileId, kind });
     const cvDoc = { kind: dl.kind, buffer: dl.buffer, text: dl.kind === 'docx' ? docxToText(dl.buffer) : '' };
@@ -13739,10 +13769,12 @@ async function indexOneCv(p) {
       lat: g ? String(g.lat) : '', lng: g ? String(g.lng) : '',
       titles: (out.recent_titles || []).join('; ').slice(0, 400), skills: (out.key_skills || []).join('; ').slice(0, 800),
       profile: String(out.profile || '').slice(0, 4000),
+      employer: growth.cleanEmployer(out.current_employer).slice(0, 120),
+      past_employers: (out.previous_employers || []).map(growth.cleanEmployer).filter(Boolean).slice(0, 5).join('; ').slice(0, 400),
     };
   } catch (e) {
     console.error('CV index failed for', p.id, e.message);
-    return { ...base, status: 'failed', town: '', postcode: '', lat: '', lng: '', titles: '', skills: '', profile: '' };
+    return { ...base, status: 'failed', town: '', postcode: '', lat: '', lng: '', titles: '', skills: '', profile: '', employer: '', past_employers: '' };
   }
 }
 
@@ -13810,10 +13842,10 @@ async function loadMatchContext(company, roleName) {
   const roleCtx = { title: role.public_title || roleName, location: role.location || '', requirements: requirements.slice(0, 3000), jobDescription };
   const roleHash = sha1(JSON.stringify([roleCtx.title, roleCtx.location, roleCtx.requirements, roleCtx.jobDescription]));
   const origin = await resolveRoleOrigin(company, role);
-  const [poolRaw, idxRows, scoreRows] = await Promise.all([
-    readPoolRows(), poolCvIndexTable.list().catch(() => []), poolMatchTable.list().catch(() => []),
+  const [poolRaw, idxRows, scoreRows, protect] = await Promise.all([
+    readPoolRows(), poolCvIndexTable.list().catch(() => []), poolMatchTable.list().catch(() => []), growthStatusIfOn(),
   ]);
-  return { role, roleCtx, roleHash, origin, poolRaw, idxMap: new Map(idxRows.map(o => [o.id, o])), scoreRows };
+  return { role, roleCtx, roleHash, origin, poolRaw, idxMap: new Map(idxRows.map(o => [o.id, o])), scoreRows, protect };
 }
 
 function buildMatchView(company, roleName, ctx, opts) {
@@ -13822,6 +13854,7 @@ function buildMatchView(company, roleName, ctx, opts) {
   const scoreMap = new Map(scoreRows.filter(r => r.role_key === key).map(r => [r.pool_id, r]));
   const bodyTokens = tokenSet(`${roleCtx.title} ${roleCtx.requirements} ${roleCtx.jobDescription}`);
   let excludedConsent = 0, considered = 0;
+  const excludedProtected = []; // build 76.1: placed (until 12 months after start) or in another live pipeline
   const items = [];
   for (const row of poolRaw) {
     if (!row || !row[0]) continue;
@@ -13833,6 +13866,8 @@ function buildMatchView(company, roleName, ctx, opts) {
     const basis = lc(p.consentBasis);
     const okConsent = basis.includes('talent pool') || basis.includes('legitimate') || (basis.includes('consent') && !basis.includes('this role only'));
     if (!okConsent || basis.includes('this role only')) { excludedConsent++; continue; }
+    const pr = growthProtect(ctx.protect, p);
+    if (pr) { excludedProtected.push({ id: p.id, name: p.name, badge: pr.badge, why: pr.why }); continue; }
 
     const idx = idxMap.get(p.id) || null;
     const indexFresh = !!(idx && idx.cv_file_id === p.cvFileId);
@@ -13876,7 +13911,7 @@ function buildMatchView(company, roleName, ctx, opts) {
   const outside = items.filter(i => i.band === 'outside').sort((a, b) => a.distance - b.distance);
   const needsIndex = items.filter(i => i.needsIndex);
   const scorable = [...within, ...unknown].filter(i => !i.needsIndex && !i.scored).sort((a, b) => b.kw - a.kw).slice(0, MATCH_MAX_SCORED);
-  return { key, within, unknown, outside, needsIndex, scorable, considered, excludedConsent };
+  return { key, within, unknown, outside, needsIndex, scorable, considered, excludedConsent, excludedProtected };
 }
 
 function publicItem(i) { const { _p, _idx, _hash, ...rest } = i; return rest; }
@@ -13896,7 +13931,7 @@ app.get('/api/pool-matches', async (req, res) => {
       shortlist: shortlist.map(publicItem),
       within: v.within.map(publicItem), unknown: v.unknown.map(publicItem), outside: v.outside.map(publicItem),
       pending: { needsIndex: v.needsIndex.length, needsScore: v.scorable.length },
-      considered: v.considered, excludedConsent: v.excludedConsent,
+      considered: v.considered, excludedConsent: v.excludedConsent, excludedProtected: v.excludedProtected,
     });
   } catch (e) {
     console.error('GET /api/pool-matches error:', e.message);
@@ -14043,6 +14078,21 @@ OFFER_EMAILS.feedback_week1 = {
 OFFER_EMAILS.feedback_month1 = {
   to: 'client_email', subject: 'One month in: how is {{candidate_first}} getting on at {{company}}?', attach: [],
   body: `Dear {{client_contact}},\n\n{{candidate_first}} reaches one month at {{company}} this week, so this is our Month 1 check-in.\n\nCould you spare two minutes to tell me:\n\n- How is {{candidate_first}} performing against what you hoped for?\n- How did you find working with Live 2 Help, and is there anything we should do better?\n- Do you have any other vacancies coming up, or know of another business who may need support with hiring?\n\nAs a reminder, your replacement guarantee on this placement runs until {{guarantee_end}}, so please tell me early if you have any concerns.\n\nThank you for your continued support.\n\nKind regards,\n\n{{sig_consultant}}`,
+};
+const GROWTH_EMAILS = {}; // build 76.4: used once the growth engine is switched on (and always on /dashboard-next)
+GROWTH_EMAILS.feedback_week1 = {
+  to: 'client_email', subject: 'Checking in on {{candidate_first}}: week one at {{company}}', attach: [],
+  // build 76.4: asks what else is coming up, and carries the feedback link (no separate testimonial email)
+  body: `Dear {{client_contact}},\n\nI hope {{candidate_first}}'s first week as {{job_title}} has gone well.\n\nThis is our standard Week 1 check-in. Three quick questions, and a short reply is perfect:\n\n- How is {{candidate_first}} settling in, and is the role what you expected?\n- Is there anything you would like us to pick up with {{candidate_first}} on your behalf?\n- Is there anything else coming up in the team that we could help with?\n\nIf you have a minute, you can also tell us how we did, with a star rating and a few words (no sign in needed): {{testimonial_link}}\n\nIf anything needs attention, call me and I will deal with it the same day.\n\nKind regards,\n\n{{sig_consultant}}`,
+};
+GROWTH_EMAILS.feedback_month1 = {
+  to: 'client_email', subject: 'One month in: how is {{candidate_first}} getting on at {{company}}?', attach: [],
+  body: `Dear {{client_contact}},\n\n{{candidate_first}} reaches one month at {{company}} this week, so this is our Month 1 check-in.\n\nCould you spare two minutes to tell me:\n\n- How is {{candidate_first}} performing against what you hoped for?\n- How did you find working with Live 2 Help, and is there anything we should do better?\n- Looking ahead, what hiring do you expect over the next three to six months?\n- Do you know of another business who may need support with hiring?\n\nIf you would rather leave a star rating and a few words, you can do it here (no sign in needed): {{testimonial_link}}\n\nAs a reminder, your replacement guarantee on this placement runs until {{guarantee_end}}, so please tell me early if you have any concerns.\n\nThank you for your continued support.\n\nKind regards,\n\n{{sig_consultant}}`,
+};
+// build 76.4: Day 80 guarantee check-in, always from Daniel Brown
+GROWTH_EMAILS.guarantee_day80 = {
+  to: 'client_email', subject: '{{candidate_first}} at {{company}}: guarantee period ends {{guarantee_end}}', attach: [],
+  body: `Dear {{client_contact}},\n\n{{candidate_first}} is coming up to twelve weeks as {{job_title}} at {{company}}, so I wanted to check in personally before the replacement guarantee ends on {{guarantee_end}}.\n\n- Is {{candidate_first}} performing as you hoped?\n- Is there anything that would stop you keeping them on?\n\nIf anything is not right, please tell me before {{guarantee_end}} so we can act under the guarantee. If all is well, there is nothing you need to do.\n\nAnd if you have any hiring planned for the months ahead, I would be glad to help.\n\nKind regards,\n\n{{sig_consultant}}`,
 };
 
 
@@ -15232,7 +15282,9 @@ const rfxBlockTable = makeSimpleTable({
 const lpxTable = makeSimpleTable({
   tab: 'Lead Pipeline',
   header: ['id', 'company', 'stage', 'contact_name', 'job_title', 'email', 'email_status', 'phone', 'website', 'address',
-    'source', 'result_id', 'role_seen', 'notes', 'lost_reason', 'owner', 'created_at', 'updated_at', 'history'],
+    'source', 'result_id', 'role_seen', 'notes', 'lost_reason', 'owner', 'created_at', 'updated_at', 'history',
+    // build 76.3: candidate employer and referee company prospects (held while the candidate is in process)
+    'hold', 'hold_reason', 'candidate_ref', 'sector'],
   path: null,
   label: 'Lead',
 });
@@ -16723,13 +16775,14 @@ function rfxNextWorkingDayIso() {
 // Screened people in the talent pool the matcher shortlisted for this advert (consent checked)
 async function rfxPoolMatchesFor(r) {
   const key = matchRoleKey(r.company, r.role);
-  const [scores, rows] = await Promise.all([poolMatchTable.list().catch(() => []), readPoolRowsQuick().catch(() => [])]);
+  const [scores, rows, st] = await Promise.all([poolMatchTable.list().catch(() => []), readPoolRowsQuick().catch(() => []), growthStatusIfOn()]);
   const byId = new Map(rows.filter(x => x && x[0]).map(x => [x[0], x]));
   return scores.filter(o => o.role_key === key && String(o.shortlisted).toUpperCase() === 'TRUE').map(s => {
     const row = byId.get(s.pool_id);
     if (!row) return null;
     const p = rowToPoolEntry(row);
     if (!poolConsentOk(p)) return null;
+    if (growthProtect(st, p)) return null; // build 76.1: placed or in process
     return { poolId: s.pool_id, name: p.name, score: Number(s.score) || 0, reason: s.reason || '' };
   }).filter(Boolean).sort((a, b) => b.score - a.score);
 }
@@ -16932,6 +16985,7 @@ async function runMorningChain() {
   await step('mailsync', mailsyncMorningStep); // build 66
   const dow = new Date().toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'Europe/London' });
   if (dow === 'Mon') await step('weeklyDigest', async () => ({ sent: await mailDan('Your Live 2 Help week at a glance', await buildDigest()) }));
+  if (dow === 'Mon') await step('weeklyMatches', growthMondayStep); // build 76.5
   out.finishedAt = new Date().toISOString();
   const bad = v => typeof v === 'string' ? v.startsWith('FAIL') : (v && typeof v === 'object' ? (v.ok === false || Object.values(v).some(bad)) : false);
   if (['backup', 'daily', 'roleFinder', 'invoiceReminders', 'weeklyDigest', 'reports'].some(k => bad(out[k]))) out.ok = false;
@@ -17743,7 +17797,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '30 Nov 2026 - build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))';
+const SERVER_BUILD = '1 Dec 2026 - build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -20916,16 +20970,33 @@ const CHECKIN_RULES = [
   { email: 'day1_welcome', stages: ['start_date', 'day1'], from: 0, to: 3 },
   { email: 'feedback_week1', stages: ['start_date', 'day1', 'week1'], from: 7, to: 14 },
   { email: 'feedback_month1', stages: ['start_date', 'day1', 'week1'], from: 30, to: 40 },
+  { email: 'guarantee_day80', stages: ['start_date', 'day1', 'week1', 'month1'], from: 80, to: 88 }, // build 76.4
 ];
+// build 76.4: who a check-in comes from. Client check-ins come from the account owner; Day 80 always from Daniel Brown; Day 1 (to the candidate) stays as it was.
+const CHECKIN_LABELS = { day1_welcome: 'Day 1 welcome message', feedback_week1: 'Week 1 client check-in', feedback_month1: 'Month 1 client feedback request', guarantee_day80: 'Day 80 guarantee check-in' };
+async function checkinSender(emailKind, c) {
+  if (emailKind === 'day1_welcome' || !(await growthOn())) return '';
+  if (emailKind === 'guarantee_day80') return 'dan';
+  return (await growthAccountOwners()).ownerOf(c.company);
+}
 async function checkinBuild(emailKind, c) {
-  const tpl = OFFER_EMAILS[emailKind];
+  const on = await growthOn();
+  const tpl = (on && GROWTH_EMAILS[emailKind]) || OFFER_EMAILS[emailKind];
   if (!tpl) throw new Error('Unknown check-in email');
   const { values } = await gatherOfferValues({ candidate: c });
+  const sender = await checkinSender(emailKind, c);
+  if (sender) values.sig_consultant = growthSigFor(sender);
+  // build 76.4: the client feedback link rides in the Week 1 and Month 1 emails, unless they have already given feedback
+  values.testimonial_link = '';
+  if (on && ['feedback_week1', 'feedback_month1'].includes(emailKind) && pgLivePool && !isPreview()) {
+    try { const l = await offerPortal.clientLink(offerPortalDeps(), onbPool(), placementKey(c.company, c.name, c.role)); if (l.url && !l.reviewed) values.testimonial_link = l.url + '&r=1'; }
+    catch (e) { console.error('client feedback link failed:', e.message); }
+  }
   // lines about details we do not hold are dropped, not left as [PLACEHOLDERS]
-  const body = tpl.body.split('\n').filter(l => { const m = l.match(/\{\{(\w+)\}\}/); return !(m && ['start_time', 'work_location', 'reporting_to'].includes(m[1]) && !String(values[m[1]] || '').trim()); }).join('\n');
+  const body = tpl.body.split('\n').filter(l => { const m = l.match(/\{\{(\w+)\}\}/); return !(m && ['start_time', 'work_location', 'reporting_to', 'testimonial_link'].includes(m[1]) && !String(values[m[1]] || '').trim()); }).join('\n');
   const missing = new Set();
-  return { label: ({ day1_welcome: 'Day 1 welcome message', feedback_week1: 'Week 1 client check-in', feedback_month1: 'Month 1 client feedback request' })[emailKind], subject: offerFill(tpl.subject, values, missing), text: offerFill(body, values, missing),
-    to: tpl.to === 'client_email' ? values.client_email : values.candidate_email };
+  return { label: CHECKIN_LABELS[emailKind], subject: offerFill(tpl.subject, values, missing), text: offerFill(body, values, missing),
+    to: tpl.to === 'client_email' ? values.client_email : values.candidate_email, sender, hasFeedbackLink: !!values.testimonial_link };
 }
 async function checkinMarkSent(emailKind, c, to, by) {
   const id = placementKey(c.company, c.name, c.role);
@@ -20935,6 +21006,7 @@ async function checkinMarkSent(emailKind, c, to, by) {
   await offerDetailsTable.upsert({ id, candidate_name: c.name, role: c.role || '', company: c.company, details_json: JSON.stringify(d), updated_by: by, updated_at: new Date().toISOString() });
 }
 async function checkinQueueStep() {
+  const growthNow = await growthOn();
   const rows = (await readAllRows()).filter(r => r && r[0]).map(rowToCandidate).filter(c => !isTestRecord(c.name, c.notes));
   const queued = new Set((await emailOutboxTable.list().catch(() => [])).filter(o => o.kind === 'checkin').map(o => { try { return JSON.parse(o.payload || '{}').key; } catch (e) { return ''; } }));
   const details = new Map((await offerDetailsTable.list().catch(() => [])).map(o => [o.id, o.details_json || '']));
@@ -20945,6 +21017,7 @@ async function checkinQueueStep() {
     const days = Math.floor((new Date(todayISO() + 'T12:00:00Z').getTime() - sd.getTime()) / 86400000);
     for (const r of CHECKIN_RULES) {
       if (!r.stages.includes(st) || days < r.from || days > r.to) continue;
+      if (r.email === 'guarantee_day80' && !growthNow) continue; // build 76.4: only once the growth engine is on
       const pid = placementKey(c.company, c.name, c.role);
       const key = pid + '|' + r.email;
       if (queued.has(key) || String(details.get(pid) || '').includes('"' + r.email + '_sent_at"')) continue;
@@ -20997,9 +21070,10 @@ async function outboxRender(o) {
   }
   if (o.kind === 'checkin') {
     const m = await checkinBuild(p.email, p.candidate || {});
-    const item = { key: 'checkin', label: m.label, to: o.to, from: `Live 2 Help Recruitment <${MAIL_SENDER}>`, subject: m.subject, text: m.text, attachmentNames: [] };
+    const sp = m.sender ? profileOf(m.sender) : null;
+    const item = { key: 'checkin', label: m.label, to: o.to, from: sp && sp.email ? `${sp.fullName} <${sp.email}>` : `Live 2 Help Recruitment <${MAIL_SENDER}>`, subject: m.subject, text: m.text, attachmentNames: [] };
     item.hash = onbEmailHash(item);
-    return { ...item, payload: p };
+    return { ...item, payload: p, sender: m.sender, hasFeedbackLink: m.hasFeedbackLink };
   }
   if (o.kind === 'ella_report') return reportsEllaOutboxItem(o, p);
   throw new Error('Unknown email type');
@@ -21075,9 +21149,15 @@ app.post('/api/outbox/:id/send', async (req, res) => {
     else if (o.kind === 'checkin') {
       const counts = await mailCounts(me);
       if (counts.today >= MAIL_DAILY_LIMIT) return res.status(429).json({ error: `Today's limit of ${MAIL_DAILY_LIMIT} emails through Microsoft 365 has been reached. Try again tomorrow.` });
-      const info = await emailTransporter.sendMail({ from: `"Live 2 Help Recruitment" <${MAIL_SENDER}>`, replyTo: MAIL_SENDER, to: o.to, subject: it.subject, text: it.text });
+      // build 76.4: client check-ins go from the account owner's mailbox (Day 80 from Daniel Brown), so replies land with them
+      const sp = it.sender ? profileOf(it.sender) : null;
+      const fromAddr = sp && sp.email ? sp.email : MAIL_SENDER;
+      const info = sp && sp.email
+        ? await engineMail.send({ route: 'm365', from: sp.email, fromName: sp.fullName, replyTo: sp.email, to: o.to, subject: it.subject, text: it.text, kind: 'checkin', user: me, skipSuppression: true, meta: { ref: it.payload.email, company: o.company || '' } }) // an account email to a client, not marketing
+        : await emailTransporter.sendMail({ from: `"Live 2 Help Recruitment" <${MAIL_SENDER}>`, replyTo: MAIL_SENDER, to: o.to, subject: it.subject, text: it.text });
+      if (it.hasFeedbackLink && pgLivePool) await offerPortal.markSent(onbPool(), placementKey(o.company, o.name, (it.payload.candidate || {}).role), 'testimonial').catch(() => {});
       const now = new Date().toISOString();
-      await mailLogTable.append({ id: 'em-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), at: now, day: rfxToday(), user: me, from: MAIL_SENDER, to: o.to, cc: '', subject: it.subject, kind: it.payload.email === 'day1_welcome' ? 'candidate' : 'checkin', company: o.company || '', role: (it.payload.candidate || {}).role || '', entity: o.name, attachments: '', message_id: String((info && info.messageId) || '').replace(/[<>]/g, ''), status: 'sent', event_at: now, ref: it.payload.email }).catch(() => {});
+      await mailLogTable.append({ id: 'em-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), at: now, day: rfxToday(), user: me, from: fromAddr, to: o.to, cc: '', subject: it.subject, kind: it.payload.email === 'day1_welcome' ? 'candidate' : 'checkin', company: o.company || '', role: (it.payload.candidate || {}).role || '', entity: o.name, attachments: '', message_id: String((info && info.messageId) || '').replace(/[<>]/g, ''), status: 'sent', event_at: now, ref: it.payload.email }).catch(() => {});
       await checkinMarkSent(it.payload.email, it.payload.candidate || {}, o.to, auditActorOf(req)).catch(() => {});
     }
     else if (o.kind === 'ella_report') {
@@ -21409,7 +21489,7 @@ const AUD_DEFAULT_OWNER = 'dan';
 
 const companySettingsTable = makeSimpleTable({
   tab: 'Company Settings',
-  header: ['id', 'company', 'owner', 'sector', 'updated_by', 'updated_at'],
+  header: ['id', 'company', 'owner', 'sector', 'updated_by', 'updated_at', 'client_status'], // build 76.2: client_status '' or 'dormant'
   path: null,
   label: 'Company setting',
 });
@@ -21488,9 +21568,12 @@ async function audSourceContacts() {
 }
 
 async function audResolve() {
-  const [base, comps, auds, supp, bad] = await Promise.all([
+  const [base, comps, auds, supp, bad, sectorOwners, leads] = await Promise.all([
     audSourceContacts(), companySettingsTable.list().catch(() => []), contactAudienceTable.list().catch(() => []), suppressionTable.list().catch(() => []), coldBadEmails(),
+    growthOn().then(on => (on ? growthSectorOwners().catch(() => ({ ...growth.DEFAULT_SECTOR_OWNERS })) : {})), growthOn().then(on => (on ? lpxTable.list().catch(() => []) : [])),
   ]);
+  // build 76.3: a company held because one of our candidates is in process there is blocked from outreach
+  const heldCos = new Map(leads.filter(l => l.hold === 'yes').map(l => [audCompanyKey(l.company), l.hold_reason || 'Held - candidate in process']));
   const compBy = new Map(comps.map(c => [audCompanyKey(c.company), c]));
   const audBy = new Map(auds.map(a => [lc(a.email), a]));
   const suppEmail = new Map(supp.filter(s => s.email).map(s => [lc(s.email), s.reason || 'On the suppression list']));
@@ -21501,12 +21584,12 @@ async function audResolve() {
   for (const b of base.values()) {
     const a = audBy.get(b.email) || {};
     const co = compBy.get(audCompanyKey(b.company)) || {};
-    const owner = lc(a.owner) || lc(co.owner) || AUD_DEFAULT_OWNER;
-    const ownerFrom = lc(a.owner) ? 'contact' : lc(co.owner) ? 'company' : 'default';
     const own = audSectors(a.sector), coS = audSectors(co.sector);
     const sectors = own.length ? own : coS;
     const sectorFrom = own.length ? 'contact' : coS.length ? 'company' : '';
     const sector = audNextSector(sectors, a.last_sector || '');
+    // build 76.2: contact owner, company owner, sector owner, then Daniel Brown
+    const { owner, from: ownerFrom } = growth.resolveOwner({ contactOwner: a.owner, companyOwner: co.owner, sector, sectors, sectorOwners, fallback: AUD_DEFAULT_OWNER });
     const status = a.status || b.baseStatus;
     const consentSource = a.consent_source || b.baseSource;
     const consentDate = a.consent_date || b.baseDate;
@@ -21517,7 +21600,7 @@ async function audResolve() {
     rows.push({
       email: b.email, name: b.name, company: b.company, jobTitle: b.jobTitle, kind: b.kind, alsoIn: b.alsoIn, roleSeen: b.roleSeen || '', roleWhere: b.roleWhere || '', roleSince: b.roleSince || '',
       owner, ownerFrom, sector, sectors, sectorFrom, lastSector: a.last_sector || '', status, consentSource, consentDate, consentNote: a.consent_note || '',
-      needsRecording, suppressed, unsubscribedAt: a.unsubscribed_at || '', route, hasRow: !!a.id,
+      needsRecording, suppressed, unsubscribedAt: a.unsubscribed_at || '', route, hasRow: !!a.id, held: heldCos.get(audCompanyKey(b.company)) || '',
       emailStatus: b.emailStatus || '', // build 67.4: 'guess' = built from a name, never seen anywhere
       // build 60.3: an address that bounced is flagged, the contact itself is kept
       emailBad: bad.has(b.email) ? String(bad.get(b.email).detected_at).slice(0, 10) : '', emailBadReason: bad.has(b.email) ? bad.get(b.email).reason : '',
@@ -21929,8 +22012,9 @@ async function loadMatchContextRfx(resultId) {
   const [poolRaw, idxRows, scoreRows] = await Promise.all([
     readPoolRows(), poolCvIndexTable.list().catch(() => []), poolMatchTable.list().catch(() => []),
   ]);
+  const protect = await growthStatusIfOn();
   const role = { company: r.company, role: r.role, location: r.location || '', salary_band: r.salary || '', public_title: r.role, rfx: r.id };
-  return { role, roleCtx, roleHash, origin, poolRaw, idxMap: new Map(idxRows.map(o => [o.id, o])), scoreRows, rfx: r };
+  return { role, roleCtx, roleHash, origin, poolRaw, idxMap: new Map(idxRows.map(o => [o.id, o])), scoreRows, rfx: r, protect };
 }
 
 /* ---------------- Phase 3: spec CV sends ---------------- */
@@ -21944,7 +22028,7 @@ const specCvTable = makeSimpleTable({
 
 const specSendsTable = makeSimpleTable({
   tab: 'Spec Sends',
-  header: ['id', 'at', 'user', 'batch', 'company', 'contact_name', 'contact_email', 'rfx_id', 'role', 'alias', 'pool_id', 'candidate_name', 'status', 'outcome', 'notes', 'updated_at'],
+  header: ['id', 'at', 'user', 'batch', 'company', 'contact_name', 'contact_email', 'rfx_id', 'role', 'alias', 'pool_id', 'candidate_name', 'status', 'outcome', 'notes', 'updated_at', 'via'], // build 76.5: via 'weekly' when sent from the weekly match report
   path: null,
   label: 'Spec send',
 });
@@ -21996,13 +22080,16 @@ app.get('/api/spec/candidates', async (req, res) => {
     const r = (await rfxResultsTable.list()).find(x => x.id === rfxIdQ);
     if (!r) return res.status(404).json({ error: 'Advert not found' });
     const key = matchRoleKey(r.company, r.role);
-    const [scores, rows, checks, sends] = await Promise.all([poolMatchTable.list(), readPoolRows(), specCheckinsTable.list().catch(() => []), specSendsTable.list().catch(() => [])]);
+    const [scores, rows, checks, sends, st] = await Promise.all([poolMatchTable.list(), readPoolRows(), specCheckinsTable.list().catch(() => []), specSendsTable.list().catch(() => []), growthStatusIfOn()]);
     const short = scores.filter(o => o.role_key === key && String(o.shortlisted).toUpperCase() === 'TRUE');
+    const held = [];
     const byId = new Map(rows.filter(x => x && x[0]).map(x => [x[0], x]));
     const out = short.map(s => {
       const row = byId.get(s.pool_id);
       if (!row) return null;
       const p = rowToPoolEntry(row);
+      const pr = growthProtect(st, p);
+      if (pr) { held.push({ poolId: s.pool_id, name: p.name, badge: pr.badge, why: pr.why }); return null; } // build 76.1
       const ck = checks.find(c => c.id === `${s.pool_id}|${r.id}`) || null;
       const sentHere = sends.filter(x => x.pool_id === s.pool_id && rfxNormCompany(x.company) === rfxNormCompany(r.company));
       return {
@@ -22011,7 +22098,7 @@ app.get('/api/spec/candidates', async (req, res) => {
         alreadySent: sentHere.map(x => ({ at: x.at, alias: x.alias, by: x.user })),
       };
     }).filter(Boolean);
-    res.json({ advert: { id: r.id, company: r.company, role: r.role, location: r.location, salary: r.salary, url: r.url }, candidates: out });
+    res.json({ advert: { id: r.id, company: r.company, role: r.role, location: r.location, salary: r.salary, url: r.url }, candidates: out, protected: held });
   } catch (e) { console.error('GET /api/spec/candidates:', e.message); res.status(500).json({ error: e.message }); }
 });
 
@@ -22043,6 +22130,8 @@ app.post('/api/spec/cv', async (req, res) => {
     const p = await poolEntryById(String(b.poolId || ''));
     if (!p) return res.status(404).json({ error: 'Candidate not found in the pool' });
     if (!poolConsentOk(p)) return res.status(403).json({ error: `${p.name} only agreed to be considered for their original role, so their CV cannot be sent out` });
+    const pr = growthProtect((await growthOn()) ? await growthStatus(true) : null, p);
+    if (pr) return res.status(409).json({ error: `${p.name} cannot be sent out: ${pr.why}` });
     const alias = String(b.alias || 'Candidate A').replace(/[^A-Za-z0-9 ]/g, '').slice(0, 20) || 'Candidate A';
     const role = String(b.role || '').slice(0, 120);
     const cv = await specAnonymisedCv(p, actorOf(req));
@@ -22121,11 +22210,18 @@ app.post('/api/spec/sent', async (req, res) => {
     const batch = 'sp-' + Date.now().toString(36);
     const now = new Date().toISOString();
     const saved = [];
+    const st = (await growthOn()) ? await growthStatus(true) : null;
+    for (const it of items) {
+      const p0 = await poolEntryById(String(it.poolId || ''));
+      const pr = p0 && growthProtect(st, p0);
+      if (pr) return res.status(409).json({ error: `${p0.name} cannot be sent out: ${pr.why}` });
+    }
     for (const it of items) {
       const p = await poolEntryById(String(it.poolId || ''));
       saved.push(await specSendsTable.append({
         id: `${batch}-${saved.length + 1}`, at: now, user: actorOf(req), batch, company: r.company || b.company || '', contact_name: b.contactName || '', contact_email: b.contactEmail || '',
         rfx_id: r.id || '', role: r.role || b.role || '', alias: it.alias || '', pool_id: it.poolId || '', candidate_name: p ? p.name : '', status: 'sent', outcome: '', notes: '', updated_at: now,
+        via: b.via === 'weekly' ? 'weekly' : '',
       }));
     }
     if (r.id && r.status === 'new') await rfxResultsTable.upsert({ ...r, status: 'shortlisted', handled_by: actorOf(req) }).catch(() => {});
@@ -22225,6 +22321,9 @@ const GAP_CLIENT_PHONE = '01902 945444'; // client-facing number, not the mobile
 const GAP_SEND_HOUR = 10; // UK time on the send day
 const gapCanEdit = req => isAdmin(req) || GAP_APPROVERS.includes(lc(actorOf(req)));
 const gapNeedEdit = (req, res, next) => (gapCanEdit(req) ? next() : res.status(403).json({ error: 'Only Dan or Ella can do this' }));
+// build 76.2: Ella can still edit drafts; approving, holding, reopening and sending are Daniel Brown's alone
+const gapCanApprove = async req => ((await growthOn()) ? ownerOnly(req) : gapCanEdit(req));
+const gapNeedOwner = (req, res, next) => { gapCanApprove(req).then(ok => (ok ? next() : res.status(403).json({ error: 'Only Daniel Brown can approve, hold or send a Gap Brief. Your edits are saved and waiting for him.' }))).catch(e => res.status(500).json({ error: e.message })); };
 const gbEsc = s => String(s == null ? '' : s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 const gbDash = s => String(s == null ? '' : s).replace(/[–—]/g, '-');
 function gbFmt(s, dark) {
@@ -22374,7 +22473,7 @@ ${sectionHead(4, 'Your 60-second gap check')}${h2(c.checkTitle).replace('margin:
 
 // Recipients for a brief: Warm, consent recorded, not suppressed, sent by SES, and this brief is their next sector
 function gapRecipients(contacts, sector) {
-  return contacts.filter(c => c.status === 'Warm' && !c.needsRecording && !c.suppressed && c.route === 'ses' && c.sector === sector && audIsEmail(c.email));
+  return contacts.filter(c => c.status === 'Warm' && !c.needsRecording && !c.suppressed && !c.held && c.route === 'ses' && c.sector === sector && audIsEmail(c.email));
 }
 const gapFirstName = n => { const t = String(n || '').trim().split(/\s+/)[0] || ''; return /^[A-Za-z][A-Za-z'-]{0,30}$/.test(t) ? t : ''; };
 
@@ -22455,14 +22554,14 @@ app.get('/api/gap/briefs', async (req, res) => {
     const rows = [];
     for (const b of briefs) rows.push(await gapView(b, contacts, sends));
     rows.sort((a, b) => b.issue - a.issue || a.sector.localeCompare(b.sector));
-    res.json({ data: rows, canEdit: gapCanEdit(req), canSend: isAdmin(req), preview: isPreview(), sendHour: GAP_SEND_HOUR, owners: audOwners(), today: gapTodayUK() });
+    res.json({ data: rows, canEdit: gapCanEdit(req), canApprove: await gapCanApprove(req), canSend: (await growthOn()) ? ownerOnly(req) : isAdmin(req), preview: isPreview(), sendHour: GAP_SEND_HOUR, owners: audOwners(), today: gapTodayUK() });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
 // For the pop-up when the dashboard opens
 app.get('/api/gap/pending', async (req, res) => {
   try {
-    if (!gapCanEdit(req)) return res.json({ canApprove: false, count: 0, briefs: [] });
+    if (!(await gapCanApprove(req))) return res.json({ canApprove: false, count: 0, briefs: [] }); // build 76.2
     const today = gapTodayUK();
     const draft = (await gapBriefsTable.list()).filter(b => b.status === 'Draft' && String(b.send_date) >= today);
     if (!draft.length) return res.json({ canApprove: true, count: 0, briefs: [] });
@@ -22512,7 +22611,7 @@ async function gapSetStatus(req, res, from, to, patch, auditNote) {
   auditLog(auditActorOf(req), 'updated', 'gap_brief', `${b.sector} issue ${b.issue}`, auditNote);
   return res.json({ ok: true, status: to });
 }
-app.post('/api/gap/briefs/:id/approve', gapNeedEdit, async (req, res) => {
+app.post('/api/gap/briefs/:id/approve', gapNeedOwner, async (req, res) => {
   try {
     const b = (await gapBriefsTable.list()).find(x => x.id === req.params.id);
     if (!b) return res.status(404).json({ error: 'Not found' });
@@ -22521,14 +22620,14 @@ app.post('/api/gap/briefs/:id/approve', gapNeedEdit, async (req, res) => {
     await gapSetStatus(req, res, ['Draft', 'Held'], 'Approved', () => ({ approved_by: actorOf(req), approved_at: rfxNow(), held_reason: '' }), 'approved');
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.post('/api/gap/briefs/:id/hold', gapNeedEdit, async (req, res) => {
+app.post('/api/gap/briefs/:id/hold', gapNeedOwner, async (req, res) => {
   try {
     const why = gbDash((req.body || {}).reason).trim();
     if (!why) return res.status(400).json({ error: 'Say why you are holding it back' });
     await gapSetStatus(req, res, ['Draft', 'Approved'], 'Held', () => ({ held_reason: why.slice(0, 300), approved_by: '', approved_at: '' }), 'held: ' + why.slice(0, 100));
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-app.post('/api/gap/briefs/:id/reopen', gapNeedEdit, async (req, res) => {
+app.post('/api/gap/briefs/:id/reopen', gapNeedOwner, async (req, res) => {
   try { await gapSetStatus(req, res, ['Held', 'Approved', 'Missed'], 'Draft', () => ({ approved_by: '', approved_at: '', held_reason: '' }), 'moved back to draft'); }
   catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -22681,7 +22780,7 @@ async function gapRemind() {
   const list = waiting.map(b => `- ${b.sector}`).join('\n');
   const text = `${waiting.length} Gap Brief${waiting.length > 1 ? 's are' : ' is'} still waiting for approval and ${waiting.length > 1 ? 'are' : 'is'} due to send today at ${GAP_SEND_HOUR}:00:\n\n${list}\n\nOpen Marketing > Gap Briefs in the workspace to approve or hold ${waiting.length > 1 ? 'them' : 'it'}. Anything not approved simply does not go this fortnight.`;
   let n = 0;
-  for (const k of GAP_APPROVERS) {
+  for (const k of ((await growthOn()) ? ['dan'] : GAP_APPROVERS)) { // build 76.2: only Daniel Brown approves
     const p = profileOf(k);
     try {
       await engineMail.send({ route: 'm365', from: profileOf('dan').email, fromName: 'Live 2 Help Workspace', to: p.email, subject: `${waiting.length} Gap Brief${waiting.length > 1 ? 's' : ''} still waiting for approval`, text, kind: 'gap-reminder', user: 'system', skipSuppression: true });
@@ -22701,7 +22800,7 @@ app.get('/api/cron/gap-send', cronOnly, async (req, res) => {
   }));
 });
 // Admin only: send the approved briefs that are due right now (also picks up late approvals on send day)
-app.post('/api/gap/send-now', requireAdmin, async (req, res) => {
+app.post('/api/gap/send-now', (req, res, next) => (isAdmin(req) ? gapNeedOwner(req, res, next) : res.status(403).json({ error: 'Only Dan can do this' })), async (req, res) => {
   try {
     const out = await gapSendDue({ force: true });
     auditLog(auditActorOf(req), 'sent', 'gap_brief', 'send now', out.preview ? 'preview' : `${out.sent} sent, ${out.skipped} skipped, ${out.failed} failed`);
@@ -22771,6 +22870,10 @@ function coldWeeks(since) {
   if (!(d >= 14)) return '';
   const w = Math.round(d / 7);
   return w >= 8 ? ' for over two months' : ` for about ${w} weeks`;
+}
+async function coldLiveMatches(wk) {
+  const r = (await rfxResultsTable.list().catch(() => [])).find(x => x.id === wk.result_id) || { company: wk.company, role: wk.role };
+  return (await rfxPoolMatchesFor(r).catch(() => [])).length;
 }
 // Builds the plain text of one email in the sequence (without the footer, which the server always adds). No AI: filled from the contact, Role Finder and the Problem chart.
 function coldBuild(step, c, owner, prob, firstSubject) {
@@ -22866,6 +22969,7 @@ function coldWhyNot(c, seq, owner, today) {
   if (!c) return 'Not found in Lead Clients or Role Finder prospects';
   if (c.emailBad) return 'Email bounced on ' + c.emailBad + (c.emailBadReason ? ' (' + c.emailBadReason + ')' : '') + ': find a new address';
   if (c.suppressed) return 'Opted out: ' + c.suppressed;
+  if (c.held) return c.held + ' (outreach waits until they start or leave the process)';
   if (lc(c.emailStatus) === 'guess') return 'Guessed email address (not found on their website): confirm it, then set the email status to checked';
   if (c.status !== 'Cold') return c.status === 'Warm' ? 'Warm: gets the Gap Brief instead' : 'Status ' + c.status;
   if (c.route !== 'm365') return 'Cannot be emailed';
@@ -22915,7 +23019,9 @@ async function coldBatch(owner) {
     const prob = coldPickProblem(c.sector, problems, seqs);
     if (!prob) { out.noProblem++; continue; }
     const wk = works.get(c.email);
-    const mail = coldBuild(1, wk ? { ...c, poolMatches: Number(wk.pool_matches) || 0, roleSeen: c.roleSeen || wk.role, roleWhere: c.roleWhere || wk.location } : c, owner, prob);
+    // build 76.1: count the screened matches now, so anyone placed or in process since is not offered
+    const liveMatches = wk ? await coldLiveMatches(wk) : 0;
+    const mail = coldBuild(1, wk ? { ...c, poolMatches: liveMatches, roleSeen: c.roleSeen || wk.role, roleWhere: c.roleWhere || wk.location } : c, owner, prob);
     out.items.push({ key: c.email + '|1', email: c.email, name: c.name, company: c.company, sector: c.sector, step: 1, newSeq: true, seqId: coldSeqId(c.email), problemId: prob.id, kind: c.kind, ...mail });
     // pretend this problem was just used so the next contact in the same sector gets the next one along
     seqs.push({ problem_id: prob.id, started_at: rfxNow() });
@@ -22983,14 +23089,15 @@ app.get('/api/cold/batch', async (req, res) => {
     const owner = isAdmin(req) && req.query.owner ? lc(req.query.owner) : me;
     if (!audOwnerOk(owner)) return res.status(400).json({ error: 'Unknown owner' });
     const b = await coldBatch(owner);
-    res.json({ ...b, me, canAct: coldCanAct(req, owner), owners: isAdmin(req) ? audOwners() : [], preview: isPreview(), sendHours: [COLD_SEND_FROM_HOUR, COLD_SEND_TO_HOUR] });
+    res.json({ ...b, me, canAct: coldCanAct(req, owner), canSend: (await growthOn()) ? ownerOnly(req) : coldCanAct(req, owner), sendsFrom: profileOf(owner).email, owners: isAdmin(req) ? audOwners() : [], preview: isPreview(), sendHours: [COLD_SEND_FROM_HOUR, COLD_SEND_TO_HOUR] });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post('/api/cold/send', async (req, res) => {
   try {
     const owner = lc((req.body || {}).owner || actorOf(req));
     if (!audOwnerOk(owner)) return res.status(400).json({ error: 'Unknown owner' });
-    if (!coldCanAct(req, owner)) return res.status(403).json({ error: 'You can only send your own batch' });
+    // build 76.2: only Daniel Brown approves and sends. It still goes from the owner's mailbox.
+    if ((await growthOn()) ? !ownerOnly(req) : !coldCanAct(req, owner)) return res.status(403).json({ error: (await growthOn()) ? 'Only Daniel Brown can approve and send. Your batch is built and waiting for him.' : 'You can only send your own batch' });
     const items = Array.isArray((req.body || {}).items) ? req.body.items.slice(0, 60) : [];
     if (!items.length) return res.status(400).json({ error: 'Tick at least one email to send' });
     const out = await coldSendBatch(owner, items, lc(actorOf(req)));
@@ -23317,6 +23424,31 @@ app.post('/api/cold/resume', requireAdmin, async (req, res) => {
 // Morning reminder (runs inside the daily job): tell Dan and Ella if a batch is waiting
 async function coldRemind() {
   if (isPreview() || !coldIsWeekday()) return { skipped: true };
+  if (!(await growthOn())) return coldRemindBefore76();
+  const out = { sweeps: 0, reminded: [] };
+  // build 76.2: every batch waits for Daniel Brown's approval, so one reminder to him lists each mailbox
+  const lines = [];
+  let total = 0;
+  for (const o of audOwners()) {
+    const b = await coldBatch(o.key);
+    if (!b.items.length) continue;
+    const nNew = b.items.filter(i => i.step === 1).length, nFol = b.items.length - nNew;
+    total += b.items.length;
+    lines.push(`- ${o.name}: ${nNew} new and ${nFol} follow-up, sending from ${profileOf(o.key).email}`);
+    out.reminded.push(o.key);
+  }
+  if (!total) return out;
+  try {
+    await engineMail.send({ route: 'm365', from: profileOf('dan').email, fromName: 'Live 2 Help Workspace', to: profileOf('dan').email, subject: `${total} cold email${total === 1 ? '' : 's'} waiting for your approval`,
+      text: `These cold email batches are ready:\n\n${lines.join('\n')}\n\nOpen Marketing > Cold Outreach in the workspace, read them, and click Approve and send. Each one goes from the owner's own mailbox. Nothing goes without your click.`, kind: 'cold-reminder', user: 'system' });
+  } catch (e) { console.error('Cold reminder failed:', e.message); }
+  return out;
+}
+
+
+// the reminder before build 76 (each owner told about their own batch), used until the growth engine is switched on
+async function coldRemindBefore76() {
+  if (isPreview() || !coldIsWeekday()) return { skipped: true };
   const out = { sweeps: 0, reminded: [] };
   for (const k of GAP_APPROVERS) {
     const b = await coldBatch(k);
@@ -23331,6 +23463,9 @@ async function coldRemind() {
   }
   return out;
 }
+
+
+/* ======================================================================
 
 
 /* ======================================================================
@@ -24869,6 +25004,13 @@ async function mailSuggestApply(s, actor) {
     }
   }
   if (isClientType(s.contact_type)) {
+    if (s.kind === 'new_role') {
+      const owner = s.company ? (await growthAccountOwners()).ownerOf(s.company) : lc(s.owner || 'dan');
+      await addAutoTasks([{ key: `newrole-${hashShort(s.id)}`, user: owner, priority: 'High', dueDate: toISODate(new Date()),
+        title: `${s.company || s.contact_name || 'A client'} mentioned a new role`,
+        context: `${s.contact_name || s.contact_email} wrote: "${String(s.evidence || s.subject || '').slice(0, 200)}". Reply, take the brief, and open the role. Picked up by mailbox sync from "${String(s.subject || '').slice(0, 100)}".` }]);
+      return `Task added for ${profileOf(owner).fullName || owner} to take the brief`;
+    }
     if (s.kind === 'role_on_hold' || s.kind === 'role_filled') {
       const roles = (await rolesTable.list()).filter(r => lc(r.company) === lc(s.company) && ['open', 'hold'].includes(lc(r.status) || 'open'));
       let pick = roles.filter(r => s.role && lc(r.role) === lc(s.role));
@@ -24898,6 +25040,12 @@ const hashShort = x => crypto.createHash('sha1').update(String(x)).digest('hex')
 // Build 70: when the offer went out through the dashboard and the candidate's own reply (from the address it was sent to, within 21 days
 // after it was sent) accepts or withdraws, the card moves by itself. Everything else stays a one click suggestion.
 async function mailAutoApply(s, info) {
+  // build 76.4: a client mentioning a new role gets a task straight away (a task changes nothing on a record)
+  if (s.kind === 'new_role' && isClientType(s.contact_type) && (await growthOn())) {
+    const result = await mailSuggestApply(s, 'auto');
+    await mailSuggestTable.updateWhere(x => x.id === s.id, x => ({ ...x, status: 'accepted', handled_by: 'auto', handled_at: new Date().toISOString(), result }));
+    return true;
+  }
   if (!['offer_accepted', 'candidate_withdrawn'].includes(s.kind) || s.contact_type !== 'candidate') return false;
   const row = (await offerDetailsTable.list()).find(o => o.id === placementKey(s.company, s.contact_name, s.role));
   if (!row) return false;
@@ -24948,6 +25096,570 @@ app.delete('/api/mailsync/do-not-log/:email', mailOwnerGuard, async (req, res) =
     await mailSync.removeDoNotLog(req.params.email);
     auditLog(auditActorOf(req), 'removed', 'mailbox_sync_do_not_log', req.params.email, 'logging can resume for this address');
     res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+
+/* ======================================================================
+   Build 76: growth engine (76.1 to 76.6). Rules live in growth.js and credit-check.js (pure, tested).
+   - 76.1 placed candidates are protected: badge in the talent pool, left out of Pool matches, spec sends,
+     the weekly match report and the "screened candidates" line in cold emails until 12 months after start
+     (or released by hand with a reason). Candidates live in another pipeline show In process.
+   - 76.2 owner order is contact, company, sector, then Daniel Brown. Only Daniel Brown approves Gap Briefs and
+     sends cold batches (they still go from the owner's mailbox). Dormant client status.
+   - 76.3 candidate employers and referee companies become prospects at Identified, held while the candidate is
+     in process. At Start Date Ella gets "Pitch backfill at [old employer]" due in 5 working days.
+   - 76.4 client care: Day 80 guarantee check-in from Daniel Brown, quarterly forecast task, 60 days no contact = At risk.
+   - 76.5 weekly match report in the Monday digest and on Role Finder.
+   - 76.6 credit check from Companies House on client creation and before terms; red blocks unless proforma.
+   ====================================================================== */
+const poolReleasesTable = makeSimpleTable({
+  tab: 'Pool Releases',
+  header: ['id', 'name', 'email', 'kind', 'back_on', 'reason', 'client', 'by', 'at'],
+  path: null,
+  label: 'Pool release',
+});
+const candidateEmployersTable = makeSimpleTable({
+  tab: 'Candidate Employers',
+  header: ['id', 'name', 'email', 'role', 'company', 'employer', 'reason_for_leaving', 'source', 'updated_at'],
+  path: null,
+  label: 'Candidate employer',
+});
+const creditChecksTable = makeSimpleTable({
+  tab: 'Credit Checks',
+  header: ['id', 'company', 'company_number', 'rating', 'reasons', 'facts', 'checked_at', 'checked_by', 'trigger', 'reviewed_by', 'reviewed_at', 'review_note', 'previous_rating'],
+  path: null,
+  label: 'Credit check',
+});
+const GROWTH_CAPTURE_SOURCES = ['Candidate employer', 'Referee company'];
+// The switch: the live workspace keeps the old behaviour until Daniel Brown approves (POST /api/growth/switch). /dashboard-next always has it.
+let growthSwitchCache = { at: 0, on: false };
+async function growthLiveOn() {
+  if (Date.now() - growthSwitchCache.at < 60000) return growthSwitchCache.on;
+  const r = (await settingsTable.list().catch(() => [])).find(o => o.id === 'growth76_live');
+  growthSwitchCache = { at: Date.now(), on: !!r && r.value === 'on' };
+  return growthSwitchCache.on;
+}
+async function growthOn() { return isPreview() || growthLiveOn(); }
+const growthStatusIfOn = async () => ((await growthOn()) ? growthStatus().catch(() => null) : null);
+const growthSlug = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 60);
+
+/* ---------- 76.1 who is placed or in process ---------- */
+let growthStatusCache = { at: 0, v: null };
+async function growthStatus(fresh) {
+  if (!fresh && growthStatusCache.v && Date.now() - growthStatusCache.at < 30000) return growthStatusCache.v;
+  const [rows, poolRows, releases] = await Promise.all([readAllRows().catch(() => []), readPoolRowsQuick().catch(() => []), poolReleasesTable.list().catch(() => [])]);
+  const pipeline = rows.filter(r => r && r[0]).map(rowToCandidate).filter(c => !isTestRecord(c.name, c.notes));
+  const pool = poolRows.filter(r => r && r[0]).map(rowToPoolEntry)
+    .filter(p => lc(p.erased) !== 'yes' && p.role !== TALENT_POOL_ROLE)
+    .map(p => ({ name: p.name, email: p.email, company: p.company, role: p.role, currentStage: p.currentStage, inPipeline: p.inPipeline }));
+  const v = growth.candidateStatus({ pipeline, pool, releases, today: todayISO() });
+  growthStatusCache = { at: Date.now(), v };
+  return v;
+}
+const growthProtect = (st, p) => (st ? growth.protectionOf(st.lookup({ name: p.name, email: p.email })) : null);
+
+// Every employer we know for one person: application forms, the CV index, and anywhere they were placed
+async function growthEmployersMap(st) {
+  const [emp, idx, poolRows] = await Promise.all([candidateEmployersTable.list().catch(() => []), poolCvIndexTable.list().catch(() => []), readPoolRowsQuick().catch(() => [])]);
+  const byPool = new Map();
+  const keyOf = p => lc(p.email) || growth.normName(p.name);
+  const byPerson = new Map();
+  const add = (p, name) => { const k = keyOf(p); const e = growth.cleanEmployer(name); if (!k || !e) return; const s = byPerson.get(k) || new Set(); s.add(e); byPerson.set(k, s); };
+  emp.filter(e => e.source === 'Candidate employer').forEach(e => add(e, e.employer));
+  const poolById = new Map(poolRows.filter(r => r && r[0]).map(r => [r[0], rowToPoolEntry(r)]));
+  idx.forEach(i => { const p = poolById.get(i.id); if (!p) return; add(p, i.employer); String(i.past_employers || '').split(';').forEach(x => add(p, x)); });
+  return {
+    of(p) {
+      const out = new Set([...(byPerson.get(keyOf(p)) || []), ...(byPerson.get(growth.normName(p.name)) || [])]);
+      const s = st && st.lookup({ name: p.name, email: p.email });
+      (s && s.previous || []).forEach(x => out.add(x));
+      return [...out];
+    },
+    byPool,
+  };
+}
+
+/* ---------- 76.2 sector owners and account owners ---------- */
+async function growthSectorOwners() {
+  return growth.sectorOwnersFrom(await settingsTable.list().catch(() => []), k => audOwnerOk(k));
+}
+// The account owner of a company: company owner, then the owner of its sector, then Daniel Brown
+async function growthAccountOwners() {
+  const [comps, so] = await Promise.all([companySettingsTable.list().catch(() => []), growthSectorOwners()]);
+  const by = new Map(comps.map(c => [audCompanyKey(c.company), c]));
+  return {
+    sectorOwners: so,
+    settingsOf: company => by.get(audCompanyKey(company)) || {},
+    ownerOf(company, extraSector) {
+      const c = by.get(audCompanyKey(company)) || {};
+      return growth.resolveOwner({ companyOwner: c.owner, sectors: [...audSectors(c.sector), extraSector].filter(Boolean), sectorOwners: so, fallback: AUD_DEFAULT_OWNER }).owner;
+    },
+    statusOf: company => lc((by.get(audCompanyKey(company)) || {}).client_status),
+  };
+}
+const growthSigFor = k => { const p = profileOf(k); return [p.fullName, p.title, 'Live 2 Help Recruitment', p.email, p.phone, 'www.live2helprecruitment.co.uk'].filter(Boolean).join('\n'); };
+
+/* ---------- 76.3 prospect capture ---------- */
+async function growthEnsureProspect({ employer, source, candidate, role, client, held }) {
+  const company = growth.cleanEmployer(employer);
+  if (!company || isPreview()) return { skipped: 'no company' };
+  const n = rfxNormCompany(company);
+  if (!n || (client && rfxNormCompany(client) === n)) return { skipped: 'same as the client' };
+  const clients = await readClientRows().catch(() => []);
+  if (clients.some(r => rfxNormCompany(r[1]) === n)) return { skipped: 'already a client' };
+  const ctx = await rfxContext().catch(() => null);
+  if (ctx && ctx.suppressedCompanies.has(n)) return { skipped: 'opted out' };
+  const ref = `${candidate}${role ? ' (' + role + (client ? ' at ' + client : '') + ')' : ''}`;
+  const existing = (await lpxTable.list()).find(l => rfxNormCompany(l.company) === n);
+  const hold = held ? 'yes' : '';
+  const holdReason = held ? 'Held - candidate in process' : '';
+  if (existing) {
+    if (['lost', 'archived', 'converted'].includes(existing.stage)) return { skipped: 'lead closed', id: existing.id };
+    const refs = String(existing.candidate_ref || '').split(' | ').filter(Boolean);
+    if (!refs.includes(ref)) refs.push(ref);
+    const patch = { ...existing, candidate_ref: refs.slice(-6).join(' | '), updated_at: rfxNow() };
+    // only a lead still at Identified or Contacted is held; one already in conversation is left alone
+    if (held && ['identified', 'contacted'].includes(existing.stage)) Object.assign(patch, { hold, hold_reason: holdReason });
+    await lpxTable.upsert(patch);
+    return { updated: existing.id };
+  }
+  const comps = await growthAccountOwners();
+  const sector = audSectors((comps.settingsOf(client) || {}).sector)[0] || '';
+  const owner = comps.ownerOf(company, sector);
+  const now = rfxNow();
+  const lead = await lpxTable.upsert({
+    id: rfxId('lp'), company, stage: 'identified', contact_name: '', job_title: '', email: '', email_status: '', phone: '', website: '', address: '',
+    source, result_id: '', role_seen: '', notes: `${source} of ${ref}. Logged by the growth engine.`, lost_reason: '', owner,
+    created_at: now, updated_at: now, history: lpxHistory('', 'identified', 'system'), hold, hold_reason: holdReason, candidate_ref: ref, sector,
+  });
+  auditLog('system', 'created', 'lead', company, `${source}: ${ref}${held ? ' (held)' : ''}`);
+  return { created: lead.id };
+}
+
+// Records an employer for a candidate (from a form, the CV index, or a referee) and makes the prospect
+async function growthCapture({ name, email, role, company, employer, reason, source }) {
+  const emp = growth.cleanEmployer(employer);
+  if (!name || !emp) return { skipped: true };
+  const id = 'ce-' + crypto.createHash('sha1').update([source, lc(email) || growth.normName(name), rfxNormCompany(emp)].join('|')).digest('hex').slice(0, 14);
+  const prev = (await candidateEmployersTable.list().catch(() => [])).find(x => x.id === id) || {};
+  await candidateEmployersTable.upsert({ ...prev, id, name, email: lc(email), role: role || prev.role || '', company: company || prev.company || '', employer: emp,
+    reason_for_leaving: String(reason || prev.reason_for_leaving || '').slice(0, 1000), source, updated_at: rfxNow() });
+  if (!(await growthOn())) return { recorded: true }; // the employer is kept; prospects start once the growth engine is on
+  const st = await growthStatus(true);
+  const s = st.lookup({ name, email });
+  return growthEnsureProspect({ employer: emp, source, candidate: name, role, client: company, held: growth.holdFor(s).held });
+}
+
+// Daily: holds follow the candidate, backfill tasks at Start Date, CV index employers captured
+async function growthCaptureStep() {
+  if (isPreview()) return { skipped: true };
+  const st = await growthStatus(true);
+  const today = todayISO();
+  const out = { captured: 0, held: 0, released: 0, backfill: 0 };
+  // employers read from CVs of people in a live pipeline become prospects too
+  const [idx, poolRows, emps] = await Promise.all([poolCvIndexTable.list().catch(() => []), readPoolRowsQuick().catch(() => []), candidateEmployersTable.list().catch(() => [])]);
+  const known = new Set(emps.map(e => (lc(e.email) || growth.normName(e.name)) + '|' + rfxNormCompany(e.employer)));
+  const poolById = new Map(poolRows.filter(r => r && r[0]).map(r => [r[0], rowToPoolEntry(r)]));
+  for (const i of idx) {
+    if (!i.employer) continue;
+    const p = poolById.get(i.id); if (!p || p.role === TALENT_POOL_ROLE || lc(p.erased) === 'yes') continue;
+    const s = st.lookup({ name: p.name, email: p.email });
+    if (!s || !s.status) continue; // only people in a pipeline or placed: the talent pool alone is not a reason to approach their employer
+    const k = (lc(p.email) || growth.normName(p.name)) + '|' + rfxNormCompany(i.employer);
+    if (known.has(k)) continue;
+    known.add(k);
+    const r = await growthCapture({ name: p.name, email: p.email, role: p.role, company: p.company, employer: i.employer, reason: '', source: 'Candidate employer' }).catch(e => ({ error: e.message }));
+    if (r && r.created) out.captured++;
+  }
+  // holds follow the candidate
+  const all = await candidateEmployersTable.list().catch(() => []);
+  const heldCos = new Set();
+  for (const e of all) { const s = st.lookup({ name: e.name, email: e.email }); if (growth.holdFor(s).held) heldCos.add(rfxNormCompany(e.employer)); }
+  const capturedCos = new Set(all.map(e => rfxNormCompany(e.employer)));
+  await lpxTable.updateWhere(l => capturedCos.has(rfxNormCompany(l.company)) && ((l.hold === 'yes') !== heldCos.has(rfxNormCompany(l.company))) && (heldCos.has(rfxNormCompany(l.company)) ? ['identified', 'contacted'].includes(l.stage) : true),
+    l => { const h = heldCos.has(rfxNormCompany(l.company)); if (h) out.held++; else out.released++; return { ...l, hold: h ? 'yes' : '', hold_reason: h ? 'Held - candidate in process' : '', updated_at: rfxNow() }; });
+  // backfill pitch at Start Date
+  const tasks = [];
+  for (const e of all.filter(x => x.source === 'Candidate employer')) {
+    const s = st.lookup({ name: e.name, email: e.email });
+    if (!s || s.status !== 'placed' || !s.startDate || s.startDate > today) continue;
+    if (growth.daysBetween(s.startDate, today) > 30) continue; // placements from before this was built are not chased
+    if (rfxNormCompany(s.client) === rfxNormCompany(e.employer)) continue;
+    const due = growth.addWorkingDays(s.startDate, growth.BACKFILL_WORKING_DAYS);
+    tasks.push({ key: `backfill-${growthSlug(e.name)}-${growthSlug(e.employer)}`, user: 'ella', title: `Pitch backfill at ${e.employer}`, priority: 'High', dueDate: due < today ? today : due,
+      context: `${e.name} started as ${s.role || 'a new role'} at ${s.client} on ${formatDateUK(s.startDate)}, so ${e.employer} now has a gap to fill. Find the hiring manager, then call or email about backfilling the role. The lead is in Lead Pipeline at Identified.${e.reason_for_leaving ? ' Reason they gave for leaving: ' + e.reason_for_leaving.slice(0, 200) : ''} Never mention ${e.name} by name.` });
+  }
+  out.backfill = await addAutoTasks(tasks).catch(() => 0);
+  return out;
+}
+
+/* ---------- 76.4 client care: Dormant, At risk, quarterly forecast ---------- */
+async function growthLastContact() {
+  const comms = await commsTable.list().catch(() => []);
+  const m = new Map();
+  for (const c of comms) {
+    if (lc(c.entity_type) === 'candidate') continue;
+    if (!['email', 'call', 'meeting', 'video call', 'teams', 'in person', 'linkedin'].includes(lc(c.channel)) && lc(c.channel)) continue;
+    const d = String(c.timestamp || '').slice(0, 10);
+    if (!growth.isISO(d)) continue;
+    for (const name of [c.company, c.entity_name]) { const k = rfxNormCompany(name); if (k && (!m.has(k) || d > m.get(k))) m.set(k, d); }
+  }
+  return m;
+}
+async function growthClientCare() {
+  const [rows, owners, lastContact] = await Promise.all([readClientRows().catch(() => []), growthAccountOwners(), growthLastContact()]);
+  const seen = new Set();
+  const clients = rows.filter(r => r && r[1]).map(rowToClient).filter(c => { const k = rfxNormCompany(c.company); if (!k || seen.has(k)) return false; seen.add(k); return true; })
+    .map(c => ({ company: c.company, status: owners.statusOf(c.company), owner: owners.ownerOf(c.company) }));
+  return { clients, lastContact, ...growth.clientCare({ clients, lastContact, today: todayISO(), norm: rfxNormCompany }) };
+}
+async function growthClientCareStep() {
+  if (isPreview()) return { skipped: true };
+  const today = todayISO();
+  const care = await growthClientCare();
+  const qStart = `${today.slice(0, 4)}-${String((Math.floor((Number(today.slice(5, 7)) - 1) / 3) * 3) + 1).padStart(2, '0')}-01`;
+  const intoQuarter = growth.daysBetween(qStart, today);
+  const tasks = [];
+  care.atRisk.forEach(c => tasks.push({ key: `atrisk-${growthSlug(c.company)}-${c.last || 'none'}`, user: c.owner, priority: 'High', dueDate: today,
+    title: `At risk: no contact with ${c.company} ${c.days === null ? 'logged yet' : 'for ' + c.days + ' days'}`,
+    context: `${c.company} has had no logged call, email or meeting ${c.last ? 'since ' + formatDateUK(c.last) : 'yet'}. Call or email them, ask how the team is and what hiring is coming up, and log it in the Comms Log. If they have gone quiet for good, set them to Dormant on their CRM card.` }));
+  if (intoQuarter <= 45) {
+    care.forecast.forEach(c => tasks.push({ key: `forecast-${growthSlug(c.company)}-${c.quarter}`, user: c.owner, priority: 'Medium', dueDate: today,
+      title: `Quarterly hiring forecast: ${c.company}`,
+      context: `Ask ${c.company} what hiring they expect over the next 3 months (new roles, replacements, growth, seasonal peaks) and log the answer in the Comms Log.` }));
+    care.dormant.forEach(c => tasks.push({ key: `dormant-${growthSlug(c.company)}-${c.quarter}`, user: c.owner, priority: 'Low', dueDate: today,
+      title: `Quarterly check-in: ${c.company} (Dormant)`,
+      context: `${c.company} is Dormant, so there is no chasing. One friendly check-in this quarter: is anything coming up? If they are hiring again, set them back to Active on their CRM card.` }));
+  }
+  return { added: await addAutoTasks(tasks).catch(() => 0), atRisk: care.atRisk.length, dormant: care.dormant.length };
+}
+
+/* ---------- 76.5 weekly match report ---------- */
+async function growthWeeklyMatches() {
+  const st = await growthStatus(true);
+  const [poolRows, adverts, roles, scores, sends, works, owners, employers] = await Promise.all([
+    readPoolRows().catch(() => []), rfxResultsTable.list().catch(() => []), rolesTable.list().catch(() => []), poolMatchTable.list().catch(() => []),
+    specSendsTable.list().catch(() => []), rfxWorkTable.list().catch(() => []), growthAccountOwners(), growthEmployersMap(st),
+  ]);
+  const pool = poolRows.filter(r => r && r[0]).map(r => rowToPoolEntry(r));
+  const candidates = pool.map(p => {
+    const s = st.lookup({ name: p.name, email: p.email });
+    return { poolId: p.id, name: p.name, consentOk: poolConsentOk(p), erased: lc(p.erased) === 'yes', status: s ? s.status : '', employers: employers.of(p) };
+  });
+  const workBy = new Map(works.filter(w => w.status !== 'undone').map(w => [rfxNormCompany(w.company), w]));
+  const today = todayISO();
+  const targets = [];
+  for (const a of adverts) {
+    if (!['new', 'shortlisted'].includes(lc(a.status))) continue;
+    const posted = String(a.posted_date || a.first_seen || '').slice(0, 10);
+    if (growth.isISO(posted) && growth.daysBetween(posted, today) > 60) continue;
+    const w = workBy.get(rfxNormCompany(a.company));
+    targets.push({ key: matchRoleKey(a.company, a.role), kind: 'advert', company: a.company, role: a.role, rfxId: a.id, owner: (w && w.owner) || owners.ownerOf(a.company, w && w.sector) });
+  }
+  for (const r of roles) {
+    if (lc(r.status) !== 'open' || owners.statusOf(r.company) === 'dormant') continue;
+    const inPipeline = new Set(pool.filter(p => lc(p.company) === lc(r.company) && lc(p.role) === lc(r.role) && p.inPipeline).map(p => p.id));
+    targets.push({ key: matchRoleKey(r.company, r.role), kind: 'client_role', company: r.company, role: r.role, owner: owners.ownerOf(r.company), inPipeline });
+  }
+  const wm = growth.weeklyMatches({ candidates, targets, scores, specSends: sends, today, norm: rfxNormCompany });
+  return { ...wm, results: growth.specResults(sends, growth.addDaysISO(today, -7)), resultsMonth: growth.specResults(sends, growth.addDaysISO(today, -30)) };
+}
+function growthMatchesText(wm) {
+  const lines = ['WEEKLY MATCHES'];
+  const owners = Object.keys(wm.byOwner);
+  if (!owners.length) lines.push('- No new pairings this week (scores come from Pool matches run on Role Finder adverts and open roles)');
+  owners.forEach(o => {
+    lines.push(`${profileOf(o).fullName || o}:`);
+    wm.byOwner[o].forEach(p => lines.push(`  - ${p.name} (${p.score}) for ${p.role} at ${p.company}${p.kind === 'advert' ? ' - Role Finder advert, spec send' : ' - open client role, add to the pipeline'}`));
+  });
+  const r = wm.results;
+  lines.push(`- Last 7 days: ${r.sends} spec send${r.sends === 1 ? '' : 's'} (${r.fromReport} from this report), ${r.replies} repl${r.replies === 1 ? 'y' : 'ies'}, ${r.meetings} meeting${r.meetings === 1 ? '' : 's'}`);
+  lines.push('- Open Role Finder > Weekly matches to send anonymised profiles in one click.');
+  return lines.join('\n');
+}
+async function growthMondayStep() {
+  if (isPreview() || !(await growthOn())) return { skipped: true };
+  const wm = await growthWeeklyMatches();
+  const ella = (wm.byOwner.ella || []).length;
+  if (ella) await addAutoTasks([{ key: `weekly-matches-${todayISO()}`, user: 'ella', priority: 'Medium', dueDate: todayISO(), title: `Weekly matches: ${ella} pairing${ella === 1 ? '' : 's'} ready`,
+    context: 'Open Role Finder > Weekly matches. Each pairing opens the anonymised spec send screen in one click. Placed and in process candidates are already left out.' }]).catch(() => {});
+  return { pairings: wm.total, ella };
+}
+
+/* ---------- 76.6 credit check ---------- */
+async function creditNumberFor(company) {
+  try {
+    const pool = onbPool();
+    const r = await pool.query('select company_number from client_billing where lower(company) = lower($1) and company_number <> \'\' limit 1', [company]);
+    if (r.rows[0] && r.rows[0].company_number) return r.rows[0].company_number;
+  } catch (e) { /* no onboarding database */ }
+  const prev = (await creditChecksTable.list().catch(() => [])).find(x => x.id === 'cc-' + growthSlug(company));
+  if (prev && prev.company_number) return prev.company_number;
+  const hit = await rfxChFind(company).catch(() => null);
+  return hit ? hit.number : '';
+}
+async function creditRun(company, { number, trigger, actor } = {}) {
+  company = String(company || '').trim();
+  if (!company) throw new Error('company is required');
+  const id = 'cc-' + growthSlug(company);
+  const prev = (await creditChecksTable.list().catch(() => [])).find(x => x.id === id) || null;
+  let num = String(number || '').trim().toUpperCase().replace(/\s+/g, '');
+  let profile = null, charges = null, officers = null, failed = '';
+  if (!process.env.COMPANIES_HOUSE_API_KEY) failed = 'The Companies House key is not set on the server';
+  else {
+    try {
+      if (!num) num = await creditNumberFor(company);
+      if (num) {
+        profile = await rfxCh('/company/' + encodeURIComponent(num));
+        if (profile) [charges, officers] = await Promise.all([rfxCh(`/company/${encodeURIComponent(num)}/charges?items_per_page=100`).catch(() => null), rfxCh(`/company/${encodeURIComponent(num)}/officers?items_per_page=100`).catch(() => null)]);
+      }
+    } catch (e) { failed = 'Companies House could not be reached (' + e.message + ')'; }
+  }
+  const res = scoreCredit({ profile, charges, officers, today: todayISO() });
+  if (failed) res.reasons.unshift({ level: 'amber', text: failed });
+  const changed = !prev || prev.rating !== res.rating;
+  const row = {
+    id, company, company_number: num || (prev && prev.company_number) || '', rating: res.rating, reasons: JSON.stringify(res.reasons).slice(0, 4000), facts: JSON.stringify(res.facts).slice(0, 2000),
+    checked_at: new Date().toISOString(), checked_by: actor || 'system', trigger: trigger || 'manual',
+    // a review stands only while the rating stays the same
+    reviewed_by: changed ? '' : (prev.reviewed_by || ''), reviewed_at: changed ? '' : (prev.reviewed_at || ''), review_note: changed ? '' : (prev.review_note || ''),
+    previous_rating: prev ? prev.rating : '',
+  };
+  if (!isPreview()) await creditChecksTable.upsert(row);
+  auditLog(actor || 'system', 'credit_checked', 'client', company, `${res.rating}${trigger ? ' (' + trigger + ')' : ''}`);
+  return { ...creditView(row), worsened: creditWorsened(prev, res) };
+}
+function creditView(r) {
+  if (!r) return null;
+  let reasons = [], facts = {};
+  try { reasons = JSON.parse(r.reasons || '[]'); } catch (e) { reasons = []; }
+  try { facts = JSON.parse(r.facts || '{}'); } catch (e) { facts = {}; }
+  return { company: r.company, number: r.company_number, rating: r.rating, reasons, facts, checkedAt: r.checked_at, checkedBy: r.checked_by, trigger: r.trigger,
+    reviewedBy: r.reviewed_by, reviewedAt: r.reviewed_at, reviewNote: r.review_note, previousRating: r.previous_rating, reviewed_at: r.reviewed_at };
+}
+async function creditProforma(company) {
+  const t = (await clientTermsTable.list().catch(() => [])).find(x => audCompanyKey(x.company) === audCompanyKey(company));
+  return lc(t && t.payment_mode) === 'proforma';
+}
+// Before terms go: run a check if there is none (or it is over 30 days old), then apply the gate
+async function creditGateFor(company, actor) {
+  let check = creditView((await creditChecksTable.list().catch(() => [])).find(x => x.id === 'cc-' + growthSlug(company)));
+  const old = !check || !check.checkedAt || growth.daysBetween(String(check.checkedAt).slice(0, 10), todayISO()) > 30;
+  if (old) check = await creditRun(company, { trigger: 'before terms', actor });
+  const proforma = await creditProforma(company);
+  const g = creditTermsGate(check, { proforma });
+  if (!g.ok && check && check.rating !== 'green') {
+    await alertDan('credit-' + growthSlug(company) + '-' + check.rating, `Live 2 Help: terms for ${company} are waiting on the credit check (${check.rating})`,
+      `${g.error}\n\n${(check.reasons || []).map(r => '- ' + r.text).join('\n')}\n\nOpen the client in CRM, Credit check, to review it or set proforma.`).catch(() => {});
+  }
+  return { ...g, rating: check && check.rating };
+}
+async function creditMonthlyStep() {
+  if (isPreview()) return { skipped: true };
+  const month = todayISO().slice(0, 7);
+  const st = (await settingsTable.list().catch(() => [])).find(o => o.id === 'credit_recheck_month');
+  if (st && st.value === month) return { already: month };
+  await settingsTable.upsert({ id: 'credit_recheck_month', value: month, updated_by: 'system' });
+  const care = await growthClientCare();
+  const worse = [];
+  let n = 0;
+  for (const c of care.clients.filter(x => x.status !== 'dormant')) {
+    try { const r = await creditRun(c.company, { trigger: 'monthly re-check' }); n++; if (r.worsened || r.rating === 'red') worse.push(r); }
+    catch (e) { console.error('credit re-check failed for', c.company, e.message); }
+  }
+  if (worse.length) await mailDan(`Credit re-check: ${worse.length} client${worse.length === 1 ? '' : 's'} need a look`,
+    `The monthly Companies House re-check found:\n\n${worse.map(r => `${r.company}: ${r.previousRating || 'new'} to ${r.rating}\n${r.reasons.map(x => '  - ' + x.text).join('\n')}`).join('\n\n')}\n\nNew terms for a red client are blocked unless they are on proforma. Review each one in CRM, Credit check.`).catch(() => {});
+  return { checked: n, worse: worse.length };
+}
+
+async function growthDailyStep() {
+  if (!(await growthOn())) return { off: true };
+  const out = {};
+  for (const [k, fn] of [['capture', growthCaptureStep], ['clientCare', growthClientCareStep], ['credit', creditMonthlyStep]]) {
+    try { out[k] = await fn(); } catch (e) { out[k] = 'FAIL: ' + e.message; }
+  }
+  return out;
+}
+
+/* ---------- routes ---------- */
+app.get('/api/growth/switch', async (req, res) => {
+  try { res.json({ on: await growthLiveOn(), preview: isPreview(), canChange: ownerOnly(req) }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/growth/switch', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.status(403).json({ error: 'Only Daniel Brown can switch the growth engine on' });
+    if (isPreview()) return res.status(409).json({ error: 'Switch it on from the live workspace' });
+    const on = (req.body || {}).on === true;
+    await settingsTable.upsert({ id: 'growth76_live', value: on ? 'on' : 'off', updated_by: actorOf(req) });
+    growthSwitchCache = { at: 0, on: false };
+    auditLog(auditActorOf(req), 'updated', 'growth_engine', 'build 76', on ? 'switched on' : 'switched off');
+    res.json({ ok: true, on });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 76.1 badges for the talent pool
+app.get('/api/growth/protection', async (req, res) => {
+  try {
+    const st = await growthStatus(req.query.fresh === '1');
+    const rows = (await readPoolRowsQuick()).filter(r => r && r[0]).map(rowToPoolEntry);
+    const data = {};
+    rows.forEach(p => { const pr = growthProtect(st, p); if (pr) { const s = st.lookup(p); data[p.id] = { ...pr, client: s.client, startDate: s.startDate, returnsOn: s.returnsOn }; } });
+    res.json({ data });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Release a placed candidate back into the pool now, or set the date they come back. A reason is always kept.
+app.post('/api/growth/release', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const p = b.poolId ? await poolEntryById(String(b.poolId)) : null;
+    const name = (p && p.name) || String(b.name || '').trim(), email = (p && p.email) || String(b.email || '').trim();
+    const reason = String(b.reason || '').trim().slice(0, 300);
+    if (!name) return res.status(400).json({ error: 'Candidate not found' });
+    if (!reason) return res.status(400).json({ error: 'Write the reason. It is kept as the record of why they were released.' });
+    const kind = b.backOn ? 'return_on' : 'release';
+    if (kind === 'return_on' && !growth.isISO(b.backOn)) return res.status(400).json({ error: 'Choose the date they come back into the pool' });
+    const st = await growthStatus(true);
+    const s = st.lookup({ name, email });
+    if (!s || s.status !== 'placed') return res.status(409).json({ error: `${name} is not currently protected as placed` });
+    const row = await poolReleasesTable.append({ id: 'pr-' + Date.now().toString(36), name, email: lc(email), kind, back_on: kind === 'return_on' ? b.backOn : '', reason, client: s.client, by: actorOf(req), at: new Date().toISOString() });
+    growthStatusCache = { at: 0, v: null };
+    auditLog(auditActorOf(req), kind === 'release' ? 'released' : 'return date set', 'talent_pool', name, reason);
+    res.json({ ok: true, data: row });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// 76.2 sector owners (Daniel Brown changes them)
+app.get('/api/growth/sector-owners', async (req, res) => {
+  try { const so = await growthSectorOwners(); res.json({ data: SECTORS.map(s => ({ sector: s.name, owner: so[s.name] || AUD_DEFAULT_OWNER })), owners: audOwners(), canEdit: ownerOnly(req) }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.put('/api/growth/sector-owners', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.status(403).json({ error: 'Only Daniel Brown can change sector owners' });
+    const b = req.body || {};
+    if (!audSectorOk(b.sector) || !audOwnerOk(b.owner)) return res.status(400).json({ error: 'Choose a sector and an owner' });
+    await settingsTable.upsert({ id: growth.SECTOR_OWNER_PREFIX + b.sector, value: lc(b.owner), updated_by: actorOf(req) });
+    auditLog(auditActorOf(req), 'updated', 'sector_owner', b.sector, lc(b.owner));
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 76.2 everything waiting for Daniel Brown's approval, and which mailbox it will send from
+app.get('/api/growth/approvals', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.json({ canApprove: false, count: 0, gap: [], cold: [] });
+    const today = gapTodayUK();
+    const draft = (await gapBriefsTable.list()).filter(b => b.status === 'Draft' && String(b.send_date) >= today);
+    const gap = [];
+    if (draft.length) {
+      const [contacts, sends] = await Promise.all([audResolve(), gapSendsIndex()]);
+      for (const b of draft) { const v = await gapView(b, contacts, sends); gap.push({ id: v.id, sector: v.sector, sendDate: v.sendDate, reach: v.reach, from: v.reachBy.map(x => `${x.name} (${profileOf(x.owner).email}): ${x.n}`) }); }
+    }
+    const cold = [];
+    for (const o of audOwners()) {
+      try {
+        const bt = await coldBatch(o.key);
+        if (!bt.items.length) continue;
+        const nNew = bt.items.filter(i => i.step === 1).length;
+        cold.push({ owner: o.key, name: o.name, from: profileOf(o.key).email, count: bt.items.length, firstTouch: nNew, followUps: bt.items.length - nNew, paused: !!bt.paused });
+      } catch (e) { /* one owner failing does not hide the rest */ }
+    }
+    res.json({ canApprove: true, count: gap.length + cold.reduce((n, c) => n + c.count, 0), gap, cold, sendHour: GAP_SEND_HOUR });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 76.2 Dormant (or back to Active)
+app.post('/api/growth/client-status', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const company = String(b.company || '').trim();
+    const status = lc(b.status) === 'dormant' ? 'dormant' : '';
+    if (!company) return res.status(400).json({ error: 'company is required' });
+    const id = 'cs-' + crypto.createHash('sha1').update(audCompanyKey(company)).digest('hex').slice(0, 14);
+    const ex = (await companySettingsTable.list()).find(c => audCompanyKey(c.company) === audCompanyKey(company));
+    await companySettingsTable.upsert({ ...(ex || { id, company, owner: '', sector: '' }), client_status: status, updated_by: actorOf(req), updated_at: rfxNow() });
+    auditLog(auditActorOf(req), 'updated', 'client_status', company, status || 'active');
+    res.json({ ok: true, status: status || 'active' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 76.4 client care for the CRM: status, owner, last contact, at risk, credit
+app.get('/api/growth/client-care', async (req, res) => {
+  try {
+    const care = await growthClientCare();
+    const credit = new Map((await creditChecksTable.list().catch(() => [])).map(r => [audCompanyKey(r.company), creditView(r)]));
+    const terms = await clientTermsTable.list().catch(() => []);
+    const pf = new Set(terms.filter(t => lc(t.payment_mode) === 'proforma').map(t => audCompanyKey(t.company)));
+    const risk = new Set(care.atRisk.map(c => rfxNormCompany(c.company)));
+    res.json({
+      atRiskDays: growth.AT_RISK_DAYS, canReview: ownerOnly(req),
+      data: care.clients.map(c => ({ company: c.company, status: c.status || 'active', owner: c.owner, ownerName: profileOf(c.owner).fullName, last: care.lastContact.get(rfxNormCompany(c.company)) || '',
+        atRisk: risk.has(rfxNormCompany(c.company)), proforma: pf.has(audCompanyKey(c.company)), credit: credit.get(audCompanyKey(c.company)) || null })),
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 76.5 weekly matches (each person sees their own; Daniel Brown sees everyone's)
+app.get('/api/growth/matches', async (req, res) => {
+  try {
+    const wm = await growthWeeklyMatches();
+    const me = lc(actorOf(req));
+    const byOwner = ownerOnly(req) ? wm.byOwner : { [me]: wm.byOwner[me] || [] };
+    res.json({ byOwner, names: Object.fromEntries(audOwners().map(o => [o.key, o.name])), skipped: wm.skipped, results: wm.results, resultsMonth: wm.resultsMonth });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 76.3 KPI tiles: backfill pitches due vs done, prospects captured
+app.get('/api/growth/kpis', async (req, res) => {
+  try {
+    const today = todayISO(), month = today.slice(0, 7);
+    const tasks = (await getTasksSheet()).map(rowToTask).filter(t => String(t.id).startsWith('auto-backfill-'));
+    const due = tasks.filter(t => t.dueDate && t.dueDate <= today);
+    const isDone = t => ['complete', 'completed', 'done'].includes(lc(t.status));
+    const done = tasks.filter(isDone);
+    const overdue = due.filter(t => !isDone(t) && t.dueDate < today);
+    const leads = (await lpxTable.list()).filter(l => GROWTH_CAPTURE_SOURCES.includes(l.source));
+    res.json({
+      backfill: { total: tasks.length, due: due.length, done: done.length, overdue: overdue.length, open: tasks.length - done.length },
+      prospects: { total: leads.length, month: leads.filter(l => String(l.created_at).slice(0, 7) === month).length, held: leads.filter(l => l.hold === 'yes').length,
+        employer: leads.filter(l => l.source === 'Candidate employer').length, referee: leads.filter(l => l.source === 'Referee company').length },
+    });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// 76.6 credit check routes
+app.get('/api/credit', async (req, res) => {
+  try {
+    const company = String(req.query.company || '').trim();
+    const row = (await creditChecksTable.list().catch(() => [])).find(x => x.id === 'cc-' + growthSlug(company));
+    res.json({ data: creditView(row), proforma: await creditProforma(company), canReview: ownerOnly(req) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/credit/check', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const r = await creditRun(b.company, { number: b.number, trigger: 'manual', actor: auditActorOf(req) });
+    res.json({ ok: true, data: r, preview: isPreview() });
+  } catch (e) { res.status(400).json({ error: e.message }); }
+});
+app.post('/api/credit/review', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.status(403).json({ error: 'Only Daniel Brown can review a credit check' });
+    const b = req.body || {};
+    const note = String(b.note || '').trim().slice(0, 300);
+    if (!note) return res.status(400).json({ error: 'Write a short note on why it is fine to go ahead' });
+    const id = 'cc-' + growthSlug(b.company);
+    const n = await creditChecksTable.updateWhere(x => x.id === id && x.rating === 'amber', x => ({ ...x, reviewed_by: 'Daniel Brown', reviewed_at: new Date().toISOString(), review_note: note }));
+    if (!n) return res.status(409).json({ error: 'Only an amber check can be reviewed. A red check needs the client set to proforma.' });
+    auditLog(auditActorOf(req), 'credit_reviewed', 'client', b.company, note);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/credit/payment-mode', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.status(403).json({ error: 'Only Daniel Brown can change how a client pays' });
+    const b = req.body || {};
+    const company = String(b.company || '').trim();
+    if (!company) return res.status(400).json({ error: 'company is required' });
+    const mode = lc(b.mode) === 'proforma' ? 'proforma' : '';
+    const ex = (await clientTermsTable.list()).find(x => audCompanyKey(x.company) === audCompanyKey(company));
+    await clientTermsTable.upsert({ ...(ex || { id: 'ct-' + growthSlug(company), company, payment_terms_days: '' }), payment_mode: mode, updated_by: actorOf(req), updated_at: rfxNow() });
+    auditLog(auditActorOf(req), 'updated', 'payment_mode', company, mode || 'standard terms');
+    res.json({ ok: true, mode: mode || 'standard' });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

@@ -101,6 +101,7 @@ export const SUGGESTION_KINDS = {
   client_feedback: 'Client feedback',
   role_on_hold: 'Role on hold',
   role_filled: 'Role filled',
+  new_role: 'New role mentioned', // build 76.4
 };
 const RULES = [
   { kind: 'offer_accepted', who: 'candidate', re: /\b(i|we)\b[^.!?]{0,40}\baccept(ed|ing)?\s+(the|your|this)\s+(\w+\s+)?offer\b|\baccept(ed|ing)? (the|your|this) (\w+ )?offer\b|\bformally accept/i },
@@ -108,6 +109,8 @@ const RULES = [
   { kind: 'interview_confirmed', who: 'any', re: /\b(confirm(ed|ing)?|can confirm|happy to confirm)\b[^.!?]{0,60}\binterview\b|\binterview\b[^.!?]{0,60}\b(confirmed|works for me|is fine|suits me|suits us|is good for me)\b|\bsee you (on|at)\b[^.!?]{0,40}(interview|\d{1,2}(:\d{2})?\s?(am|pm))/i },
   { kind: 'role_filled', who: 'client', re: /\b(position|role|vacancy)\b[^.!?]{0,50}\b(has been|is now|now) (filled|closed)\b|\b(we('| ha)ve|have) (filled|appointed|recruited|hired)\b|\bfilled (the|this) (position|role|vacancy)\b|\bno longer (recruiting|hiring)\b/i },
   { kind: 'role_on_hold', who: 'client', re: /\b(put|placed|placing|putting|on)\b[^.!?]{0,30}\bhold\b|\b(pause|pausing|paused)\b[^.!?]{0,30}\b(recruitment|hiring|the (role|vacancy|search))\b|\bhiring freeze\b|\bheadcount (freeze|has been frozen)\b/i },
+  // build 76.4: a client reply that mentions another vacancy becomes a task for the account owner
+  { kind: 'new_role', who: 'client', re: /\b(another|a new|new|second|further|more|additional|other)\s+(role|roles|position|positions|vacanc(y|ies)|hire|hires|opening|openings|requirement)\b|\b(looking|need|needing|planning|going) to (hire|recruit|take on)\b|\bwe('| a)re (also )?(hiring|recruiting)\b|\bhiring (plans|forecast|for (a|an|another))\b/i },
   { kind: 'client_feedback', who: 'client', re: /\bfeedback\b|\b(would|wish|like) to (progress|proceed|move forward)\b|\bnot (going to )?(progress|proceed|move forward)\b|\b(unfortunately|regret)\b[^.!?]{0,60}\b(candidate|applicant|interview)\b|\bnot (quite )?(the right|a good) (fit|match)\b/i },
 ];
 export function detectSuggestions(n, contact) {

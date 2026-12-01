@@ -278,6 +278,20 @@ export async function issue(d, pool, { id, candidate, values, kind, by, preview 
   return out;
 }
 
+// Build 76.4: the client's existing link (for the feedback request folded into the Week 1 and Month 1 check-ins).
+// Never makes a new candidate token. Makes the client token once if the placement has a portal record but no client link yet.
+export async function clientLink(d, pool, id) {
+  await ensureSchema(pool);
+  const row = (await pool.query('select * from offer_portal where id = $1', [id])).rows[0];
+  if (!row) return { url: '', reviewed: false };
+  let ct = row.client_token_enc ? d.decrypt(row.client_token_enc) : null;
+  if (!ct || sha(ct) !== row.client_token_hash) {
+    ct = crypto.randomBytes(24).toString('base64url');
+    await pool.query('update offer_portal set client_token_hash = $2, client_token_enc = $3 where id = $1', [id, sha(ct), d.encrypt(ct)]);
+  }
+  return { url: d.clientUrlFor(ct, row.preview), reviewed: !!(row.review_status && row.review_status !== 'none' && row.review_submitted_at) };
+}
+
 // Called once the email has really gone out
 export async function markSent(pool, id, kind) {
   await ensureSchema(pool);
