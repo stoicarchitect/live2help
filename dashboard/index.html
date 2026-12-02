@@ -6892,7 +6892,7 @@ function opsOpenCandidate(company, role, id, name){
 function renderNotifications(){
   const body = document.getElementById('notifBody');
   const notes = OPS.notes;
-  const da = document.getElementById('notifDismissAll'); if(da) da.style.display = notes.length ? '' : 'none';
+  const da = document.getElementById('notifDismissAll'); if(da && da.style) da.style.display = notes.length ? '' : 'none';
   document.getElementById('notifSummary').textContent = notes.length
     ? notes.length + ' item' + (notes.length === 1 ? '' : 's') + ' need attention'
     : 'Everything that needs action, in one place.';

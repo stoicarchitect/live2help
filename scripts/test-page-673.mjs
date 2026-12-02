@@ -42,9 +42,13 @@ ctx.OPS.hidden['chase:c1'] = { sig: 'high', until: '' }; ctx.recomputeOps(); ok(
 const ti = ctx.OPS.notes.findIndex(x => x.id === 'task:t1');
 await ctx.opsDone(ti); ok(!ctx.OPS.tasks.length && toasts.includes('Task completed'), 'Complete finishes the task');
 ctx.OPS.hidden = {}; ctx.OPS.tasks = [{ id: 't2', title: 'A', status: 'Open', dueDate: '2026-11-10' }, { id: 't3', title: 'B', status: 'Open', dueDate: '2026-11-11' }]; ctx.recomputeOps();
-posted.length = 0; ctx.opsClearGroup('high'); await new Promise(r => setTimeout(r, 5));
+posted.length = 0; ctx.opsClearGroup('high'); ok(!posted.length && /Yes, hide them/.test(els.notifBody.innerHTML), 'Clear all asks on the page first (page build 76.2)'); ctx.opsConfirmYes(); await new Promise(r => setTimeout(r, 5));
 ok(posted[0][1].items.length >= 3 && posted[0][1].days === 7, 'Clear all hides every urgent item for 7 days');
 ok(!ctx.OPS.notes.some(x => x.sev === 'high') && ctx.OPS.tasks.length === 2, 'urgent items are hidden but the tasks are not completed');
 ctx.renderNotifications(); ok(/Show them again/.test(els.notifBody.innerHTML), 'a way to show hidden items again');
+ctx.OPS.hidden = {}; ctx.recomputeOps(); const before = ctx.OPS.notes.length; posted.length = 0;
+ctx.opsDismissAll(); ok(!posted.length && /Yes, dismiss all/.test(els.notifBody.innerHTML), 'Dismiss all asks on the page first');
+ctx.opsConfirmYes(); await new Promise(r => setTimeout(r, 5));
+ok(posted[0] && posted[0][1].items.length === before && posted[0][1].days === 0 && !ctx.OPS.notes.length, 'Dismiss all hides every notification until its situation changes');
 ok(!/[—–]/.test(els.notifBody.innerHTML), 'no em or en dashes');
 console.log(`page 67.3 needs attention: all ${n} checks passed`);
