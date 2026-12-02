@@ -18543,6 +18543,18 @@ function buildTagApply(){
   const pbMoney = n => '£' + Number(n || 0).toLocaleString('en-GB', {minimumFractionDigits:2, maximumFractionDigits:2});
   const pbDate = d => { if(!d) return ''; const p = String(d).slice(0,10).split('-'); return p.length === 3 ? p[2] + '/' + p[1] + '/' + p[0] : d; };
   const pbToday = () => new Date().toISOString().slice(0,10);
+  /* a calendar pop-up instead of typing a date */
+  function pbAskDate(title, label, def){
+    return new Promise(resolve => {
+      const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(10,20,40,.55);z-index:99999;display:flex;align-items:center;justify-content:center';
+      ov.innerHTML = '<div style="background:#fff;border-radius:10px;padding:22px;min-width:300px;box-shadow:0 10px 40px rgba(0,0,0,.3)"><h3 style="margin:0 0 4px;color:#0B1F3A">' + h(title) + '</h3><div style="font-size:13px;color:#666;margin-bottom:12px">' + h(label) + '</div><input type="date" id="pbAskD" value="' + h(def || '') + '" style="font-size:16px;padding:8px;width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:6px"><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="p41-btn" id="pbAskX">Cancel</button><button class="gold-btn" id="pbAskOk">OK</button></div></div>';
+      document.body.appendChild(ov);
+      const done = v => { ov.remove(); resolve(v); };
+      ov.querySelector('#pbAskX').onclick = () => done('');
+      ov.querySelector('#pbAskOk').onclick = () => { const v = ov.querySelector('#pbAskD').value; if(!v){ ov.querySelector('#pbAskD').style.borderColor = '#B3261E'; return; } done(v); };
+      setTimeout(() => { const i = ov.querySelector('#pbAskD'); i.focus(); try{ i.showPicker && i.showPicker(); }catch(e){} }, 50);
+    });
+  }
   const pbMonday = iso => { const d = new Date(iso + 'T00:00:00Z'); const w = (d.getUTCDay() + 6) % 7; d.setUTCDate(d.getUTCDate() - w); return d.toISOString().slice(0,10); };
   const pbAdd = (iso, n) => { const d = new Date(iso + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + n); return d.toISOString().slice(0,10); };
   const pbVal = id => { const e = $(id); return e ? e.value : ''; };
@@ -18649,13 +18661,14 @@ function buildTagApply(){
       return o + '</div>';
     }).join('');
   }
+  const pbWeekLabel = iso => iso ? 'Week ' + pbDate(pbMonday(iso)) + ' to ' + pbDate(pbAdd(pbMonday(iso), 6)) : '';
   const pbPName = id => { const p = PB.pl.find(x => x.id === id); return p ? p.candidate_name + ' (' + p.company + ')' : id; };
   function pbTimesheets(){
     const active = PB.pl.filter(p => p.status === 'active');
     const wk = pbAdd(pbMonday(pbToday()), -7);
     let o = '<div class="p41-panel"><div class="p41-ph"><h3>Add a week</h3></div><div class="p41-bar">' +
       '<select class="p41-in" id="pbTsP">' + active.map(p => '<option value="' + p.id + '"' + (PB.sel === p.id ? ' selected' : '') + '>' + h(p.candidate_name) + ' - ' + h(p.company) + '</option>').join('') + '</select>' +
-      '<label>Week starting (Monday) <input type="date" class="p41-in" id="pbTsW" value="' + wk + '"></label>' +
+      '<label>Week (pick any day, it uses that week) <input type="date" class="p41-in" id="pbTsW" value="' + wk + '" onchange="pb77.snapWeek()"></label><span id="pbTsWl" class="s" style="color:var(--muted);font-size:12.5px;align-self:center">' + pbWeekLabel(wk) + '</span>' +
       '<label>Standard hours <input class="p41-in" id="pbTsS" size="5" value="37.5"></label><label>Overtime hours <input class="p41-in" id="pbTsO" size="5" value="0"></label><label>Holiday hours taken <input class="p41-in" id="pbTsH" size="5" value="0" title="Only from their accrued balance. Paid at their normal rate."></label>' +
       '<button class="gold-btn" onclick="pb77.addSheet()">Add</button></div><div class="s" style="color:var(--muted);font-size:12.5px">Enter the hours as the client gave them, then approve once they have confirmed. Nothing is invoiced until it is approved.</div></div>';
     o += '<div class="p41-panel"><div class="p41-ph"><h3>Weeks</h3></div><div class="p41-list">';
@@ -18782,8 +18795,8 @@ function buildTagApply(){
       }catch(e){ const x = $('pbFErr'); if(x) x.textContent = e.message; }
     },
     end: id => { const r = prompt('Why is this bridge ending?'); if(r) pbDo(() => post41('/api/bridge/placements/' + encodeURIComponent(id) + '/end', {reason:r}), 'Bridge ended.'); },
-    transfer: id => {
-      const d = prompt('Date they start on the client payroll (YYYY-MM-DD)', pbToday()); if(!d) return;
+    transfer: async id => {
+      const d = await pbAskDate('Move to permanent', 'The date they start on the client payroll', pbToday()); if(!d) return;
       pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/transfer', {perm_start_date:d}); if(r.perm) toast41('Moved to permanent. Now raise the permanent placement fee invoice from the card (' + pbMoney(r.perm.fee) + ').'); return r; });
     },
     permInvoice: async (id, again) => {
@@ -18812,12 +18825,13 @@ function buildTagApply(){
       pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/documents', body); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else if(r.preview) toast41(r.message); return r; }, send ? '' : 'Saved.');
     },
     docLink: async id => { try{ const r = await post41('/api/bridge/documents/' + encodeURIComponent(id) + '/link', {}); const link = ((PB.docs || []).find(x => x.id === id) || {}).link; if(link){ try{ await navigator.clipboard.writeText(link); toast41('Link copied.'); }catch(e){ prompt('Copy this link', link); } } await pbLoad(); }catch(e){ toast41(e.message); } },
+    snapWeek: () => { const i = $('pbTsW'); if(!i || !i.value) return; i.value = pbMonday(i.value); const l = $('pbTsWl'); if(l) l.textContent = pbWeekLabel(i.value); },
     review: id => setTimeout(() => outboxReview(id, true), 250),
     reload: () => pbLoad().then(() => pbRender()),
     docPdf: id => window.open(authUrl(API_BASE + '/api/bridge/documents/' + encodeURIComponent(id) + '/pdf'), '_blank'),
     docCounter: id => { if(confirm('Countersign as Daniel Brown, Managing Director?')) pbDo(() => post41('/api/bridge/documents/' + encodeURIComponent(id) + '/countersign', {}), 'Countersigned.'); },
     sheetFor: id => { PB.sel = id; PB.tab = 'timesheets'; pbRender(); },
-    addSheet: () => pbDo(() => post41('/api/bridge/timesheets', {placement_id: pbVal('pbTsP'), week_start: pbVal('pbTsW'), std_hours: pbVal('pbTsS'), ot_hours: pbVal('pbTsO'), hol_hours: pbVal('pbTsH') || 0}), 'Week added. Approve it once the client confirms.'),
+    addSheet: () => pbDo(() => post41('/api/bridge/timesheets', {placement_id: pbVal('pbTsP'), week_start: pbMonday(pbVal('pbTsW')), std_hours: pbVal('pbTsS'), ot_hours: pbVal('pbTsO'), hol_hours: pbVal('pbTsH') || 0}), 'Week added. Approve it once the client confirms.'),
     approve: id => { const t = PB.ts.find(x => x.id === id) || {}; const pl = PB.pl.find(x => x.id === t.placement_id) || {}; const by = prompt('Who at the client confirmed the hours? (name or email)', pl.hours_confirm_name || ''); if(by) pbDo(() => post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/approve', {approved_by:by}), 'Approved.'); },
     delSheet: id => { if(confirm('Delete this draft week?')) pbDo(() => b2Del('/api/bridge/timesheets', id), 'Deleted.'); },
     invoiceSheet: id => pbDo(() => post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/invoice', {}), 'Invoice raised.'),
@@ -18828,7 +18842,7 @@ function buildTagApply(){
       const to = prompt('Prepare ' + n + ' for review. Which email address will it go to?', pl.billing_email || ''); if(!to) return;
       pbDo(async () => { const r = await post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/send', {to}); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else toast41(r.message); return r; }, '');
     },
-    paid: n => { const d = prompt('Date the payment arrived (YYYY-MM-DD)', pbToday()); if(d) pbDo(() => post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/paid', {date:d}), 'Marked paid.'); },
+    paid: async n => { const d = await pbAskDate('Mark as paid', 'The date the payment arrived', pbToday()); if(d) pbDo(() => post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/paid', {date:d}), 'Marked paid.'); },
     credit: async n => { PB.tab = 'tools'; await pbFeeLoad(); pbRender(); const e = $('pbCfN'); if(e){ e.value = 'bridge|' + n; pb77.feePick(); } },
     feePick: () => { const v = pbVal('pbCfN'); const i = (PB.fee || []).find(x => x.src + '|' + x.number === v); const b = $('pbCfI'); if(b) b.innerHTML = i ? 'Credit note for <b>' + pbMoney(i.amount) + '</b>: ' + h(i.candidate) + (i.role ? ', ' + h(i.role) : '') + ' at ' + h(i.company) + (i.src === 'bridge' && i.week ? ', week of ' + pbDate(i.week) : '') : ''; },
     creditFee: () => {
