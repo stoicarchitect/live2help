@@ -25889,7 +25889,7 @@ function bridgePermFee(p) {
   if (!(rate >= 5 && hours >= 8)) return null;
   const salary = annualFromHourly(rate, hours);
   const f = calculatePlacementFee(salary);
-  return { salary, rate: f.rate, fee: f.fee, note: hourlyPayNote(rate, hours, salary) };
+  return { salary, rate: Math.round(f.rate * 10000) / 100, fee: f.fee, note: hourlyPayNote(rate, hours, salary) };
 }
 
 app.post('/api/bridge/placements', requireDan, async (req, res) => {
@@ -26084,7 +26084,7 @@ async function bridgePdfBuffer(rec) {
   const chunks = [];
   doc.on('data', c => chunks.push(c));
   const done = new Promise(r => doc.on('end', () => r(Buffer.concat(chunks))));
-  try { doc.image(bridgeLogo(), 50, 45, { width: 160 }); } catch (e) { /* logo optional */ }
+  try { doc.image(bridgeLogo(), 50, 40, { height: 80 }); } catch (e) { /* logo optional */ }
   doc.font('Helvetica-Bold').fontSize(isCn ? 26 : 32).fillColor(DARK).text(isCn ? 'CREDIT NOTE' : 'INVOICE', 0, 55, { align: 'right' });
   doc.font('Helvetica').fontSize(11).fillColor(LIGHT_GREY).text(rec.id, 0, 90, { align: 'right' });
   doc.moveTo(50, 130).lineTo(545, 130).strokeColor(GOLD).lineWidth(2).stroke();

@@ -118,14 +118,16 @@ export function buildPdf({ PDFDocument, logo, placement: p, rec: d, record }) {
   const pdf = new PDFDocument({ size: 'A4', margin: 54, bufferPages: true });
   const chunks = []; pdf.on('data', c => chunks.push(c));
   const done = new Promise(r => pdf.on('end', () => r(Buffer.concat(chunks))));
-  if (logo) { try { pdf.image(logo, 54, 40, { width: 130 }); } catch (e) { /* optional */ } }
-  pdf.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text('LIVE 2 HELP RECRUITMENT LTD', 54, 46, { align: 'right', width: 487 });
-  pdf.font('Helvetica-Bold').fontSize(20).fillColor(NAVY).text('Starter Checklist', 54, 100, { width: 487 });
-  pdf.font('Helvetica').fontSize(11).fillColor(GOLD).text(`Completed online by ${fullName(d)} for ${p.company || ''}. Information as asked for on the HMRC starter checklist.`, { width: 487 });
+  pdf.rect(0, 0, 595.28, 92).fill('#000000');
+  if (logo) { try { pdf.image(logo, 54, 8, { height: 76 }); } catch (e) { /* optional */ } }
+  pdf.rect(0, 92, 595.28, 3).fill(GOLD);
+  pdf.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text('LIVE 2 HELP RECRUITMENT LTD', 300, 42, { align: 'right', width: 241 });
+  pdf.font('Helvetica-Bold').fontSize(20).fillColor(NAVY).text('Starter Checklist', 54, 118, { width: 487 });
+  pdf.font('Helvetica').fontSize(11).fillColor('#9A7B22').text(`Completed online by ${fullName(d)} for ${p.company || ''}. Information as asked for on the HMRC starter checklist.`, 54, pdf.y + 2, { width: 487 });
   pdf.moveTo(54, pdf.y + 6).lineTo(541, pdf.y + 6).strokeColor(GOLD).lineWidth(1.5).stroke(); pdf.moveDown(1);
   const room = n => { if (pdf.y + n > 770) pdf.addPage(); };
-  const sec = t => { room(60); pdf.moveDown(0.6); pdf.font('Helvetica-Bold').fontSize(12).fillColor(NAVY).text(t, 54, pdf.y, { width: 487 }); pdf.moveTo(54, pdf.y + 1).lineTo(541, pdf.y + 1).strokeColor(GOLD).lineWidth(0.8).stroke(); pdf.moveDown(0.5); };
-  const line = (k, v) => { const h = Math.max(pdf.heightOfString(String(v), { width: 300 }), 13) + 8; room(h + 4); const y = pdf.y; pdf.rect(54, y, 487, h).strokeColor('#E3E1DA').lineWidth(0.5).stroke(); pdf.font('Helvetica-Bold').fontSize(9.5).fillColor(NAVY).text(k, 60, y + 4, { width: 170 }); pdf.font('Helvetica').fontSize(9.5).fillColor(GREY).text(String(v), 235, y + 4, { width: 300 }); pdf.y = y + h; };
+  const sec = t => { pdf.x = 54; room(60); pdf.moveDown(0.6); pdf.font('Helvetica-Bold').fontSize(12).fillColor(NAVY).text(t, 54, pdf.y, { width: 487 }); pdf.moveTo(54, pdf.y + 1).lineTo(541, pdf.y + 1).strokeColor(GOLD).lineWidth(0.8).stroke(); pdf.moveDown(0.5); };
+  const line = (k, v) => { pdf.x = 54; pdf.font('Helvetica-Bold').fontSize(9.5); const h = Math.max(pdf.heightOfString(String(v), { width: 300 }), pdf.heightOfString(String(k), { width: 170 }), 13) + 8; room(h + 4); const y = pdf.y; pdf.rect(54, y, 487, h).strokeColor('#E3E1DA').lineWidth(0.5).stroke(); pdf.font('Helvetica-Bold').fontSize(9.5).fillColor(NAVY).text(k, 60, y + 4, { width: 170 }); pdf.font('Helvetica').fontSize(9.5).fillColor(GREY).text(String(v), 235, y + 4, { width: 300 }); pdf.y = y + h; };
   sec('Employee personal details');
   line('1  Last name', d.last_name); line('2  First names', d.first_names); line('3  Sex', d.sex === 'male' ? 'Male' : 'Female'); line('4  Date of birth', dmy(d.dob));
   line('5  Home address', [...d.address, d.postcode, d.country].filter(Boolean).join('\n')); line('6  National Insurance number', d.ni ? niPretty(d.ni) : 'Not known'); line('7  Employment start date', dmy(d.start_date || p.start_date));
@@ -142,9 +144,9 @@ export function buildPdf({ PDFDocument, logo, placement: p, rec: d, record }) {
   sec('Declaration');
   pdf.font('Helvetica').fontSize(10).fillColor(GREY).text('I confirm that the information I have given on this form is correct.', 54, pdf.y, { width: 487 }); pdf.moveDown(0.6);
   line('Full name', String(d.declaration_name || '').toUpperCase()); line('Date', dmy(record && record.submitted_at));
-  if (record && record.submitted_at) { room(50); pdf.moveDown(0.6); pdf.font('Helvetica').fontSize(8).fillColor('#6B6F80').text(`Completed online ${String(record.submitted_at).replace('T', ' ').slice(0, 16)} UTC from IP ${record.ip || 'not recorded'}. Consent: ${CONSENT}`, { width: 487 }); }
+  if (record && record.submitted_at) { room(30); pdf.x = 54; pdf.moveDown(0.3); pdf.font('Helvetica').fontSize(8).fillColor('#6B6F80').text(`Completed online ${String(record.submitted_at).replace('T', ' ').slice(0, 16)} UTC from IP ${record.ip || 'not recorded'}. Consent: ${CONSENT}`, { width: 487 }); }
   const range = pdf.bufferedPageRange();
-  for (let i = 0; i < range.count; i++) { pdf.switchToPage(i); pdf.font('Helvetica').fontSize(8).fillColor('#9AA0AE').text(`Live 2 Help Recruitment Ltd  |  Starter checklist, ${fullName(d)}  |  Page ${i + 1} of ${range.count}`, 54, 800, { width: 487, align: 'center' }); }
+  for (let i = 0; i < range.count; i++) { pdf.switchToPage(i); pdf.page.margins.bottom = 0; pdf.font('Helvetica').fontSize(8).fillColor('#9AA0AE').text(`Live 2 Help Recruitment Ltd  |  Starter checklist, ${fullName(d)}  |  Page ${i + 1} of ${range.count}`, 54, 800, { width: 487, align: 'center' }); }
   pdf.end();
   return done;
 }

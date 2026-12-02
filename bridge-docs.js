@@ -142,12 +142,14 @@ export function buildPdf({ PDFDocument, logo, doc, record }) {
   const pdf = new PDFDocument({ size: 'A4', margin: 54, bufferPages: true });
   const chunks = []; pdf.on('data', c => chunks.push(c));
   const done = new Promise(r => pdf.on('end', () => r(Buffer.concat(chunks))));
-  if (logo) { try { pdf.image(logo, 54, 40, { width: 130 }); } catch (e) { /* logo optional */ } }
-  pdf.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text('LIVE 2 HELP RECRUITMENT LTD', 54, 46, { align: 'right', width: 487 });
-  pdf.moveDown(2.2);
-  pdf.font('Helvetica-Bold').fontSize(20).fillColor(NAVY).text(doc.title, 54, 100, { width: 487 });
-  pdf.font('Helvetica').fontSize(11).fillColor(GOLD).text(doc.subtitle, { width: 487 });
-  pdf.font('Helvetica').fontSize(8.5).fillColor('#6B6F80').text(`Version ${doc.version}${record && record.reference ? '   Reference ' + record.reference : ''}`, { width: 487 });
+  // black band across the top: the logo has a black background, so it sits in a band instead of floating on white
+  pdf.rect(0, 0, 595.28, 92).fill('#000000');
+  if (logo) { try { pdf.image(logo, 54, 8, { height: 76 }); } catch (e) { /* logo optional */ } }
+  pdf.rect(0, 92, 595.28, 3).fill(GOLD);
+  pdf.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text('LIVE 2 HELP RECRUITMENT LTD', 300, 42, { align: 'right', width: 241 });
+  pdf.font('Helvetica-Bold').fontSize(20).fillColor(NAVY).text(doc.title, 54, 118, { width: 487 });
+  pdf.font('Helvetica').fontSize(11).fillColor('#9A7B22').text(doc.subtitle, 54, pdf.y + 2, { width: 487 });
+  pdf.font('Helvetica').fontSize(8.5).fillColor('#6B6F80').text(`Version ${doc.version}${record && record.reference ? '   Reference ' + record.reference : ''}`, 54, pdf.y + 2, { width: 487 });
   pdf.moveTo(54, pdf.y + 6).lineTo(541, pdf.y + 6).strokeColor(GOLD).lineWidth(1.5).stroke(); pdf.moveDown(1);
   const runs = (t, size, color) => {
     const parts = String(t).split(/(\*\*.+?\*\*)/g).filter(Boolean);
@@ -156,9 +158,10 @@ export function buildPdf({ PDFDocument, logo, doc, record }) {
   };
   const room = n => { if (pdf.y + n > 770) pdf.addPage(); };
   doc.blocks.forEach(b => {
-    if (b.h) { room(60); pdf.moveDown(0.7); pdf.font('Helvetica-Bold').fontSize(12).fillColor(NAVY).text(b.h, { width: 487 }); pdf.moveTo(54, pdf.y + 1).lineTo(541, pdf.y + 1).strokeColor(GOLD).lineWidth(0.8).stroke(); pdf.moveDown(0.5); }
-    else if (b.p) b.p.forEach(t => { room(50); runs(t, 10, GREY); pdf.moveDown(0.6); });
-    else if (b.ul) b.ul.forEach(t => { room(30); pdf.font('Helvetica').fontSize(10).fillColor(GREY).text('-  ', { continued: true, width: 487 }); runs(t, 10, GREY); pdf.moveDown(0.3); });
+    pdf.x = 54; // table rows move the cursor sideways, so every block starts back at the left margin
+    if (b.h) { room(110); pdf.moveDown(0.7); pdf.font('Helvetica-Bold').fontSize(12).fillColor(NAVY).text(b.h, { width: 487 }); pdf.moveTo(54, pdf.y + 1).lineTo(541, pdf.y + 1).strokeColor(GOLD).lineWidth(0.8).stroke(); pdf.moveDown(0.5); }
+    else if (b.p) b.p.forEach(t => { room(50); pdf.x = 54; runs(t, 10, GREY); pdf.moveDown(0.6); });
+    else if (b.ul) b.ul.forEach(t => { room(30); pdf.x = 54; pdf.font('Helvetica').fontSize(10).fillColor(GREY).text('-  ', { continued: true, width: 487 }); runs(t, 10, GREY); pdf.moveDown(0.3); });
     else if (b.table) b.table.forEach(r => {
       const hgt = Math.max(pdf.heightOfString(String(r[1]).replace(/\*\*/g, ''), { width: 330 }), 14) + 8; room(hgt + 4);
       const y = pdf.y; pdf.rect(54, y, 487, hgt).strokeColor('#E3E1DA').lineWidth(0.5).stroke();
@@ -166,6 +169,7 @@ export function buildPdf({ PDFDocument, logo, doc, record }) {
       pdf.font('Helvetica').fontSize(9.5).fillColor(GREY).text(String(r[1]).replace(/\*\*/g, ''), 205, y + 4, { width: 330 });
       pdf.y = y + hgt;
     });
+    if (b.table) pdf.moveDown(0.6);
   });
   // signature record
   room(260); pdf.moveDown(1);
@@ -186,7 +190,7 @@ export function buildPdf({ PDFDocument, logo, doc, record }) {
     room(60); pdf.font('Helvetica').fontSize(8).fillColor('#6B6F80').text(`Consent given: ${record.consent}\nDocument fingerprint: ${record.hash}\nSigned from IP ${record.ip || 'not recorded'}.${record.effective ? '  Applies from ' + record.effective + '.' : ''}`, 54, pdf.y, { width: 487 });
   }
   const range = pdf.bufferedPageRange();
-  for (let i = 0; i < range.count; i++) { pdf.switchToPage(i); pdf.font('Helvetica').fontSize(8).fillColor('#9AA0AE').text(`Live 2 Help Recruitment Ltd  |  ${doc.title}  |  Page ${i + 1} of ${range.count}`, 54, 800, { width: 487, align: 'center' }); }
+  for (let i = 0; i < range.count; i++) { pdf.switchToPage(i); pdf.page.margins.bottom = 0; pdf.font('Helvetica').fontSize(8).fillColor('#9AA0AE').text(`Live 2 Help Recruitment Ltd  |  ${doc.title}  |  Page ${i + 1} of ${range.count}`, 54, 800, { width: 487, align: 'center' }); }
   pdf.end();
   return done;
 }
