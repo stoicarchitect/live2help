@@ -153,6 +153,9 @@ try {
   ok((await call('GET', '/api/bridge/starters/' + stid + '/p45', 'dan')).status === 404, 'no p45 on the checklist route');
   ok((await call('POST', '/api/bridge/starters/' + stid + '/email-accountant', 'dan', { to: 'bad' })).status === 400, 'accountant address checked');
   ok(J(await call('GET', '/api/bridge/starters?placement=' + pl.id, 'dan')).data[0].statement === 'A', 'statement A listed');
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/perm-invoice', 'dan', {})).status === 409, 'permanent invoice needs the move to permanent first');
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/perm-invoice', 'ella', {})).status === 403, 'ella cannot raise it');
+
   // move to permanent: needs everything invoiced, then the fee is suggested
   ok((await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', {})).status === 400, 'transfer needs a start date');
   await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-12-14', std_hours: 37.5 });
@@ -162,6 +165,7 @@ try {
   r = await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', { perm_start_date: '2027-01-04' });
   ok(r.status === 200 && J(r).perm && J(r).perm.fee > 0 && J(r).guarantee_end, 'transferred with a fee ' + r.text.slice(0, 200));
   ok((await call('PUT', '/api/bridge/placements/' + pl.id, 'dan', { charge_value: 30 })).status === 409, 'a transferred placement cannot be edited');
+  ok(J(await call('GET', '/api/bridge/placements', 'dan')).data.find(x => x.id === pl.id).perm_fee.fee > 0, 'transferred placement shows the permanent fee');
 
   // settings
   ok((await call('PUT', '/api/bridge/settings', 'dan', { terms_days: 14 })).status === 200 && J(await call('GET', '/api/bridge/settings')).settings.terms_days === 14, 'settings saved');

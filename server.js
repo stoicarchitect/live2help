@@ -3742,6 +3742,66 @@ app.post('/api/invoices/:number/late-charge', requireDan, async (req, res) => {
 // POST generate a new invoice for a placed candidate.
 // Body: { candidateId, company, role, candidateName, salary }
 // Fee is always calculated server-side from salary - never trust a client-sent amount.
+// Build 77.2: one place that raises a placement fee invoice (used by the Invoices screen and by Perm Bridge when a worker moves to permanent)
+async function raisePlacementFeeInvoice({ candidateId, company, role, candidateName, consultant, commissionPct, salary, payNote }) {
+  const sheets = getSheetsClient();
+  const today = new Date();
+  const { rate, fee } = calculatePlacementFee(salary);
+  const termsDays = await paymentTermsDaysFor(company);
+  const newInvoice = {
+    number: await nextInvoiceNumber(today),
+    date: toISODate(today),
+    dueDate: toISODate(addDays(today, termsDays)),
+    company,
+    role: role || '',
+    candidateName,
+    salary,
+    feePercentage: `${rate * 100}%`,
+    amount: fee,
+    status: 'pending',
+    paymentDate: '',
+    consultant: String(consultant || '').trim().slice(0, 60),
+    payNote,
+  };
+  // The consultant's commission is locked in when the invoice is raised, from the fee calculated here
+  const pct = Math.min(100, Math.max(0, parseFloat(commissionPct) || 0));
+  if (newInvoice.consultant && pct > 0) {
+    newInvoice.commissionPct = pct;
+    newInvoice.commissionAmount = Math.round(fee * pct) / 100;
+  }
+  await ensureInvoiceHeaders();
+
+  await sheets.spreadsheets.values.append({
+    spreadsheetId: CLIENT_SHEET_ID,
+    range: INVOICES_RANGE,
+    valueInputOption: 'RAW',
+    insertDataOption: 'INSERT_ROWS',
+    requestBody: { values: [invoiceToRow(newInvoice)] },
+  });
+
+  // Best-effort: stamp the invoice number back onto the Dashboard candidate
+  // row so the daily reminder check knows not to remind about this one again.
+  if (candidateId) {
+    try {
+      const rows = await readAllRows();
+      const rowIndex = rows.findIndex(r => r[0] === candidateId);
+      if (rowIndex !== -1) {
+        const updated = [...rows[rowIndex]];
+        updated[10] = newInvoice.number;
+        await sheets.spreadsheets.values.update({
+          spreadsheetId: SHEET_ID,
+          range: `${TAB}!A${rowIndex + 2}:L${rowIndex + 2}`,
+          valueInputOption: 'RAW',
+          requestBody: { values: [updated] },
+        });
+      }
+    } catch (e) {
+      console.error('Could not stamp invoice number onto Dashboard row:', e.message);
+    }
+  }
+  return newInvoice;
+}
+
 app.post('/api/invoices', requireDan, async (req, res) => {
   auditOnFinish(req, res, () => ({ action: 'invoice_created', type: 'invoice', entity: `${(req.body || {}).candidateName || ''} - ${(req.body || {}).company || ''}`, detail: `salary ${(req.body || {}).salary || ''}` }));
   try {
@@ -3770,62 +3830,7 @@ app.post('/api/invoices', requireDan, async (req, res) => {
       return res.status(400).json({ error: 'The salary must be one agreed basic figure (not a range, and no more than 300,000). Correct it on the candidate card first.' });
     }
 
-    const sheets = getSheetsClient();
-    const today = new Date();
-    const { rate, fee } = calculatePlacementFee(salary);
-    const termsDays = await paymentTermsDaysFor(company);
-    const newInvoice = {
-      number: await nextInvoiceNumber(today),
-      date: toISODate(today),
-      dueDate: toISODate(addDays(today, termsDays)),
-      company,
-      role: role || '',
-      candidateName,
-      salary,
-      feePercentage: `${rate * 100}%`,
-      amount: fee,
-      status: 'pending',
-      paymentDate: '',
-      consultant: String(consultant || '').trim().slice(0, 60),
-      payNote,
-    };
-    // The consultant's commission is locked in when the invoice is raised, from the fee calculated here
-    const pct = Math.min(100, Math.max(0, parseFloat(commissionPct) || 0));
-    if (newInvoice.consultant && pct > 0) {
-      newInvoice.commissionPct = pct;
-      newInvoice.commissionAmount = Math.round(fee * pct) / 100;
-    }
-    await ensureInvoiceHeaders();
-
-    await sheets.spreadsheets.values.append({
-      spreadsheetId: CLIENT_SHEET_ID,
-      range: INVOICES_RANGE,
-      valueInputOption: 'RAW',
-      insertDataOption: 'INSERT_ROWS',
-      requestBody: { values: [invoiceToRow(newInvoice)] },
-    });
-
-    // Best-effort: stamp the invoice number back onto the Dashboard candidate
-    // row so the daily reminder check knows not to remind about this one again.
-    if (candidateId) {
-      try {
-        const rows = await readAllRows();
-        const rowIndex = rows.findIndex(r => r[0] === candidateId);
-        if (rowIndex !== -1) {
-          const updated = [...rows[rowIndex]];
-          updated[10] = newInvoice.number;
-          await sheets.spreadsheets.values.update({
-            spreadsheetId: SHEET_ID,
-            range: `${TAB}!A${rowIndex + 2}:L${rowIndex + 2}`,
-            valueInputOption: 'RAW',
-            requestBody: { values: [updated] },
-          });
-        }
-      } catch (e) {
-        console.error('Could not stamp invoice number onto Dashboard row:', e.message);
-      }
-    }
-
+    const newInvoice = await raisePlacementFeeInvoice({ candidateId, company, role, candidateName, consultant, commissionPct, salary, payNote });
     res.json({ ok: true, invoice: newInvoice });
   } catch (e) {
     console.error('POST /api/invoices error:', e.message);
@@ -17823,7 +17828,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '2 Dec 2026 - build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))';
+const SERVER_BUILD = '2 Dec 2026 - build 77.2 (permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -25711,7 +25716,7 @@ const bridgePlacementsTable = makeSimpleTable({
   tab: 'Bridge Placements',
   header: ['id', 'candidate_name', 'candidate_ref', 'company', 'role', 'pay_rate', 'hours_per_week', 'ot_pay_mult', 'ot_charge_mult', 'charge_mode', 'charge_value', 'charge_rate',
     'holiday_pct', 'pension_on', 'pension_pct', 'ni_exempt', 'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks',
-    'status', 'perm_start_date', 'transferred_at', 'ended_at', 'end_reason', 'billing_name', 'billing_email', 'po_number', 'notes', 'created_by', 'created_at', 'updated_at', 'worker_email'],
+    'status', 'perm_start_date', 'transferred_at', 'ended_at', 'end_reason', 'billing_name', 'billing_email', 'po_number', 'notes', 'created_by', 'created_at', 'updated_at', 'worker_email', 'perm_invoice', 'perm_invoice_at'],
   path: null,
   label: 'Bridge placement',
 });
@@ -25854,10 +25859,28 @@ app.get('/api/bridge/placements', requireDan, async (req, res) => {
         },
         guarantee_end: bridge.guaranteeEnd(p.guarantee_start, p.guarantee_weeks || d.st.guarantee_weeks),
         perm: p.status === 'transferred' || p.perm_start_date ? null : bridgePermFee(p),
+        perm_fee: p.status === 'transferred' ? bridgePermFee(p) : null,
       };
     });
     res.json({ data: out, modes: bridge.CHARGE_MODES, settings: d.st });
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// raise the permanent placement fee invoice once the worker has moved to the client payroll: the normal fee bands on their annual pay, the client's usual payment terms
+app.post('/api/bridge/placements/:id/perm-invoice', requireDan, async (req, res) => {
+  try {
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (p.status !== 'transferred') return res.status(409).json({ error: 'Move them to permanent first' });
+    const b = req.body || {};
+    if (p.perm_invoice && b.redo !== true) return res.status(409).json({ error: `The permanent placement fee has already been invoiced (${p.perm_invoice}). If you cancelled it and need a new one, raise it again from the card.`, code: 'ALREADY_INVOICED', invoice: p.perm_invoice });
+    const f = bridgePermFee(p);
+    if (!f) return res.status(400).json({ error: 'The pay rate and weekly hours are needed to work out the fee. Check the placement.' });
+    const inv = await raisePlacementFeeInvoice({ candidateId: p.candidate_ref || '', company: p.company, role: p.role, candidateName: p.candidate_name, consultant: String(b.consultant || '').trim(), commissionPct: b.commissionPct, salary: f.salary, payNote: f.note });
+    await bridgePlacementsTable.upsert({ ...p, perm_invoice: inv.number, perm_invoice_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'invoice_created', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `permanent placement fee ${inv.number}, ${inv.amount}`);
+    res.json({ ok: true, invoice: inv });
+  } catch (e) { console.error('POST perm-invoice error:', e.message); res.status(500).json({ error: e.message }); }
 });
 
 // what the permanent placement fee would be, from the agreed hourly rate (same rules as every other invoice)
