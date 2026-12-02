@@ -6823,7 +6823,7 @@ async function opsHide(items, days, msg){
     OPS.hidden = r.hidden || OPS.hidden;
     recomputeOps();
     showToast(msg || 'Hidden');
-  }catch(e){ showToast(e.message || 'Could not save that'); }
+  }catch(e){ showToast('Not saved: ' + (e.message || 'could not reach the server') + '. The items are still showing.'); renderNotifications(); }
 }
 function opsSnooze(i, days){ const n = OPS.notes[i]; if(n) opsHide([n], days, 'Hidden for ' + days + ' day' + (days === 1 ? '' : 's')); }
 function opsDismiss(i){ const n = OPS.notes[i]; if(n) opsHide([n], 0, 'Dismissed. It comes back only if the situation changes.'); }
@@ -6842,20 +6842,35 @@ async function opsDone(i){
   }
   opsDismiss(i);
 }
+// page build 76.2: Clear all and Dismiss all confirm on the page itself (a browser pop-up can be blocked, which made them do nothing)
 function opsClearGroup(sev){
-  const items = OPS.notes.filter(n => n.sev === sev);
-  if(!items.length) return;
-  const label = {high:'urgent', med:'action needed', low:'for awareness'}[sev];
-  if(!confirm('Hide all ' + items.length + ' ' + label + ' items for 7 days? Tasks are not completed. An item comes back sooner if its situation changes.')) return;
-  opsHide(items, 7, items.length + ' items hidden for 7 days');
+  if(!OPS.notes.some(n => n.sev === sev)) return;
+  OPS.confirm = sev; renderNotifications();
+}
+function opsConfirmCancel(){ OPS.confirm = null; renderNotifications(); }
+function opsConfirmYes(){
+  const what = OPS.confirm; OPS.confirm = null;
+  if(what === 'all'){ const items = OPS.notes.slice(); if(items.length) opsHide(items, 0, items.length + ' notification' + (items.length === 1 ? '' : 's') + ' dismissed'); else renderNotifications(); return; }
+  const items = OPS.notes.filter(n => n.sev === what);
+  if(items.length) opsHide(items, 7, items.length + ' item' + (items.length === 1 ? '' : 's') + ' hidden for 7 days'); else renderNotifications();
+}
+function opsConfirmBar(){
+  const what = OPS.confirm; if(!what) return '';
+  const items = what === 'all' ? OPS.notes : OPS.notes.filter(n => n.sev === what);
+  if(!items.length) return '';
+  const tasks = items.filter(n => n.act && n.act.taskId).length;
+  const label = {high:'urgent', med:'action needed', low:'for awareness'}[what];
+  const msg = what === 'all'
+    ? 'Dismiss all ' + items.length + ' notification' + (items.length === 1 ? '' : 's') + '? Each one comes back only if its situation changes.'
+    : 'Hide all ' + items.length + ' ' + label + ' item' + (items.length === 1 ? '' : 's') + ' for 7 days? An item comes back sooner if its situation changes.';
+  return '<div class="notif-item med" style="align-items:center;"><div><div class="t">' + esc(msg) + '</div><div class="d">' + (tasks ? tasks + ' of them ' + (tasks === 1 ? 'is a task. It stays' : 'are tasks. They stay') + ' open on the task list. ' : '') + 'Show them again brings everything back.</div></div>' +
+    '<div class="notif-btns"><button onclick="opsConfirmYes()">' + (what === 'all' ? 'Yes, dismiss all' : 'Yes, hide them') + '</button><button onclick="opsConfirmCancel()">Cancel</button></div></div>';
 }
 // page build 76.1: dismiss every notification at once. Tasks are not completed, and each one comes back if its situation changes.
 function opsDismissAll(){
-  const items = OPS.notes.slice();
-  if(!items.length) return;
-  const tasks = items.filter(n => n.act && n.act.taskId).length;
-  if(!confirm('Dismiss all ' + items.length + ' notification' + (items.length === 1 ? '' : 's') + '?' + (tasks ? ' ' + tasks + ' of them ' + (tasks === 1 ? 'is a task. It stays' : 'are tasks. They stay') + ' open on the task list.' : '') + ' Each one comes back only if its situation changes, and Show them again brings them all back.')) return;
-  opsHide(items, 0, items.length + ' notification' + (items.length === 1 ? '' : 's') + ' dismissed');
+  if(!OPS.notes.length) return;
+  OPS.confirm = 'all'; renderNotifications();
+  const b = document.getElementById('notifBody'); if(b) b.scrollTop = 0;
 }
 async function opsRestoreHidden(){
   try{ await b2Post('/api/attention/restore', {}); OPS.hidden = {}; recomputeOps(); showToast('Hidden items are back'); }
@@ -6886,7 +6901,7 @@ function renderNotifications(){
     return;
   }
   const groups = [['high','Urgent'], ['med','Action needed'], ['low','For awareness']];
-  body.innerHTML = groups.map(([sev, label]) => {
+  body.innerHTML = opsConfirmBar() + groups.map(([sev, label]) => {
     const items = notes.map((n, i) => ({n, i})).filter(x => x.n.sev === sev);
     if(!items.length) return '';
     return '<div class="notif-group-title">' + label + ' (' + items.length + ') <a class="notif-clear" onclick="opsClearGroup(\'' + sev + '\')">Clear all</a></div>' + items.map(x => `
@@ -18183,7 +18198,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '2 Dec 2026 - build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))))';
+var PAGE_BUILD = '2 Dec 2026 - build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))))))';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
