@@ -1518,6 +1518,8 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
       <div id="kpiContent" data-ktab-active="overview" style="flex:1;overflow-y:auto;padding:18px 24px;">
         <!-- Build 62: the owner's view (Ella sees her own activity only). Filled by k62Load(). -->
         <div id="k62Owner" style="margin-bottom:32px;"></div>
+        <!-- Page build 76.0: growth engine tiles (backfill pitches, prospects captured). Filled by g76Kpi(). -->
+        <div id="g76Kpi" data-ktab="overview" style="margin-bottom:32px;"></div>
         <div id="p64Payroll" data-ktab="payroll" style="margin-bottom:32px;"></div>
         <div id="p65Reports" data-ktab="reports" style="margin-bottom:32px;"></div>
         <div id="p66Mail" data-ktab="settings" style="margin-bottom:32px;"></div>
@@ -1974,12 +1976,12 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
       <div class="view-head">
         <div><h2>Client Health</h2><div class="sub" id="chSummary"></div></div>
         <select id="chFilter" onchange="renderClientHealth()" style="padding:9px 10px;border:1px solid var(--border);border-radius:2px;font-family:inherit;font-size:13px;background:#fff;">
-          <option value="">All clients</option><option value="risk">At risk</option><option value="watch">Watch</option><option value="healthy">Healthy</option></select>
+          <option value="">All clients</option><option value="risk">At risk</option><option value="watch">Watch</option><option value="healthy">Healthy</option><option value="dormant">Dormant</option></select>
       </div>
       <div class="view-body">
         <div class="tile-grid" id="chTiles"></div>
         <div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Client</th><th>Score</th><th>Last contact</th><th>Open roles</th><th>Awaiting feedback</th><th>Why</th><th style="text-align:right;">Actions</th></tr></thead><tbody id="chBody"></tbody></table></div>
-        <div class="note-line">Score out of 100: recent contact 40, has open roles 20, quick feedback on submissions 20, placements made 10, no overdue invoices 10. Contact counts calls, emails and meetings logged, cold calls, interviews and feedback. Healthy is 70 or more, Watch is 40 to 69, At risk is under 40.</div>
+        <div class="note-line">Score out of 100: recent contact 40, has open roles 20, quick feedback on submissions 20, placements made 10, no overdue invoices 10. Contact counts calls, emails and meetings logged, cold calls, interviews and feedback. Healthy is 70 or more, Watch is 40 to 69, At risk is under 40. Any client with no contact for 60 days or more is At risk. Dormant clients are set aside: one quarterly check-in task, no chasing.</div>
       </div>
     </div>
 
@@ -6198,7 +6200,22 @@ function rebuildPoolFilterOptions(){
   fill('poolStageFilter', STAGES.filter(s => s.key !== 'rejected').map(s => ({value:s.key, label:'Reached: ' + s.label})), 'Any stage reached');
 }
 
+/* page build 76.0: placed candidates are protected (badge, left out of matching and spec sends) for 12 months after start */
+var PROT = { data:{}, at:0, busy:false };
+async function protLoad(force){
+  if(PROT.busy || (!force && Date.now() - PROT.at < 60000)) return;
+  PROT.busy = true;
+  try{ PROT.data = (await b2Api('/api/growth/protection' + (force ? '?fresh=1' : ''))).data || {}; PROT.at = Date.now(); }catch(e){ /* the pool still works without badges */ }
+  PROT.busy = false;
+  if(document.getElementById('poolBody')) renderPool();
+  if(openPoolId) renderPoolDialog();
+}
+function protBadge(id){
+  const x = PROT.data[id]; if(!x) return '';
+  return '<span class="pool-tag ' + (x.kind === 'placed' ? 'ok' : 'warn') + '" title="' + esc(x.why) + '">' + esc(x.badge) + '</span>';
+}
 function renderPool(){
+  protLoad(false);
   rebuildPoolFilterOptions();
   const list = poolFilteredList();
   const body = document.getElementById('poolBody');
@@ -6225,7 +6242,7 @@ function renderPool(){
       : `<span class="pool-tag">${esc(poolStageLabel(p.currentStage))}</span>`;
     return `
       <tr onclick="openPoolDialog('${esc(p.id)}')">
-        <td class="pool-name"><input type="checkbox" class="pl-sel" data-id="${esc(p.id)}" onclick="event.stopPropagation();plUpdateBar()">${esc(p.name)}${p.inPipeline ? '' : '<div class="pool-muted">Removed from pipeline</div>'}${p.tags ? '<div class="pool-tags">' + String(p.tags).split(',').map(t => '<span class="pool-tag">' + esc(t.trim()) + '</span>').join('') + '</div>' : ''}</td>
+        <td class="pool-name"><input type="checkbox" class="pl-sel" data-id="${esc(p.id)}" onclick="event.stopPropagation();plUpdateBar()">${esc(p.name)}${protBadge(p.id) ? '<div>' + protBadge(p.id) + '</div>' : ''}${p.inPipeline ? '' : '<div class="pool-muted">Removed from pipeline</div>'}${p.tags ? '<div class="pool-tags">' + String(p.tags).split(',').map(t => '<span class="pool-tag">' + esc(t.trim()) + '</span>').join('') + '</div>' : ''}</td>
         <td>${esc(p.role)}</td>
         <td>${p.company ? esc(p.company) : '<span class="pool-muted">Not yet assigned</span>'}</td>
         <td>${esc(poolStageLabel(p.furthestStage))}</td>
@@ -6338,6 +6355,7 @@ function renderPoolDialog(){
       <div class="field-row"><label>In live pipeline</label><div class="val">${p.inPipeline ? 'Yes' : 'No - removed from pipeline'}</div></div>
     </div>
 
+    ${poolProtSection(p)}
     <div class="pool-section-label">CV</div>
     <div class="pool-cv-box">
       <div class="pool-cv-status">${p.hasCv ? '<strong>On file:</strong> ' + esc(p.cvFileName) : (needs ? 'No CV uploaded - this candidate has been submitted, please upload one.' : 'No CV uploaded yet.')}</div>
@@ -6365,6 +6383,22 @@ function renderPoolDialog(){
   }
 }
 
+function poolProtSection(p){
+  const x = PROT.data[p.id]; if(!x) return '';
+  if(x.kind !== 'placed') return '<div class="pool-section-label">In process</div><div class="pool-muted" style="margin-bottom:10px;">' + esc(x.why) + '. Left out of spec sends and the weekly match report until they leave the process.</div>';
+  return '<div class="pool-section-label">Placed - protected</div><div class="pool-muted" style="margin-bottom:6px;">' + esc(x.why) + '. They are left out of Pool matches, spec sends, the weekly match report and cold emails until then, so they are never pitched elsewhere.</div>' +
+    '<div class="field-row"><input id="protReason" placeholder="Reason, for example: left the role in probation" style="width:100%"></div>' +
+    '<div class="stage-buttons" style="margin-top:4px;"><button onclick="protRelease(\'' + esc(p.id) + '\',false)">Release back into the pool now</button>' +
+    '<input type="date" id="protBack" style="margin-left:6px"><button onclick="protRelease(\'' + esc(p.id) + '\',true)">Set the return date</button></div>';
+}
+async function protRelease(id, dated){
+  const reason = (document.getElementById('protReason') || {}).value || '';
+  const backOn = dated ? ((document.getElementById('protBack') || {}).value || '') : '';
+  if(!reason.trim()){ showToast('Write the reason first. It is kept as the record.'); return; }
+  if(dated && !backOn){ showToast('Choose the date they come back into the pool'); return; }
+  try{ await b2Post('/api/growth/release', {poolId:id, reason:reason.trim(), backOn:backOn || undefined}); showToast(dated ? 'Return date saved' : 'Released back into the pool'); await protLoad(true); }
+  catch(e){ showToast(e.message); }
+}
 async function loadPoolScreening(id){
   const p = POOL.find(x => x.id === id);
   if(!p) return;
@@ -9472,6 +9506,8 @@ async function loadClientHealth(){
     if(r.ok){ const j = await r.json(); B3.coldCalls = Array.isArray(j) ? j : b2List(j); }
   }catch(e){}
   await loadB2Core(true);
+  // page build 76.0: Dormant clients are set aside (no chasing, not at risk)
+  try{ const c = await b2Api('/api/growth/client-care'); window.CARE76 = new Map((c.data || []).map(x => [String(x.company).toLowerCase().trim(), x])); }catch(e){ window.CARE76 = window.CARE76 || new Map(); }
   renderClientHealth();
 }
 
@@ -9511,7 +9547,10 @@ function healthFor(company, roles, admin){
   if(admin) overdue = OPS.invoices.filter(i => b2Same(i.company, company) && i.status !== 'paid' && opsDateOnly(i.dueDate) && opsDateOnly(i.dueDate) < today).length;
   if(overdue){ reasons.push(overdue + ' overdue invoice' + (overdue === 1 ? '' : 's')); } else score += 10;
 
-  const band = score >= 70 ? 'healthy' : (score >= 40 ? 'watch' : 'risk');
+  // page build 76.0: 60 days or more with no contact is At risk; Dormant clients are not scored
+  const care = window.CARE76 && window.CARE76.get(String(company).toLowerCase().trim());
+  if(care && care.status === 'dormant') return {company, score, band:'dormant', reasons:['Dormant: one quarterly check-in, no chasing'], last, sinceContact, openRoles: open.length, waiting: waiting.length};
+  const band = (sinceContact === null || sinceContact >= 60) ? 'risk' : score >= 70 ? 'healthy' : (score >= 40 ? 'watch' : 'risk');
   return {company, score, band, reasons, last, sinceContact, openRoles: open.length, waiting: waiting.length};
 }
 
@@ -9529,8 +9568,8 @@ function renderClientHealth(){
   document.getElementById('chTiles').innerHTML = [
     {n: count('healthy'), l:'Healthy'}, {n: count('watch'), l:'Watch'}, {n: count('risk'), l:'At risk', warn: count('risk') > 0},
   ].map(t => `<div class="tile static ${t.warn ? 'warn' : ''}"><div class="n">${t.n}</div><div class="l">${t.l}</div></div>`).join('');
-  const label = {healthy:'Healthy', watch:'Watch', risk:'At risk'};
-  const cls = {healthy:'active', watch:'hold', risk:'lost'};
+  const label = {healthy:'Healthy', watch:'Watch', risk:'At risk', dormant:'Dormant'};
+  const cls = {healthy:'active', watch:'hold', risk:'lost', dormant:''};
   document.getElementById('chBody').innerHTML = rows.length ? rows.map(r => {
     const contact = (APPLICANT_CLIENT_LIST || []).find(c => b2Same(c.company, r.company));
     return `<tr><td class="strong">${esc(r.company)}</td>
@@ -13035,7 +13074,7 @@ var OD_SETS = {
 };
 var OD_BY_STAGE = {
   offer:['offer','info_request','placement'],
-  start_date:['info_request','placement','prestart','day1_welcome'], day1:['day1_welcome','feedback_week1','placement'], week1:['feedback_week1','feedback_month1','review','testimonial','placement'], month1:['feedback_month1','review','testimonial','placement'],
+  start_date:['info_request','placement','prestart','day1_welcome'], day1:['day1_welcome','feedback_week1','placement'], week1:['feedback_week1','feedback_month1','review','placement'], month1:['feedback_month1','review','placement'],
   rejected:['rejection_early','rejection']
 };
 var OD_PICKS = {
@@ -13382,7 +13421,7 @@ function pmRender(){
   if(PM.busy){ box.innerHTML = h + '<div style="padding:20px 0;color:#999;font-size:13px;">Searching the pool...</div>'; return; }
   if(PM.error){ box.innerHTML = h + '<div style="padding:12px;background:#fdf1ef;border-left:3px solid var(--danger);font-size:13px;">' + esc(PM.error) + '</div>'; return; }
   const m = PM.res.matches || [];
-  h += '<div style="font-size:12px;color:var(--grey);margin-bottom:12px;">Checked ' + PM.res.considered + ' people in the pool. Only people who agreed to be kept for future roles are shown' + (PM.res.excludedConsent ? ' (' + PM.res.excludedConsent + ' left out because they only agreed to the original role)' : '') + '. Matching uses job titles, tags, notes and location, so tag people well in the pool.</div>';
+  h += '<div style="font-size:12px;color:var(--grey);margin-bottom:12px;">Checked ' + PM.res.considered + ' people in the pool. Only people who agreed to be kept for future roles are shown' + (PM.res.excludedConsent ? ' (' + PM.res.excludedConsent + ' left out because they only agreed to the original role)' : '') + ((PM.res.excludedProtected || []).length ? '. ' + PM.res.excludedProtected.length + ' left out as placed or in process: ' + PM.res.excludedProtected.slice(0, 6).map(x => esc(x.name) + ' (' + esc(x.badge) + ')').join(', ') : '') + '. Matching uses job titles, tags, notes and location, so tag people well in the pool.</div>';
   if(!m.length) h += '<div style="padding:16px;background:#faf7f0;font-size:13px;">No strong matches yet. Add requirements to the role and tags in the pool to improve this.</div>';
   m.forEach(function(p, i){
     h += '<div style="border:1px solid var(--border);border-left:3px solid var(--gold);padding:12px 14px;margin-bottom:10px;"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;"><div><strong>' + esc(p.name) + '</strong> <span style="color:#999;font-size:12px;">previously ' + esc(p.previousRole) + (p.previousCompany ? ' (' + esc(p.previousCompany) + ')' : '') + '</span></div><div style="font-size:11px;color:#999;">Consent ' + esc(p.consentDate || 'on file') + '</div></div>' +
@@ -14102,7 +14141,7 @@ pmRender = function(){
   const outside = (d.outside || []).filter(function(x){ return !inShort(x); });
   const todo = (pend.needsIndex || 0) + (pend.needsScore || 0);
 
-  h += '<div style="font-size:12px;color:var(--grey);margin-bottom:10px;line-height:1.5;">Checked ' + d.considered + ' people in the pool. Only people who agreed to be kept for future roles are shown' + (d.excludedConsent ? ' (' + d.excludedConsent + ' left out because they only agreed to the original role)' : '') + '. ' +
+  h += '<div style="font-size:12px;color:var(--grey);margin-bottom:10px;line-height:1.5;">Checked ' + d.considered + ' people in the pool. Only people who agreed to be kept for future roles are shown' + (d.excludedConsent ? ' (' + d.excludedConsent + ' left out because they only agreed to the original role)' : '') + ((d.excludedProtected || []).length ? '. ' + d.excludedProtected.length + ' left out as placed or in process' : '') + '. ' +
     (d.origin && d.origin.ok ? 'Distance is measured in a straight line from <strong>' + esc(d.origin.label) + '</strong>, up to ' + radius + ' miles.' : '') + '</div>';
   if(!(d.origin && d.origin.ok)){
     h += '<div style="padding:10px 12px;background:#fbf3e0;border-left:3px solid #c8962b;font-size:12.5px;margin-bottom:10px;">No location found for this role, so the ' + radius + ' mile limit cannot be applied yet. Edit the role and add the town or city, or add the client site with its postcode.</div>';
@@ -15867,6 +15906,7 @@ function rfxNorm(s){ return String(s || '').toLowerCase().replace(/&/g,' and ').
         <div id="rfxSetup"></div>
         <div id="rfxProgress"></div>
         <div class="tile-grid" id="rfxTiles"></div>
+        <div id="wm76" style="margin:10px 0 4px;"></div>
         <div class="rfx-bar">
           <select id="rfxStatus" onchange="RFX.page=1;RFX.sel.clear();rfxRender()"><option value="new">To work</option><option value="shortlisted">Shortlisted</option><option value="added">Added to leads</option><option value="dismissed">Dismissed</option><option value="agency">Filtered agencies</option><option value="all">Everything</option></select>
           <select id="rfxRegion" onchange="RFX.page=1;rfxRender()"><option value="">All regions</option></select>
@@ -16035,8 +16075,69 @@ function rfxGroups(){
   });
 }
 
+/* page build 76.0: client care and credit check on the CRM client card */
+function care76Date(v){ const d = String(v || '').slice(0, 10); return d ? d.split('-').reverse().join('/') : ''; }
+function care76Panel(a, canReview){
+  const c = a.care || {}; const cr = c.credit;
+  const dormant = c.status === 'dormant';
+  const pill = r => '<span class="p41-pill ' + (r === 'green' ? 'ok' : r === 'amber' ? 'warn' : r === 'red' ? 'bad' : '') + '">' + (r ? r.charAt(0).toUpperCase() + r.slice(1) : 'Not checked') + '</span>';
+  const nm = esc(a.name).replace(/'/g, '&#39;');
+  let h = '<div class="d41-sec"><span class="d41-eyebrow">Account care</span><dl class="p41-kv">' +
+    '<dt>Status</dt><dd>' + (dormant ? 'Dormant (one quarterly check-in, no chasing, not counted as at risk)' : 'Active') + ' <button class="p41-btn sm" onclick="care76Status(\'' + nm + '\',\'' + (dormant ? 'active' : 'dormant') + '\')">' + (dormant ? 'Set back to Active' : 'Set to Dormant') + '</button></dd>' +
+    '<dt>Account owner</dt><dd>' + esc(c.ownerName || c.owner || 'Daniel Brown') + '</dd>' +
+    '<dt>Last contact</dt><dd>' + (c.last ? care76Date(c.last) : 'None logged') + (c.atRisk ? ' <span class="p41-pill bad">At risk: 60 days or more</span>' : '') + '</dd></dl></div>';
+  h += '<div class="d41-sec"><span class="d41-eyebrow">Credit check (Companies House)</span><dl class="p41-kv">' +
+    '<dt>Result</dt><dd>' + pill(cr && cr.rating) + (cr && cr.checkedAt ? ' <span class="pool-muted">' + care76Date(cr.checkedAt) + (cr.trigger ? ', ' + esc(cr.trigger) : '') + (cr.number ? ', company ' + esc(cr.number) : '') + '</span>' : '') + '</dd>' +
+    (cr && (cr.reasons || []).length ? '<dt>Why</dt><dd>' + cr.reasons.map(r => esc(r.text)).join('<br>') + '</dd>' : '') +
+    (cr && cr.reviewedAt ? '<dt>Reviewed</dt><dd>' + esc(cr.reviewedBy) + ', ' + care76Date(cr.reviewedAt) + (cr.reviewNote ? ': ' + esc(cr.reviewNote) : '') + '</dd>' : '') +
+    '<dt>Payment</dt><dd>' + (c.proforma ? 'Proforma (payment upfront)' : 'Standard terms') + (canReview ? ' <button class="p41-btn sm" onclick="care76Mode(\'' + nm + '\',\'' + (c.proforma ? 'standard' : 'proforma') + '\')">' + (c.proforma ? 'Back to standard terms' : 'Set to proforma') + '</button>' : '') + '</dd></dl>' +
+    '<div class="p41-note" style="margin:6px 0;">Green: terms can go. Amber: Daniel Brown reviews first. Red: terms are blocked unless the client is on proforma.</div>' +
+    '<div class="p41-bar"><input class="p41-in" id="care76Num" placeholder="Company number (optional)" style="max-width:190px" value="' + esc((cr && cr.number) || '') + '"><button class="p41-btn sm" onclick="care76Check(\'' + nm + '\',this)">Run credit check</button>' +
+    (canReview && cr && cr.rating === 'amber' && !cr.reviewedAt ? '<button class="p41-btn sm pri" onclick="care76Review(\'' + nm + '\')">Reviewed, terms can go</button>' : '') + '</div></div>';
+  return h;
+}
+async function care76Do(path, body, ok){ try{ await b2Post(path, body); showToast(ok); if(window.crmReload41) await window.crmReload41(); }catch(e){ showToast(e.message); } }
+function care76Status(company, status){ if(status === 'dormant' && !confirm('Set ' + company + ' to Dormant? No chasing, one quarterly check-in task, and not counted as at risk.')) return; care76Do('/api/growth/client-status', {company, status}, status === 'dormant' ? 'Set to Dormant' : 'Set back to Active'); }
+function care76Mode(company, mode){ care76Do('/api/credit/payment-mode', {company, mode}, mode === 'proforma' ? 'Set to proforma' : 'Back to standard terms'); }
+async function care76Check(company, btn){ btn.disabled = true; btn.textContent = 'Checking...'; await care76Do('/api/credit/check', {company, number: (document.getElementById('care76Num') || {}).value || ''}, 'Credit check done'); btn.disabled = false; btn.textContent = 'Run credit check'; }
+function care76Review(company){ const note = prompt('Why is it fine for the terms to go? (kept as the record)'); if(!note || !note.trim()) return; care76Do('/api/credit/review', {company, note: note.trim()}, 'Review saved. Terms can go.'); }
+/* page build 76.0: Weekly matches. Eligible pool people paired with open Role Finder adverts and open client roles.
+   Placed, in process, no consent, their own employers and companies sent to in the last 60 days are already left out. */
+var WM = { data:null, at:0, open:false, busy:false };
+async function wm76Load(force){
+  if(WM.busy || (!force && WM.data && Date.now() - WM.at < 300000)) return wm76Render();
+  WM.busy = true;
+  try{ WM.data = await b2Api('/api/growth/matches'); WM.at = Date.now(); }catch(e){ WM.data = {error: e.message}; }
+  WM.busy = false; wm76Render();
+}
+function wm76List(){ const d = WM.data || {}; return Object.keys(d.byOwner || {}).flatMap(o => (d.byOwner[o] || []).map(p => ({...p, ownerName: (d.names || {})[o] || o}))); }
+function wm76Render(){
+  const el = document.getElementById('wm76'); if(!el) return;
+  const d = WM.data; if(!d){ el.innerHTML = ''; return; }
+  if(d.error){ el.innerHTML = '<div class="tile-filter-note">Weekly matches could not be loaded: ' + esc(d.error) + '</div>'; return; }
+  const list = wm76List(), r = d.results || {};
+  const head = '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;"><b>Weekly matches</b><span class="pool-muted">' + list.length + ' pairing' + (list.length === 1 ? '' : 's') +
+    ' &middot; last 7 days: ' + (r.sends || 0) + ' spec send' + (r.sends === 1 ? '' : 's') + ' (' + (r.fromReport || 0) + ' from here), ' + (r.replies || 0) + ' repl' + (r.replies === 1 ? 'y' : 'ies') + ', ' + (r.meetings || 0) + ' meeting' + (r.meetings === 1 ? '' : 's') + '</span>' +
+    (list.length ? '<button class="p41-btn sm" onclick="WM.open=!WM.open;wm76Render()">' + (WM.open ? 'Hide' : 'Show') + '</button>' : '') + '</div>';
+  const rows = WM.open ? '<div style="margin-top:6px;">' + mk57Table(['Candidate', 'Score', 'Role', 'Owner', ''], list.map((p, i) => [esc(p.name), esc(p.score),
+    esc(p.role) + ' at <b>' + esc(p.company) + '</b><div class="pool-muted">' + (p.kind === 'advert' ? 'Role Finder advert' : 'Open client role') + '</div>', esc(p.ownerName),
+    '<button class="p41-btn sm pri" onclick="wm76Go(' + i + ')">' + (p.kind === 'advert' ? 'Spec send' : 'Open matches') + '</button>']), 'No pairings this week.') + '</div>' : '';
+  el.innerHTML = '<div class="p41-panel" style="padding:10px 12px;">' + head + rows + '</div>';
+}
+async function wm76Go(i){
+  const p = wm76List()[i]; if(!p) return;
+  if(p.kind === 'advert'){
+    // star them on the advert so the existing anonymised spec send screen lists them, ticked
+    try{ await b2Post('/api/pool-matches/shortlist', {rfx: p.rfxId, poolId: p.poolId, shortlisted: true}); }catch(e){ showToast(e.message); return; }
+    specOpen(p.rfxId, {via:'weekly', select:[p.poolId]});
+    return;
+  }
+  const r = (typeof mergedRoles === 'function' ? mergedRoles() : []).find(x => String(x.company).toLowerCase() === String(p.company).toLowerCase() && String(x.role).toLowerCase() === String(p.role).toLowerCase());
+  if(r && typeof poolMatchOpen === 'function') poolMatchOpen(r.id); else showToast('Open ' + p.role + ' at ' + p.company + ' and use Pool matches');
+}
 function rfxRender(){
   if(!RFX.loaded) return;
+  wm76Load(false);
   const groups = rfxGroups();
   const status = document.getElementById('rfxStatus').value;
   const all = RFX.results;
@@ -16779,7 +16880,7 @@ function lpxCard(l){
     <div class="rfx-sub">${l.calls ? l.calls + ' contact' + (l.calls === 1 ? '' : 's') + (l.last_call ? ', last ' + esc(rfxFmt(l.last_call)) : '') : 'Not contacted yet'}</div>
     ${l.next_followup ? `<div class="rfx-sub ${due ? 'due' : ''}">Follow up ${esc(rfxFmt(l.next_followup))}</div>` : ''}
     ${l.live_roles && l.live_roles.length ? `<div class="rfx-sub">${l.live_roles.length} live advert${l.live_roles.length === 1 ? '' : 's'}</div>` : ''}
-    ${l.source ? `<span class="rfx-pill">${esc(l.source)}</span>` : ''}${l.stage === 'lost' && l.lost_reason ? `<span class="rfx-pill warn">${esc(l.lost_reason)}</span>` : ''}
+    ${l.source ? `<span class="rfx-pill">${esc(l.source)}</span>` : ''}${l.hold === 'yes' ? `<span class="rfx-pill warn" title="No outreach until the candidate starts or leaves the process">${esc(l.hold_reason || 'Held - candidate in process')}</span>` : ''}${l.stage === 'lost' && l.lost_reason ? `<span class="rfx-pill warn">${esc(l.lost_reason)}</span>` : ''}
   </div>`;
 }
 
@@ -16857,7 +16958,7 @@ function lpxOpen(id){
   const contacts = (l.contacts || []).filter(c => c.name || c.email).map(c => `${esc(c.name || '')}${c.title ? ', ' + esc(c.title) : ''} ${c.email ? '<a href="mailto:' + esc(c.email) + '" data-c47-type="lead" data-c47-name="' + esc(c.name || '') + '" data-c47-company="' + esc(l.company) + '">' + esc(c.email) + '</a>' : ''} ${c.phone ? '<a href="tel:' + esc(String(c.phone).replace(/\s+/g, '')) + '" data-c47-type="lead" data-c47-name="' + esc(c.name || '') + '" data-c47-company="' + esc(l.company) + '">' + esc(c.phone) + '</a>' : ''}`).join('<br>');
   document.getElementById('lpxModalBody').innerHTML = `
     <h2>${esc(l.company)}</h2>
-    <div class="role-sub">${esc(LPX_STAGE_LABEL[l.stage] || l.stage)}${l.source ? ' - from ' + esc(l.source) : ''}${l.role_seen ? ' - saw: ' + esc(l.role_seen) : ''}</div>
+    <div class="role-sub">${esc(LPX_STAGE_LABEL[l.stage] || l.stage)}${l.source ? ' - from ' + esc(l.source) : ''}${l.role_seen ? ' - saw: ' + esc(l.role_seen) : ''}${l.candidate_ref ? ' - linked to ' + esc(l.candidate_ref) : ''}${l.hold === 'yes' ? ' - <b>' + esc(l.hold_reason || 'Held - candidate in process') + '</b>' : ''}</div>
     <div class="simple-form">
       <label>Stage</label>
       <select id="lpxStage" onchange="document.getElementById('lpxLostWrap').style.display=this.value==='lost'?'block':'none'" style="width:100%;padding:9px 10px;border:1px solid var(--border);border-radius:2px;font-family:inherit;font-size:13.5px;">
@@ -18070,7 +18171,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '30 Nov 2026 - build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))';
+var PAGE_BUILD = '1 Dec 2026 - build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))))';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -18739,10 +18840,12 @@ function buildTagApply(){
   async function crmLoad(force){
     if(CRM.loaded && !force && Date.now() - CRM.loaded < 60000){ crmRender(); return; }
     const safe = p => api41(p).catch(() => ({data:[]}));
-    const [cl, lc, lp, sites, comms, terms, calls, inv, onb] = await Promise.all([
+    const [cl, lc, lp, sites, comms, terms, calls, inv, onb, care] = await Promise.all([
       safe('/api/clients'), safe('/api/lead-clients'), safe('/api/lead-pipeline'), safe('/api/client-sites'), safe('/api/comms'),
       safe('/api/client-terms'), safe('/api/cold-calls'), isAdmin41() ? safe('/api/invoices') : Promise.resolve({data:[]}),
-      api41('/api/onboarding').catch(e => ({data:[], error:e.message})) ]);
+      api41('/api/onboarding').catch(e => ({data:[], error:e.message})), safe('/api/growth/client-care') ]);
+    // page build 76.0: Dormant status, account owner, last contact and credit check per client
+    CRM.care = new Map((care.data || []).map(c => [norm41(c.company), c])); CRM.canReview = !!care.canReview;
     ONB.error = onb.error || '';
     ONB.steps = onb.steps || ONB.steps;
     ONB.byId = new Map((onb.data || []).map(o => [o.client_id, o]));
@@ -18771,6 +18874,7 @@ function buildTagApply(){
       const lastDates = [...a.comms.map(c => String(c.timestamp || '').slice(0,10)), ...a.calls.map(c => String(c.dateCalled || '').slice(0,10)),
         ...(a.lead && a.lead.updated_at ? [String(a.lead.updated_at).slice(0,10)] : [])].filter(d => /^\d{4}-\d{2}-\d{2}$/.test(d)).sort();
       a.last = lastDates.length ? lastDates[lastDates.length - 1] : '';
+      a.care = CRM.care ? CRM.care.get(a.key) || null : null;
       a.health = a.type === 'client' ? health41(a) : null;
     });
     CRM.accounts = [...map.values()].sort((x, y) => (x.type === y.type ? x.name.localeCompare(y.name) : (x.type === 'client' ? -1 : 1)));
@@ -18781,6 +18885,7 @@ function buildTagApply(){
   window.crmReload41 = () => crmLoad(true);
   // Same rules as the Client Health tab
   function health41(a){
+    if(a.care && a.care.status === 'dormant') return {s:0, band:'Dormant', why:['Dormant: one quarterly check-in, no chasing']}; // page build 76.0
     let s = 0; const why = [];
     const since = a.last ? days41(a.last) : 999;
     if(since <= 14) s += 40; else if(since <= 30){ s += 25; why.push('No contact for ' + since + ' days'); } else if(since <= 60){ s += 10; why.push('No contact for ' + since + ' days'); } else why.push(a.last ? 'No contact for ' + since + ' days' : 'No contact logged');
@@ -18794,9 +18899,11 @@ function buildTagApply(){
     s += placed > 0 ? 10 : 5;
     const overdue = a.invoices.filter(i => String(i.status || '').toLowerCase() !== 'paid' && i.due_date && i.due_date < todayISO41()).length;
     if(overdue) why.push(overdue + ' overdue invoice' + (overdue === 1 ? '' : 's')); else s += 10;
+    // page build 76.0: 60 days with no contact is At risk whatever else is going on
+    if(since >= 60) return {s, band:'At risk', why};
     return {s, band: s >= 70 ? 'Healthy' : (s >= 40 ? 'Watch' : 'At risk'), why};
   }
-  const hp41 = hl => hl ? `<span class="p41-pill ${hl.band === 'Healthy' ? 'ok' : hl.band === 'Watch' ? 'warn' : 'bad'}">${hl.band} · ${hl.s}</span>` : '';
+  const hp41 = hl => hl ? (hl.band === 'Dormant' ? '<span class="p41-pill">Dormant</span>' : `<span class="p41-pill ${hl.band === 'Healthy' ? 'ok' : hl.band === 'Watch' ? 'warn' : 'bad'}">${hl.band} · ${hl.s}</span>`) : '';
   const stageLbl = s => ({identified:'Identified', contacted:'Contacted', interested:'Interested', meeting:'Meeting', terms:'Terms', converted:'Converted', lost:'Lost', archived:'Archived'}[s] || (s ? s : ''));
   function crmRender(){
     const toSign = CRM.accounts.filter(a => (ONB.byId.get(onbId(a.name)) || {}).status === 'awaiting_countersign').length;
@@ -18807,7 +18914,7 @@ function buildTagApply(){
     let list = CRM.accounts.filter(a => !q || [a.name, a.address, a.postcode, ...a.contacts.flatMap(c => [c.name, c.email, c.title, c.notes])].join(' ').toLowerCase().includes(q));
     if(CRM.filter === 'client') list = list.filter(a => a.type === 'client');
     if(CRM.filter === 'lead') list = list.filter(a => a.type === 'lead');
-    if(CRM.filter === 'risk') list = list.filter(a => a.health && a.health.band !== 'Healthy');
+    if(CRM.filter === 'risk') list = list.filter(a => a.health && !['Healthy', 'Dormant'].includes(a.health.band));
     if(CRM.filter === 'sign') list = list.filter(a => (ONB.byId.get(onbId(a.name)) || {}).status === 'awaiting_countersign');
     if(CRM.filter === 'noonb') list = list.filter(a => a.type === 'client' && !ONB.byId.has(onbId(a.name)));
     const all = CRM.accounts;
@@ -18815,7 +18922,7 @@ function buildTagApply(){
       ['Clients', all.filter(a => a.type === 'client').length, 'With a signed relationship'],
       ['Leads', all.filter(a => a.type === 'lead').length, 'Lead clients and pipeline'],
       ['Contacts', all.reduce((n, a) => n + a.contacts.length, 0), 'Across every account'],
-      ['Need attention', all.filter(a => a.health && a.health.band !== 'Healthy').length, 'From client health']
+      ['Need attention', all.filter(a => a.health && !['Healthy', 'Dormant'].includes(a.health.band)).length, 'From client health']
     ].map(([k,v,n]) => `<div class="p41-stat"><span class="k">${k}</span><span class="v">${v}</span><span class="n">${n}</span></div>`).join('');
     if(CRM.filter === 'onbrep'){ onbReportRender(); return; }
     if(!list.length){ $('crm41List').innerHTML = `<div class="p41-panel"><div class="p41-empty">${CRM.accounts.length ? 'No accounts match that search.' : 'No accounts yet. Add a client or a lead to get started.'}</div></div>`; return; }
@@ -18887,6 +18994,7 @@ function buildTagApply(){
       <div class="d41-sec"><span class="d41-eyebrow">Terms and money</span><dl class="p41-kv"><dt>Payment terms</dt><dd><select class="p41-in" data-terms41="${h(a.name)}">${['','14','30'].map(v => `<option value="${v}"${String(a.terms) === v ? ' selected' : ''}>${v ? v + ' days' : 'Not set'}</option>`).join('')}</select></dd><dt>Drive folder</dt><dd>${h(a.folder || 'Not recorded')}</dd>
         ${isAdmin41() ? `<dt>Invoices</dt><dd>${a.invoices.length} · ${money41(a.invoices.reduce((n, i) => n + Number(i.amount || 0), 0))} total · ${a.invoices.filter(i => String(i.status || '').toLowerCase() !== 'paid').length} unpaid</dd>` : ''}</dl></div>` :
       `<div class="d41-sec"><span class="d41-eyebrow">Business development</span><dl class="p41-kv"><dt>Stage</dt><dd>${h(stageLbl(a.stage) || 'Not in pipeline')}</dd><dt>Owner</dt><dd>${h((lead && lead.owner) || 'Not set')}</dd><dt>Source</dt><dd>${h((lead && lead.source) || 'Lead Clients')}</dd><dt>Cold call attempts</dt><dd>${a.calls.length}</dd><dt>Notes</dt><dd>${h((lead && lead.notes) || 'None')}</dd></dl></div>`}
+      ${a.type === 'client' && typeof care76Panel === 'function' ? care76Panel(a, CRM.canReview) : ''}
       ${onbPanel(a)}
       ${a.type === 'client' ? '<div class="p41-bar"><button class="p41-btn sm" data-x41="delc" style="color:var(--danger)">Delete client</button></div>' : (isAdmin41() ? '<div class="p41-bar"><button class="p41-btn sm" data-x41="dellead" style="color:var(--danger)">Delete lead</button></div>' : '')}
       <div class="d41-sec"><span class="d41-eyebrow">History</span><div class="d41-tl">
@@ -20487,11 +20595,29 @@ function audRender(){
       .map(x => '<div style="background:#fff;border:1px solid var(--border);border-radius:8px;padding:8px 14px;min-width:110px;"><div style="font-size:20px;font-weight:600;color:var(--navy);">' + x[1] + '</div><div class="b46-sub">' + x[0] + '</div></div>').join('') +
     '</div>';
   if(t.needsRecording && admin) h += '<div class="p41-note" style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;"><span>' + t.needsRecording + ' client contact' + (t.needsRecording === 1 ? ' has' : 's have') + ' no consent recorded yet. Clients are Warm, so record the source "Client" and today\'s date on each.</span><button class="p41-btn pri sm" onclick="audApplyDefaults(this)">Record consent for client contacts</button></div>';
-  h += '<div class="p41-tabs"><button class="p41-chip" aria-pressed="' + (AUD.tab === 'companies') + '" onclick="audTab(\'companies\')">Companies</button><button class="p41-chip" aria-pressed="' + (AUD.tab === 'contacts') + '" onclick="audTab(\'contacts\')">Contacts and consent</button><button class="p41-chip" aria-pressed="' + (AUD.tab === 'picker') + '" onclick="audTab(\'picker\')">Recipient picker</button>' + (admin ? '<button class="p41-chip" aria-pressed="' + (AUD.tab === 'blocked') + '" onclick="audTab(\'blocked\')">Do not email</button>' : '') + '</div>';
-  h += AUD.tab === 'companies' ? audCompaniesHtml(d, m, admin) : AUD.tab === 'contacts' ? audContactsHtml(d, m, admin) : AUD.tab === 'blocked' ? audBlockedHtml() : audPickerHtml(d, m);
+  h += '<div class="p41-tabs"><button class="p41-chip" aria-pressed="' + (AUD.tab === 'companies') + '" onclick="audTab(\'companies\')">Companies</button><button class="p41-chip" aria-pressed="' + (AUD.tab === 'contacts') + '" onclick="audTab(\'contacts\')">Contacts and consent</button><button class="p41-chip" aria-pressed="' + (AUD.tab === 'picker') + '" onclick="audTab(\'picker\')">Recipient picker</button>' + (admin ? '<button class="p41-chip" aria-pressed="' + (AUD.tab === 'blocked') + '" onclick="audTab(\'blocked\')">Do not email</button>' : '') + '<button class="p41-chip" aria-pressed="' + (AUD.tab === 'sectors') + '" onclick="audTab(\'sectors\')">Sector owners</button></div>';
+  h += AUD.tab === 'companies' ? audCompaniesHtml(d, m, admin) : AUD.tab === 'contacts' ? audContactsHtml(d, m, admin) : AUD.tab === 'blocked' ? audBlockedHtml() : AUD.tab === 'sectors' ? aud76SectorsHtml() : audPickerHtml(d, m);
   body.innerHTML = h;
 }
-function audTab(t){ AUD.tab = t; if(t === 'blocked') audBlockedLoad(); audRender(); }
+function audTab(t){ AUD.tab = t; if(t === 'blocked') audBlockedLoad(); if(t === 'sectors') aud76SectorsLoad(); audRender(); }
+/* Page build 76.0: sector owners. Owner order for every contact: contact owner, company owner, sector owner, then Daniel Brown. */
+async function aud76SectorsLoad(){
+  try{ AUD.sectors = await b2Api('/api/growth/sector-owners'); }catch(e){ AUD.sectors = {error: e.message}; }
+  if(AUD.tab === 'sectors') audRender();
+}
+function aud76SectorsHtml(){
+  const x = AUD.sectors;
+  if(!x) return '<div class="p41-empty">Loading...</div>';
+  if(x.error) return '<div class="p41-note">' + esc(x.error) + '</div>';
+  return '<div class="mk51-tip">Whose batch a contact lands in: the contact\'s own owner first, then the company owner, then the owner of the sector below, then Daniel Brown. Only Daniel Brown approves and sends, and each email still goes from the owner\'s own mailbox.</div>' +
+    mk57Table(['Sector', 'Owner'], x.data.map(r => [esc(r.sector), x.canEdit
+      ? '<select class="p41-in" onchange="aud76SetSector(\'' + esc(r.sector) + '\', this.value)">' + x.owners.map(o => '<option value="' + esc(o.key) + '"' + (o.key === r.owner ? ' selected' : '') + '>' + esc(o.name) + '</option>').join('') + '</select>'
+      : esc((x.owners.find(o => o.key === r.owner) || {}).name || r.owner)]), 'No sectors.');
+}
+async function aud76SetSector(sector, owner){
+  try{ await audPut('/api/growth/sector-owners', {sector, owner}); showToast(sector + ' now belongs to ' + audOwnerName(owner)); await aud76SectorsLoad(); }
+  catch(e){ showToast(e.message); }
+}
 /* Page build 57.1.2: Do not email list (opt-outs, bounces, complaints) with Remove */
 async function audBlockedLoad(){
   try{ AUD.blocked = (await b2Api('/api/audience/suppressed')).rows; }catch(e){ AUD.blocked = []; showToast(e.message); }
@@ -20809,9 +20935,11 @@ function gb57Row(b, edit){
   const acts = '<div class="mk51-acts"><button class="p41-btn sm" onclick="gb57Preview(\'' + id + '\')">Preview</button>' +
     (edit && ['Draft', 'Held'].includes(b.status) ? '<button class="p41-btn sm" onclick="gb57Edit(\'' + id + '\')">Edit</button>' : '') +
     (edit ? '<button class="p41-btn sm" onclick="gb57Test(\'' + id + '\')">Send me a test</button>' : '') +
-    (edit && ['Draft', 'Held'].includes(b.status) ? '<button class="p41-btn pri sm" onclick="gb57Approve(\'' + id + '\',this)">Approve</button>' : '') +
-    (edit && ['Draft', 'Approved'].includes(b.status) ? '<button class="p41-btn sm" onclick="gb57Hold(\'' + id + '\')">Hold back</button>' : '') +
-    (edit && ['Approved', 'Held'].includes(b.status) ? '<button class="p41-btn sm" onclick="gb57Reopen(\'' + id + '\')">Back to draft</button>' : '') +
+    // page build 76.0: approving, holding and reopening are Daniel Brown's alone; Ella still edits and tests
+    (GB.data.canApprove && ['Draft', 'Held'].includes(b.status) ? '<button class="p41-btn pri sm" onclick="gb57Approve(\'' + id + '\',this)">Approve</button>' : '') +
+    (GB.data.canApprove && ['Draft', 'Approved'].includes(b.status) ? '<button class="p41-btn sm" onclick="gb57Hold(\'' + id + '\')">Hold back</button>' : '') +
+    (GB.data.canApprove && ['Approved', 'Held'].includes(b.status) ? '<button class="p41-btn sm" onclick="gb57Reopen(\'' + id + '\')">Back to draft</button>' : '') +
+    (!GB.data.canApprove && edit && b.status === 'Draft' ? '<span class="mk57-sub">Waiting for Daniel Brown to approve</span>' : '') +
     (b.viewUrl ? '<a class="p41-btn sm" href="' + esc(b.viewUrl) + '" target="_blank" rel="noopener">View in browser</a>' : '') + '</div>';
   return ['<b>' + esc(b.sector) + '</b>', esc(b.subject || '(no subject)') + notes, reach, pill, acts];
 }
@@ -20948,13 +21076,15 @@ async function gb57Seed(btn){ btn.disabled = true; try{ const j = await b2Post('
 async function gb57Popup(){
   if(GB.poppedUp) return;
   try{
-    const j = await b2Api('/api/gap/pending');
+    // page build 76.0: one list of everything waiting for Daniel Brown, with the mailbox each one sends from (Daniel Brown only)
+    const j = await b2Api('/api/growth/approvals');
     if(!j.canApprove || !j.count) return;
     GB.poppedUp = true;
-    gbModal('<h3 style="margin:0 0 4px;">' + j.count + ' Gap Brief' + (j.count === 1 ? '' : 's') + ' ready for approval</h3><div class="b46-sub" style="margin-bottom:10px;">Sending ' + esc(gbDate(j.sendDate)) + ' at ' + j.sendHour + ':00. Anything not approved does not go this fortnight.</div>' +
-      j.briefs.map(b => '<div style="padding:6px 0;border-top:1px solid var(--border);"><b>' + esc(b.sector) + '</b><div class="b46-sub">' + (b.reach ? b.reach + ' ' + (b.reach === 1 ? 'person' : 'people') + ' &middot; from ' + b.reachBy.map(r => esc(r.name) + ' (' + r.n + ')').join(', ') : 'Reaches nobody yet') + (b.problems ? ' &middot; needs fixing before approval' : '') + '</div></div>').join('') +
-      '<div class="p41-bar" style="margin-top:14px;"><button class="p41-btn pri" onclick="gbClose();switchTab(\'gapBriefs\')">Review now</button><button class="p41-btn" onclick="gbClose()">Later</button></div>');
-  }catch(e){ /* the pop-up is a convenience; the Gap Briefs tab still works */ }
+    const gap = (j.gap || []).map(b => '<div style="padding:6px 0;border-top:1px solid var(--border);"><b>Gap Brief: ' + esc(b.sector) + '</b><div class="b46-sub">Sends ' + esc(gbDate(b.sendDate)) + ' at ' + j.sendHour + ':00 &middot; ' + (b.reach ? b.reach + ' ' + (b.reach === 1 ? 'person' : 'people') + ' &middot; from ' + b.from.map(esc).join(', ') : 'reaches nobody yet') + '</div></div>').join('');
+    const cold = (j.cold || []).map(c => '<div style="padding:6px 0;border-top:1px solid var(--border);"><b>Cold batch: ' + esc(c.name) + '</b><div class="b46-sub">' + c.firstTouch + ' new and ' + c.followUps + ' follow-up &middot; sends from ' + esc(c.from) + (c.paused ? ' &middot; paused after bounces' : '') + '</div></div>').join('');
+    gbModal('<h3 style="margin:0 0 4px;">Waiting for your approval</h3><div class="b46-sub" style="margin-bottom:10px;">Ella can build and edit these. Nothing goes until you approve it, and each email still goes from its owner\'s own mailbox.</div>' + gap + cold +
+      '<div class="p41-bar" style="margin-top:14px;">' + (gap ? '<button class="p41-btn pri" onclick="gbClose();switchTab(\'gapBriefs\')">Gap Briefs</button>' : '') + (cold ? '<button class="p41-btn pri" onclick="gbClose();switchTab(\'coldOutreach\')">Cold Outreach</button>' : '') + '<button class="p41-btn" onclick="gbClose()">Later</button></div>');
+  }catch(e){ /* the pop-up is a convenience; the tabs still work */ }
 }
 /* ---------------- Page build 57.3: Marketing > Cold Outreach (one to one, approve the day's batch) ---------------- */
 var CO = { tab:'choose', batch:null, seqs:null, list:null, err:'', owner:'', busy:false, q:'', sec:'', show:'ready', off:{}, edits:{}, sst:'' };
@@ -20985,7 +21115,8 @@ function co57Render(){
     (CO.tab === 'choose' ? co57Choose() : CO.tab === 'batch' ? co57Batch() : CO.tab === 'seqs' ? co57Seqs() : co57How());
   if(add){
     add.innerHTML = CO.tab === 'choose' && L.canAct ? '<button class="gold-btn" id="co57AddBtn" onclick="co57Pick(this,false)">Add ticked to the batch</button><button class="p41-btn" id="co57RemBtn" onclick="co57Pick(this,true)">Remove ticked from the batch</button>'
-      : CO.tab === 'batch' && b.canAct && !b.preview && b.items.length ? '<button class="gold-btn" ' + (CO.busy ? 'disabled' : '') + ' onclick="co57Send(this)">Approve and send the ticked emails</button>' : '';
+      : CO.tab === 'batch' && b.canSend && !b.preview && b.items.length ? '<button class="gold-btn" ' + (CO.busy ? 'disabled' : '') + ' onclick="co57Send(this)">Approve and send the ticked emails</button>'
+      : CO.tab === 'batch' && b.canAct && b.items.length ? '<span class="p41-pill gold">Waiting for Daniel Brown to approve. It sends from ' + esc(b.sendsFrom || b.owner) + '</span>' : ''; // page build 76.0
   }
   if(CO.tab === 'choose') co57ChooseRows();
 }
@@ -21313,8 +21444,9 @@ function specCheckinEmail(poolId, rfxIdV, fromSpec){
 }
 
 var SPEC = {rfx:'', data:null, sel:new Set(), contactName:'', contactEmail:'', busy:'', err:''};
-async function specOpen(rfxIdV){
-  SPEC = {rfx: rfxIdV, data:null, sel:new Set(), contactName:'', contactEmail:'', busy:'Loading the shortlist...', err:'', people:[]};
+async function specOpen(rfxIdV, opts){
+  opts = opts || {};
+  SPEC = {rfx: rfxIdV, data:null, sel:new Set(opts.select || []), contactName:'', contactEmail:'', busy:'Loading the shortlist...', err:'', people:[], via: opts.via || ''};
   specRender();
   try{
     const j = await b2Api('/api/role-finder/results/' + encodeURIComponent(rfxIdV));
@@ -21351,6 +21483,7 @@ function specRender(){
   h += '<label>Send to</label>' + (SPEC.people.length ? '<div class="b46-row" style="margin-bottom:6px;">' + SPEC.people.map((p, i) => '<button class="b46-btn" style="font-size:12px;padding:5px 10px;" onclick="specCollect();specPickPerson(' + i + ')">' + esc(p.name) + (p.title ? ' - ' + esc(p.title) : '') + '</button>').join('') + '</div>' : '') +
     '<div class="b46-row"><input type="text" id="spName" placeholder="Contact name" value="' + esc(SPEC.contactName) + '" style="flex:1;min-width:160px;"><input type="email" id="spEmail" placeholder="name@company.co.uk" value="' + esc(SPEC.contactEmail) + '" style="flex:1;min-width:200px;"></div>';
   h += '<label style="margin-top:14px;">Shortlisted people (' + d.candidates.length + ')</label>';
+  if((d.protected || []).length) h += '<div class="b46-sub" style="margin-bottom:6px;">' + d.protected.length + ' starred ' + (d.protected.length === 1 ? 'person is' : 'people are') + ' left out: ' + d.protected.map(x => esc(x.name) + ' (' + esc(x.badge) + ')').join(', ') + '</div>'; // page build 76.0
   if(!d.candidates.length) h += '<div class="b46-sub">Nobody is starred yet. Open Pool matches for this advert and star the people who fit.</div>';
   let alias = 0;
   d.candidates.forEach(c => {
@@ -21398,7 +21531,7 @@ async function specBuild(){
       meta: {company: d.advert.company, role: role, contactName: SPEC.contactName, entityType: 'client', ref: SPEC.rfx},
       note: 'Open each attached CV before sending to check nothing identifies the person.' + (warn.length ? '<br><strong>Check:</strong> ' + esc(warn.join('; ')) : ''),
       onSent: async function(){
-        await b2Post('/api/spec/sent', {rfx: SPEC.rfx, contactName: SPEC.contactName, contactEmail: SPEC.contactEmail, candidates: items});
+        await b2Post('/api/spec/sent', {rfx: SPEC.rfx, contactName: SPEC.contactName, contactEmail: SPEC.contactEmail, candidates: items, via: SPEC.via || undefined});
         await b2Post('/api/outreach/sent', {rfx: SPEC.rfx, kind: 'spec', contactName: SPEC.contactName, subject: MAIL.d.subject, followUpDays: 3}).catch(() => {});
         showToast('Logged in Spec sends, with a follow-up in the Cold Call Tracker');
         if(typeof rfxLoad === 'function') rfxLoad();
@@ -23647,6 +23780,19 @@ async function k62Load(fresh){
     host.innerHTML = '<div class="warn-box"><strong>The KPI figures could not be loaded.</strong> ' + esc(e.message || '') + ' <a class="tpl-link" onclick="k62Load(true)">Try again</a></div>';
   }
   K62.loading = false;
+  g76Kpi();
+}
+// page build 76.0: backfill pitches due vs done, and prospects captured from candidate employers and referees
+async function g76Kpi(){
+  var host = document.getElementById('g76Kpi'); if(!host) return;
+  try{
+    var g = await b2Api('/api/growth/kpis'), b = g.backfill || {}, pr = g.prospects || {};
+    host.innerHTML = '<div class="k62-h">Growth engine <small>backfill and prospects from placements</small></div><div class="tile-grid">' +
+      k62Tile('Backfill pitches done', (b.done || 0) + ' of ' + (b.due || 0) + ' due', {cls: b.overdue ? 'warn' : '', sub: b.overdue ? b.overdue + ' overdue (red on the task list)' : 'Pitch the old employer within 5 working days of a start'}) +
+      k62Tile('Prospects captured this month', pr.month || 0, {sub: (pr.total || 0) + ' in total: ' + (pr.employer || 0) + ' candidate employers, ' + (pr.referee || 0) + ' referee companies'}) +
+      k62Tile('Prospects on hold', pr.held || 0, {sub: 'Held while their candidate is in process'}) +
+      '</div>';
+  }catch(e){ host.innerHTML = ''; }
 }
 
 function k62Render(k){
