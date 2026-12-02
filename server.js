@@ -21107,6 +21107,12 @@ async function outboxRender(o) {
     return { ...item, payload: p, sender: m.sender, hasFeedbackLink: m.hasFeedbackLink };
   }
   if (o.kind === 'ella_report') return reportsEllaOutboxItem(o, p);
+  if (o.kind === 'bridge_mail') {
+    const plan = await bridgeMailPlan(p);
+    const item = { key: 'bridge_mail', label: plan.label + (plan.cc ? ` (Cc ${plan.cc})` : ''), to: plan.to, from: `${profileOf('dan').fullName} <${plan.from}>`, subject: plan.subject, text: plan.text, attachmentNames: plan.attachments.map(a => a.filename) };
+    item.hash = onbEmailHash(item) + '|' + reviewHash({ cc: plan.cc || '' });
+    return { ...item, payload: p };
+  }
   throw new Error('Unknown email type');
 }
 // build 65: Ella's performance report waits here for Daniel Brown to add a note and send it. Nobody else can see, open, skip or send it.
@@ -21190,6 +21196,12 @@ app.post('/api/outbox/:id/send', async (req, res) => {
       const now = new Date().toISOString();
       await mailLogTable.append({ id: 'em-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), at: now, day: rfxToday(), user: me, from: fromAddr, to: o.to, cc: '', subject: it.subject, kind: it.payload.email === 'day1_welcome' ? 'candidate' : 'checkin', company: o.company || '', role: (it.payload.candidate || {}).role || '', entity: o.name, attachments: '', message_id: String((info && info.messageId) || '').replace(/[<>]/g, ''), status: 'sent', event_at: now, ref: it.payload.email }).catch(() => {});
       await checkinMarkSent(it.payload.email, it.payload.candidate || {}, o.to, auditActorOf(req)).catch(() => {});
+    }
+    else if (o.kind === 'bridge_mail') {
+      const plan = await bridgeMailPlan(it.payload);
+      const info = await emailTransporter.sendMail({ from: plan.from, to: plan.to, cc: plan.cc || undefined, subject: plan.subject, text: plan.text, attachments: plan.attachments, headers: plan.headers });
+      await bridgeMailLog(me, plan, info);
+      await plan.after(auditActorOf(req));
     }
     else if (o.kind === 'ella_report') {
       const sent = await reportsSendElla(o, it, me);
@@ -26179,19 +26191,8 @@ app.post('/api/bridge/invoices/:number/send', requireDan, async (req, res) => {
     const cc = String(b.cc || '').split(/[,;]/).map(s => s.trim()).filter(Boolean);
     if (!to.length || [...to, ...cc].some(a => !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a))) return res.status(400).json({ error: 'Enter a valid email address to send it to' });
     if (rec.status === 'void' || rec.status === 'paid') return res.status(409).json({ error: `This is ${rec.status}, so there is nothing to send` });
-    const isCn = rec.kind === 'credit_note';
-    const dan = profileOf('dan');
-    const buf = await bridgePdfBuffer(rec);
-    const subject = isCn ? `Credit note ${rec.id} for invoice ${rec.credits_number}` : `Invoice ${rec.id} - ${rec.candidate_name}, week commencing ${formatDateUK(rec.week_start)}`;
-    const text = isCn
-      ? `Hi,\n\nPlease find attached credit note ${rec.id}, which cancels invoice ${rec.credits_number}${rec.reason ? ` (${rec.reason})` : ''}.\n\nNothing is due on it. If a replacement invoice is needed, it will follow separately.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`
-      : `Hi,\n\nPlease find attached invoice ${rec.id} for ${rec.candidate_name}, week commencing ${formatDateUK(rec.week_start)}.\n\nAmount due: ${bridge.money(rec.total)}\nDue: ${formatDateUK(rec.due_date)} (${rec.terms_days} days)\n\nBank details are on the invoice. Please use ${rec.id} as the payment reference.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
-    const sent = await emailTransporter.sendMail({ from: dan.email, to: to.join(', '), cc: cc.join(', '), subject, text, attachments: [{ filename: `${rec.id}.pdf`, content: buf, contentType: 'application/pdf' }], headers: { 'X-L2H-Kind': 'bridge_invoice' } });
-    if (sent && sent.preview) return res.json({ ok: true, preview: true, message: 'Preview mode: nothing was sent' });
-    const next = { ...rec, status: rec.status === 'draft' ? 'sent' : rec.status, sent_at: new Date().toISOString(), sent_to: to.join(', ') };
-    await bridgeInvoicesTable.upsert(next);
-    auditLog(auditActorOf(req), 'emailed', 'bridge_invoice', rec.id, `to ${to.join(', ')}`);
-    res.json({ ok: true, data: bridgeNum(next) });
+    const q = await bridgeMailQueue({ mail: 'invoice', number: rec.id, to: to.join(', '), cc: cc.join(', ') }, req);
+    res.json({ ok: true, data: bridgeNum(rec), ...q });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -26313,6 +26314,77 @@ function bridgeLogo() { try { return fs.readFileSync(path.join(__dirname, 'asset
 const bridgeDocOut = d => ({ id: d.id, placement_id: d.placement_id, kind: d.kind, status: d.status, signer_name: d.signer_name, signer_email: d.signer_email, signed_at: d.signed_at, counter_at: d.counter_at, sent_at: d.sent_at, sent_to: d.sent_to, link: d.token ? bridgeDocLink(d) : '', title: bridgeDocs.DOC_TITLES[d.kind] });
 const bridgeParse = (s, f) => { try { return JSON.parse(s); } catch (e) { return f; } };
 
+
+/* ----------------------------------------------------------------------
+   Build 77.3: nothing from Perm Bridge is sent on its own. Every email (contract, ADF, starter link, weekly invoices, the accountant)
+   is written to Emails to review. Dan reads exactly what will go, with the attachments listed, and presses Send there.
+   ---------------------------------------------------------------------- */
+const EMAIL_OK = a => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(a);
+async function bridgeMailPlan(pl) {
+  const dan = profileOf('dan');
+  const base = { from: dan.email, label: 'Perm Bridge', headers: { 'X-L2H-Kind': 'bridge_' + pl.mail }, attachments: [], cc: '' };
+  if (pl.mail === 'doc') {
+    const row = (await bridgeDocsTable.list()).find(x => x.id === pl.doc_id);
+    if (!row) throw new Error('That document no longer exists');
+    if (row.status === 'signed' || row.status === 'countersigned') throw new Error('Already signed');
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id) || {};
+    const title = bridgeDocs.DOC_TITLES[row.kind];
+    return { ...base, label: `${title} to sign`, to: row.signer_email, subject: `${title} - ${p.candidate_name}`, text: bridgeDocMailText(row, p), name: p.candidate_name, company: p.company,
+      after: async actor => { const cur = (await bridgeDocsTable.list()).find(x => x.id === row.id) || row; await bridgeDocsTable.upsert({ ...cur, status: cur.status === 'draft' ? 'sent' : cur.status, sent_at: new Date().toISOString(), sent_to: row.signer_email }); auditLog(actor, 'emailed', 'bridge_document', `${p.candidate_name} ${row.kind}`, `to ${row.signer_email}`); } };
+  }
+  if (pl.mail === 'starter') {
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === pl.placement_id);
+    const row = (await bridgeStartersTable.list()).find(x => x.id === `${pl.placement_id}-starter`);
+    if (!p || !row) throw new Error('That starter link no longer exists');
+    const first = String(p.candidate_name || '').split(/\s+/)[0] || 'there';
+    const text = `Hi ${first},\n\nBefore your first pay we need your tax details. It takes about five minutes and you can do it on your phone:\n\n${bridgeStarterLink(row)}\n\nIf you have a P45 from your last job, take a photo of it or upload the PDF. If you do not have one, you fill in the same questions as the HMRC starter checklist on the page. Either way you can ignore the NI number box if you do not know it yet.\n\nYou will be paid for the hours you complete.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
+    return { ...base, label: 'Starter details link', to: pl.to, subject: `Your starter details - ${p.company}`, text, name: p.candidate_name, company: p.company,
+      after: async actor => { const cur = (await bridgeStartersTable.list()).find(x => x.id === row.id) || row; await bridgeStartersTable.upsert({ ...cur, sent_at: new Date().toISOString(), sent_to: pl.to }); auditLog(actor, 'emailed', 'bridge_starter', p.candidate_name, `to ${pl.to}`); } };
+  }
+  if (pl.mail === 'invoice') {
+    const rec = (await bridgeInvoicesTable.list()).find(i => i.id === pl.number);
+    if (!rec) throw new Error('Invoice not found');
+    if (rec.status === 'void' || rec.status === 'paid') throw new Error(`This is ${rec.status}, so there is nothing to send`);
+    const isCn = rec.kind === 'credit_note';
+    const subject = isCn ? `Credit note ${rec.id} for invoice ${rec.credits_number}` : `Invoice ${rec.id} - ${rec.candidate_name}, week commencing ${formatDateUK(rec.week_start)}`;
+    const text = isCn
+      ? `Hi,\n\nPlease find attached credit note ${rec.id}, which cancels invoice ${rec.credits_number}${rec.reason ? ` (${rec.reason})` : ''}.\n\nNothing is due on it. If a replacement invoice is needed, it will follow separately.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`
+      : `Hi,\n\nPlease find attached invoice ${rec.id} for ${rec.candidate_name}, week commencing ${formatDateUK(rec.week_start)}.\n\nAmount due: ${bridge.money(rec.total)}\nDue: ${formatDateUK(rec.due_date)} (${rec.terms_days} days)\n\nBank details are on the invoice. Please use ${rec.id} as the payment reference.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
+    const buf = await bridgePdfBuffer(rec);
+    return { ...base, label: isCn ? 'Credit note' : 'Weekly invoice', to: pl.to, cc: pl.cc || '', subject, text, name: rec.candidate_name, company: rec.company, attachments: [{ filename: `${rec.id}.pdf`, content: buf, contentType: 'application/pdf' }],
+      after: async actor => { const cur = (await bridgeInvoicesTable.list()).find(i => i.id === rec.id) || rec; await bridgeInvoicesTable.upsert({ ...cur, status: cur.status === 'draft' ? 'sent' : cur.status, sent_at: new Date().toISOString(), sent_to: pl.to }); auditLog(actor, 'emailed', 'bridge_invoice', rec.id, `to ${pl.to}`); } };
+  }
+  if (pl.mail === 'accountant') {
+    const row = (await bridgeStartersTable.list()).find(x => x.id === pl.starter_id);
+    if (!row || !row.submitted_at) throw new Error('The worker has not sent their starter details yet');
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id) || {};
+    const rec = bridgeParse(row.data, {});
+    const em = bridgeStarter.accountantEmail({ placement: p, rec, note: pl.note, sender: dan.fullName });
+    const attachments = [];
+    const f = row.p45_file ? bridgeStarter.fileFromDataUrl(`data:${row.p45_type};base64,${row.p45_file}`) : null;
+    if (rec.route === 'p45' && f) attachments.push({ filename: `P45 ${rec.first_names} ${rec.last_name}.${f.ext}`, content: f.buf, contentType: f.type });
+    attachments.push({ filename: `Starter checklist ${rec.first_names} ${rec.last_name}.pdf`, content: await bridgeStarterPdf(row), contentType: 'application/pdf' });
+    return { ...base, label: 'New starter to the accountant', to: pl.to, cc: pl.cc || '', subject: em.subject, text: em.text, name: p.candidate_name, company: p.company, attachments,
+      after: async actor => { const cur = (await bridgeStartersTable.list()).find(x => x.id === row.id) || row; await bridgeStartersTable.upsert({ ...cur, accountant_sent_at: new Date().toISOString(), accountant_sent_to: pl.to }); auditLog(actor, 'emailed', 'bridge_starter', `${p.candidate_name} to accountant`, `to ${pl.to}`); } };
+  }
+  throw new Error('Unknown Perm Bridge email');
+}
+// write the email to Emails to review (one waiting copy per email: asking again replaces the earlier one)
+async function bridgeMailLog(me, plan, info) {
+  try { await mailLogTable.append({ id: 'em-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), at: new Date().toISOString(), day: rfxToday(), user: me, from: plan.from, to: plan.to, cc: plan.cc || '', subject: plan.subject, kind: 'bridge', company: plan.company || '', role: '', entity: plan.name || '' }); } catch (e) { /* the log is best effort */ }
+}
+async function bridgeMailQueue(pl, req) {
+  if (isPreview()) return { queued: false, preview: true, message: 'Preview mode: nothing was queued or sent.' };
+  const plan = await bridgeMailPlan(pl);
+  if (![plan.to].concat(plan.cc ? String(plan.cc).split(/[,;]/) : []).every(a => EMAIL_OK(String(a).trim()))) throw new Error('Check the email address');
+  const key = JSON.stringify(pl);
+  const waiting = (await emailOutboxTable.list()).filter(o => o.kind === 'bridge_mail' && o.status === 'pending' && o.payload === key);
+  for (const w of waiting) await emailOutboxTable.updateWhere(x => x.id === w.id && x.status === 'pending', x => ({ ...x, status: 'skipped', handled_by: 'system', handled_at: new Date().toISOString(), note: 'Replaced by a newer copy' })).catch(() => {});
+  const ob = await outboxAdd({ kind: 'bridge_mail', company: plan.company, name: plan.name, to: plan.to, subject: plan.subject, payload: pl });
+  auditLog(auditActorOf(req), 'queued_for_review', 'bridge_email', plan.label, `${plan.name || ''} to ${plan.to}`);
+  return { queued: true, outbox_id: ob.id, message: 'Written to Emails to review. Open Home, Emails to review, read it and press Send. Nothing has gone out.' };
+}
+
 async function bridgeDocFacts(p, st) {
   const billing = await clientBillingFor(p.company).catch(() => null);
   const f = bridgePermFee(p);
@@ -26353,26 +26425,20 @@ app.post('/api/bridge/placements/:id/documents', requireDan, async (req, res) =>
     if (kind === 'contract' && signerEmail && signerEmail !== p.worker_email) await bridgePlacementsTable.upsert({ ...p, worker_email: signerEmail, updated_at: now });
     auditLog(auditActorOf(req), 'created', 'bridge_document', `${p.candidate_name} ${kind}`, `for ${signerName}`);
     if (b.send === true) {
-      const r = await bridgeSendDoc(row, p, req);
-      return res.json({ ok: true, data: bridgeDocOut(r.row), sent: r.sent, preview: r.preview });
+      const q = await bridgeMailQueue({ mail: 'doc', doc_id: row.id }, req);
+      return res.json({ ok: true, data: bridgeDocOut(row), ...q });
     }
     res.json({ ok: true, data: bridgeDocOut(row) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-async function bridgeSendDoc(row, p, req) {
+function bridgeDocMailText(row, p) {
   const dan = profileOf('dan'), link = bridgeDocLink(row);
-  const title = bridgeDocs.DOC_TITLES[row.kind];
   const first = String(row.signer_name || '').split(/\s+/)[0] || 'there';
   const text = row.kind === 'contract'
     ? `Hi ${first},\n\nPlease read and sign your temporary worker agreement for your work as ${p.role} at ${p.company}. It takes a couple of minutes and you can do it on your phone:\n\n${link}\n\nIt records the terms that have applied since you started on ${bridgeDocs.longDate(p.start_date)}. If anything is unclear, reply to this email or call me before you sign.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`
     : `Hi ${first},\n\nPlease confirm the placement of ${p.candidate_name} as ${p.role} at ${p.company} by reading and signing the assignment details form here (you are named as the person who confirms the hours):\n\n${link}\n\nIt sets out the weekly charge rate, how hours are confirmed, the plan to move ${p.candidate_name} onto your payroll, and the placement fee that applies when that happens. Call me if you would like to talk it through.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
-  const sent = await emailTransporter.sendMail({ from: dan.email, to: row.signer_email, subject: `${title} - ${p.candidate_name}`, text, headers: { 'X-L2H-Kind': 'bridge_document' } });
-  if (sent && sent.preview) return { sent: false, preview: true, row };
-  const next = { ...row, status: row.status === 'draft' ? 'sent' : row.status, sent_at: new Date().toISOString(), sent_to: row.signer_email };
-  await bridgeDocsTable.upsert(next);
-  auditLog(auditActorOf(req), 'emailed', 'bridge_document', `${p.candidate_name} ${row.kind}`, `to ${row.signer_email}`);
-  return { sent: true, row: next };
+  return text;
 }
 app.post('/api/bridge/documents/:id/send', requireDan, async (req, res) => {
   try {
@@ -26380,8 +26446,8 @@ app.post('/api/bridge/documents/:id/send', requireDan, async (req, res) => {
     if (!row) return res.status(404).json({ error: 'Document not found' });
     if (row.status === 'signed' || row.status === 'countersigned') return res.status(409).json({ error: 'Already signed' });
     const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id);
-    const r = await bridgeSendDoc(row, p, req);
-    res.json({ ok: true, data: bridgeDocOut(r.row), sent: r.sent, preview: r.preview });
+    const q = await bridgeMailQueue({ mail: 'doc', doc_id: row.id }, req);
+    res.json({ ok: true, data: bridgeDocOut(row), ...q });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -26521,13 +26587,8 @@ app.post('/api/bridge/placements/:id/starter', requireDan, async (req, res) => {
     await bridgeStartersTable.upsert(row);
     if (to && to !== p.worker_email) await bridgePlacementsTable.upsert({ ...p, worker_email: to, updated_at: now });
     if (b.send === true) {
-      const dan = profileOf('dan'), first = String(p.candidate_name || '').split(/\s+/)[0] || 'there';
-      const sent = await emailTransporter.sendMail({ from: dan.email, to, subject: `Your starter details - ${p.company}`, headers: { 'X-L2H-Kind': 'bridge_starter' },
-        text: `Hi ${first},\n\nBefore your first pay we need your tax details. It takes about five minutes and you can do it on your phone:\n\n${bridgeStarterLink(row)}\n\nIf you have a P45 from your last job, take a photo of it or upload the PDF. If you do not have one, you fill in the same questions as the HMRC starter checklist on the page. Either way you can ignore the NI number box if you do not know it yet.\n\nYou will be paid for the hours you complete.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment` });
-      if (sent && sent.preview) return res.json({ ok: true, data: bridgeStarterOut(row), preview: true });
-      row = { ...row, sent_at: now, sent_to: to }; await bridgeStartersTable.upsert(row);
-      auditLog(auditActorOf(req), 'emailed', 'bridge_starter', p.candidate_name, `to ${to}`);
-      return res.json({ ok: true, data: bridgeStarterOut(row), sent: true });
+      const q = await bridgeMailQueue({ mail: 'starter', placement_id: p.id, to }, req);
+      return res.json({ ok: true, data: bridgeStarterOut(row), ...q });
     }
     auditLog(auditActorOf(req), 'created', 'bridge_starter', p.candidate_name, 'link');
     res.json({ ok: true, data: bridgeStarterOut(row) });
@@ -26564,19 +26625,9 @@ app.post('/api/bridge/starters/:id/email-accountant', requireDan, async (req, re
     if (cc && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cc)) return res.status(400).json({ error: 'The Cc address does not look right' });
     const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id) || {};
     const rec = bridgeParse(row.data, {});
-    const dan = profileOf('dan');
-    const em = bridgeStarter.accountantEmail({ placement: p, rec, note: b.note, sender: dan.fullName });
-    const attachments = [];
-    const f = row.p45_file ? bridgeStarter.fileFromDataUrl(`data:${row.p45_type};base64,${row.p45_file}`) : null;
-    if (rec.route === 'p45' && f) attachments.push({ filename: `P45 ${rec.first_names} ${rec.last_name}.${f.ext}`, content: f.buf, contentType: f.type });
-    attachments.push({ filename: `Starter checklist ${rec.first_names} ${rec.last_name}.pdf`, content: await bridgeStarterPdf(row), contentType: 'application/pdf' });
-    const sent = await emailTransporter.sendMail({ from: dan.email, to, cc: cc || undefined, subject: em.subject, text: em.text, attachments, headers: { 'X-L2H-Kind': 'bridge_accountant' } });
     await settingsTable.upsert({ id: 'bridge_accountant', value: to, updated_by: actorOf(req) });
-    if (sent && sent.preview) return res.json({ ok: true, preview: true, message: 'Preview mode: nothing was emailed.' });
-    const next = { ...row, accountant_sent_at: new Date().toISOString(), accountant_sent_to: to, updated_at: new Date().toISOString() };
-    await bridgeStartersTable.upsert(next);
-    auditLog(auditActorOf(req), 'emailed', 'bridge_starter', `${p.candidate_name} to accountant`, `to ${to}`);
-    res.json({ ok: true, data: bridgeStarterOut(next) });
+    const q = await bridgeMailQueue({ mail: 'accountant', starter_id: row.id, to, cc, note: String(b.note || '').slice(0, 1000) }, req);
+    return res.json({ ok: true, data: bridgeStarterOut(row), ...q });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 

@@ -159,6 +159,21 @@ try {
   ok((await call('POST', '/api/bridge/placements/' + pl.id + '/perm-invoice', 'dan', {})).status === 409, 'permanent invoice needs the move to permanent first');
   ok((await call('POST', '/api/bridge/placements/' + pl.id + '/perm-invoice', 'ella', {})).status === 403, 'ella cannot raise it');
 
+  // nothing goes out on its own: every email waits in Emails to review
+  r = await call('POST', '/api/bridge/documents/' + J(await call('GET', '/api/bridge/documents?placement=' + pl.id, 'dan')).data.find(d => d.kind === 'adf').id + '/send', 'dan', {});
+  ok(r.status === 409, 'a signed document cannot be emailed again');
+  r = await call('POST', '/api/bridge/placements/' + pl.id + '/starter', 'dan', { worker_email: 'thomas@example.com', send: true });
+  ok(r.status === 200 && J(r).queued === true && !J(r).sent, 'starter email is queued, not sent ' + r.text.slice(0, 160));
+  r = await call('GET', '/api/outbox', 'dan');
+  const ob = J(r).pending.find(o => o.kind === 'bridge_mail');
+  ok(ob && ob.to === 'thomas@example.com', 'it waits in Emails to review');
+  r = await call('GET', '/api/outbox/' + ob.id, 'dan');
+  ok(r.status === 200 && J(r).item.text.includes('/starter/?t=') && /starter details/i.test(J(r).item.subject), 'the review screen shows exactly what will go');
+  ok((await call('POST', '/api/outbox/' + ob.id + '/send', 'dan', {})).status === 409, 'it cannot be sent without reviewing it');
+  r = await call('POST', '/api/bridge/placements/' + pl.id + '/starter', 'dan', { worker_email: 'thomas@example.com', send: true });
+  ok(J(await call('GET', '/api/outbox', 'dan')).pending.filter(o => o.kind === 'bridge_mail').length === 1, 'asking again replaces the waiting copy');
+  r = await call('POST', '/api/bridge/invoices/' + J(await call('GET', '/api/bridge/invoices', 'dan')).data.find(i => i.kind !== 'credit_note' && i.status === 'draft').id + '/send', 'dan', { to: 'shaun@msf.test' });
+  ok(r.status === 200 && J(r).queued === true, 'invoice email is queued ' + r.text.slice(0, 120));
   // move to permanent: needs everything invoiced, then the fee is suggested
   ok((await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', {})).status === 400, 'transfer needs a start date');
   await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-12-14', std_hours: 37.5 });

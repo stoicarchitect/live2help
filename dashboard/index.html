@@ -18605,7 +18605,7 @@ function buildTagApply(){
     let o = '<div class="p41-row"><div class="m"><b>' + title + '</b> <span class="p41-pill ' + (d && (d.status === 'countersigned') ? 'ok' : d && d.status === 'signed' ? 'warn' : '') + '">' + h(d ? PB_DOC_LABEL[d.status] : 'Not made yet') + '</span><div class="s" style="color:var(--muted);font-size:12.5px">Signs: ' + h(who) + (d && d.signed_at ? '. Signed ' + pbDate(String(d.signed_at).slice(0,10)) : '') + '</div></div><div class="p41-bar">';
     const idq = '\'' + p.id + '\',\'' + kind + '\'';
     if(!d || d.status === 'draft' || d.status === 'sent'){
-      o += '<button class="p41-btn sm" onclick="pb77.docMake(' + idq + ',true)">' + (d && d.status === 'sent' ? 'Email again' : 'Email to sign') + '</button><button class="p41-btn sm" onclick="pb77.docMake(' + idq + ',false)">' + (d ? 'Refresh wording' : 'Create') + '</button>';
+      o += '<button class="p41-btn sm" onclick="pb77.docMake(' + idq + ',true)">' + (d && d.status === 'sent' ? 'Prepare email again' : 'Prepare email to sign') + '</button><button class="p41-btn sm" onclick="pb77.docMake(' + idq + ',false)">' + (d ? 'Refresh wording' : 'Create') + '</button>';
       if(d) o += '<button class="p41-btn sm" onclick="pb77.docLink(\'' + d.id + '\')">Copy link</button>';
     }
     if(d) o += '<button class="p41-btn sm" onclick="pb77.docPdf(\'' + d.id + '\')">PDF</button>';
@@ -18618,12 +18618,12 @@ function buildTagApply(){
     let o = '<div class="p41-row"><div class="m"><b>Starter details (P45 or starter checklist)</b> <span class="p41-pill ' + (d && d.accountant_sent_at ? 'ok' : d && d.submitted_at ? 'warn' : '') + '">' + h(state) + '</span><div class="s" style="color:var(--muted);font-size:12.5px">The worker uploads their P45 or fills in the HMRC starter checklist online. Then you can send it on to your accountant.' + (d && d.statement ? ' Tax statement ' + h(d.statement) + '.' : '') + '</div></div><div class="p41-bar">';
     const id = '\'' + p.id + '\'';
     if(!d || !d.submitted_at){
-      o += '<button class="p41-btn sm" onclick="pb77.starterMake(' + id + ',true)">' + (d ? 'Email again' : 'Email to worker') + '</button>';
+      o += '<button class="p41-btn sm" onclick="pb77.starterMake(' + id + ',true)">' + (d ? 'Prepare email again' : 'Prepare email to worker') + '</button>';
       o += '<button class="p41-btn sm" onclick="pb77.starterMake(' + id + ',false)">' + (d ? 'Refresh link' : 'Create link') + '</button>';
       if(d) o += '<button class="p41-btn sm" onclick="pb77.starterCopy(\'' + d.id + '\')">Copy link</button>';
     } else {
       o += '<button class="p41-btn sm" onclick="pb77.starterView(\'' + d.id + '\',\'pdf\')">Starter checklist PDF</button>' + (d.has_file ? '<button class="p41-btn sm" onclick="pb77.starterView(\'' + d.id + '\',\'p45\')">View P45</button>' : '') +
-        '<button class="gold-btn" onclick="pb77.emailAcc(\'' + d.id + '\')">' + (d.accountant_sent_at ? 'Email accountant again' : 'Email accountant') + '</button>';
+        '<button class="gold-btn" onclick="pb77.emailAcc(\'' + d.id + '\')">' + (d.accountant_sent_at ? 'Prepare accountant email again' : 'Prepare email to accountant') + '</button>';
     }
     return o + '</div></div>';
   }
@@ -18676,7 +18676,7 @@ function buildTagApply(){
       const cn = i.kind === 'credit_note';
       o += '<div class="p41-row"><div class="m"><b>' + h(i.number) + '</b> ' + (cn ? '(credit note for ' + h(i.credits_number) + ')' : '') + '<div class="s">' + h(i.candidate_name) + ', ' + h(i.company) + (i.week_start ? ', week of ' + pbDate(i.week_start) : '') + '. ' + pbMoney(i.total) + (cn ? '' : ', due ' + pbDate(i.due_date)) + '</div></div><div class="p41-bar">' + pbStatusPill(i) +
         '<button class="p41-btn sm" onclick="pb77.pdf(\'' + i.number + '\')">PDF</button>' +
-        (i.status !== 'void' && i.status !== 'paid' ? '<button class="p41-btn sm" onclick="pb77.send(\'' + i.number + '\')">Email</button>' : '') +
+        (i.status !== 'void' && i.status !== 'paid' ? '<button class="p41-btn sm" onclick="pb77.send(\'' + i.number + '\')" >Prepare email</button>' : '') +
         (!cn && i.status !== 'paid' && i.status !== 'void' ? '<button class="p41-btn sm" onclick="pb77.paid(\'' + i.number + '\')">Mark paid</button><button class="p41-btn sm" onclick="pb77.credit(\'' + i.number + '\')">Credit</button>' : '') + '</div></div>';
     });
     return o + '</div></div>';
@@ -18791,22 +18791,22 @@ function buildTagApply(){
     starterMake: async (pid, send) => {
       const p = PB.pl.find(x => x.id === pid) || {}; const body = {send: !!send};
       if(send && !p.worker_email){ const e = prompt('Worker email address'); if(!e) return; body.worker_email = e; }
-      pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/starter', body); if(r.preview) toast41('Preview mode: nothing was emailed. Use Copy link.'); else if(send) toast41('Emailed.'); return r; }, send ? '' : 'Link ready.');
+      pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/starter', body); if(r.queued || r.preview) toast41(r.message); return r; }, send ? '' : 'Link ready.');
     },
     starterCopy: async id => { const link = ((PB.starters || []).find(x => x.id === id) || {}).link; if(!link) return; try{ await navigator.clipboard.writeText(link); toast41('Link copied.'); }catch(e){ prompt('Copy this link', link); } },
     starterView: (id, what) => window.open(authUrl(API_BASE + '/api/bridge/starters/' + encodeURIComponent(id) + '/' + what), '_blank'),
     emailAcc: id => {
       const d = (PB.starters || []).find(x => x.id === id) || {};
-      const to = prompt('Send the ' + (d.route === 'p45' ? 'P45' : 'starter checklist') + ' to your accountant at which email address?\n\nThe email says they are paid for the hours they complete.', PB.accEmail || ''); if(!to) return;
+      const to = prompt('Send the ' + (d.route === 'p45' ? 'P45' : 'starter checklist') + ' to your accountant at which email address?\n\nIt waits in Emails to review until you read it and send it.', PB.accEmail || ''); if(!to) return;
       const note = prompt('Anything to add for the accountant? (optional)', '') || '';
-      pbDo(async () => { const r = await post41('/api/bridge/starters/' + encodeURIComponent(id) + '/email-accountant', {to: to.trim(), note}); if(r.preview) toast41(r.message); return r; }, 'Sent to the accountant.');
+      pbDo(async () => { const r = await post41('/api/bridge/starters/' + encodeURIComponent(id) + '/email-accountant', {to: to.trim(), note}); toast41(r.message); return r; }, '');
     },
     hcPick: () => { const o = $('pbF_hc'); const x = $('pbHcOther'); if(x) x.style.display = o && o.value === '__other' ? 'flex' : 'none'; },
     docMake: async (pid, kind, send) => {
       const p = PB.pl.find(x => x.id === pid) || {}; const body = {kind, send: !!send};
       if(kind === 'contract' && !p.worker_email){ const e = prompt('Worker email address for the contract link'); if(!e) return; body.signer_email = e; }
       if(kind === 'adf' && !p.hours_confirm_email){ toast41('Edit the placement and choose the site manager (Hours confirmed by), with an email, first.'); return; }
-      pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/documents', body); if(r.preview) toast41('Preview mode: nothing was emailed. Use Copy link.'); else if(send) toast41('Emailed.'); return r; }, send ? '' : 'Saved.');
+      pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/documents', body); if(r.queued || r.preview) toast41(r.message); return r; }, send ? '' : 'Saved.');
     },
     docLink: async id => { try{ const r = await post41('/api/bridge/documents/' + encodeURIComponent(id) + '/link', {}); const link = ((PB.docs || []).find(x => x.id === id) || {}).link; if(link){ try{ await navigator.clipboard.writeText(link); toast41('Link copied.'); }catch(e){ prompt('Copy this link', link); } } await pbLoad(); }catch(e){ toast41(e.message); } },
     docPdf: id => window.open(authUrl(API_BASE + '/api/bridge/documents/' + encodeURIComponent(id) + '/pdf'), '_blank'),
@@ -18820,8 +18820,8 @@ function buildTagApply(){
     pdf: n => window.open(authUrl(API_BASE + '/api/bridge/invoices/' + encodeURIComponent(n) + '/pdf'), '_blank'),
     send: n => {
       const inv = PB.inv.find(i => i.number === n); const pl = PB.pl.find(p => p.id === inv.placement_id) || {};
-      const to = prompt('Send ' + n + ' to which email address?', pl.billing_email || ''); if(!to) return;
-      pbDo(async () => { const r = await post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/send', {to}); if(r.preview) toast41(r.message); return r; }, 'Sent.');
+      const to = prompt('Prepare ' + n + ' for review. Which email address will it go to?', pl.billing_email || ''); if(!to) return;
+      pbDo(async () => { const r = await post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/send', {to}); toast41(r.message); return r; }, '');
     },
     paid: n => { const d = prompt('Date the payment arrived (YYYY-MM-DD)', pbToday()); if(d) pbDo(() => post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/paid', {date:d}), 'Marked paid.'); },
     credit: async n => { PB.tab = 'tools'; await pbFeeLoad(); pbRender(); const e = $('pbCfN'); if(e){ e.value = 'bridge|' + n; pb77.feePick(); } },
@@ -23274,7 +23274,7 @@ async function obxLoad(force){
   try{ OBX.d = await b2Api('/api/outbox'); OBX.at = Date.now(); }catch(e){ /* optional */ }
   return OBX.d;
 }
-const OBX_KIND = {onboarding_reminder:'Onboarding reminder', reconsent:'Talent pool re-consent', retention_request:'Request to keep records', ella_report:'Performance report'};
+const OBX_KIND = {onboarding_reminder:'Onboarding reminder', reconsent:'Talent pool re-consent', retention_request:'Request to keep records', ella_report:'Performance report', bridge_mail:'Perm Bridge'};
 async function outboxOpen(){
   const box = b46Shell('obOv');
   box.innerHTML = '<div class="b46-sub">Loading...</div>';
