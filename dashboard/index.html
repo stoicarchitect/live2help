@@ -18601,7 +18601,7 @@ function buildTagApply(){
   function pbDocRow(p, kind){
     const d = (PB.docs || []).find(x => x.placement_id === p.id && x.kind === kind);
     const title = kind === 'contract' ? 'Worker contract' : 'Placement confirmation (ADF)';
-    const who = kind === 'contract' ? (p.worker_email || 'worker email missing') : (p.billing_name ? p.billing_name + ' (' + p.billing_email + ')' : 'choose the Invoice to contact');
+    const who = kind === 'contract' ? (p.worker_email || 'worker email missing') : (p.hours_confirm_name ? p.hours_confirm_name + ' (' + (p.hours_confirm_email || 'email missing') + '), the site manager' : 'choose the site manager under Hours confirmed by');
     let o = '<div class="p41-row"><div class="m"><b>' + title + '</b> <span class="p41-pill ' + (d && (d.status === 'countersigned') ? 'ok' : d && d.status === 'signed' ? 'warn' : '') + '">' + h(d ? PB_DOC_LABEL[d.status] : 'Not made yet') + '</span><div class="s" style="color:var(--muted);font-size:12.5px">Signs: ' + h(who) + (d && d.signed_at ? '. Signed ' + pbDate(String(d.signed_at).slice(0,10)) : '') + '</div></div><div class="p41-bar">';
     const idq = '\'' + p.id + '\',\'' + kind + '\'';
     if(!d || d.status === 'draft' || d.status === 'sent'){
@@ -18805,7 +18805,7 @@ function buildTagApply(){
     docMake: async (pid, kind, send) => {
       const p = PB.pl.find(x => x.id === pid) || {}; const body = {kind, send: !!send};
       if(kind === 'contract' && !p.worker_email){ const e = prompt('Worker email address for the contract link'); if(!e) return; body.signer_email = e; }
-      if(kind === 'adf' && !p.billing_email){ toast41('Edit the placement and choose the Invoice to contact first.'); return; }
+      if(kind === 'adf' && !p.hours_confirm_email){ toast41('Edit the placement and choose the site manager (Hours confirmed by), with an email, first.'); return; }
       pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/documents', body); if(r.preview) toast41('Preview mode: nothing was emailed. Use Copy link.'); else if(send) toast41('Emailed.'); return r; }, send ? '' : 'Saved.');
     },
     docLink: async id => { try{ const r = await post41('/api/bridge/documents/' + encodeURIComponent(id) + '/link', {}); const link = ((PB.docs || []).find(x => x.id === id) || {}).link; if(link){ try{ await navigator.clipboard.writeText(link); toast41('Link copied.'); }catch(e){ prompt('Copy this link', link); } } await pbLoad(); }catch(e){ toast41(e.message); } },

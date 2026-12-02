@@ -26336,16 +26336,15 @@ app.post('/api/bridge/placements/:id/documents', requireDan, async (req, res) =>
     const b = req.body || {};
     const kind = b.kind === 'adf' ? 'adf' : b.kind === 'contract' ? 'contract' : '';
     if (!kind) return res.status(400).json({ error: 'Choose the contract or the ADF' });
-    const signerName = String(b.signer_name || (kind === 'adf' ? p.billing_name : p.candidate_name) || '').trim();
-    const signerEmail = String(b.signer_email || (kind === 'adf' ? p.billing_email : p.worker_email) || '').trim();
-    if (!signerName) return res.status(400).json({ error: kind === 'adf' ? 'Choose the client contact who signs (edit the placement and pick the Invoice to contact)' : 'The worker name is missing' });
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(signerEmail)) return res.status(400).json({ error: kind === 'adf' ? 'The client contact needs an email address' : 'Enter the worker\'s email address' });
+    const signerName = String(b.signer_name || (kind === 'adf' ? p.hours_confirm_name : p.candidate_name) || '').trim();
+    const signerEmail = String(b.signer_email || (kind === 'adf' ? p.hours_confirm_email : p.worker_email) || '').trim();
+    if (!signerName) return res.status(400).json({ error: kind === 'adf' ? 'Choose the site manager who confirms the hours and signs the ADF (edit the placement and pick them under Hours confirmed by)' : 'The worker name is missing' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(signerEmail)) return res.status(400).json({ error: kind === 'adf' ? 'The site manager needs an email address. Edit the placement and add it.' : 'Enter the worker\'s email address' });
     const id = `${p.id}-${kind}`;
     const cur = (await bridgeDocsTable.list()).find(x => x.id === id);
     if (cur && (cur.status === 'signed' || cur.status === 'countersigned')) return res.status(409).json({ error: 'This has already been signed. It cannot be changed.' });
     if (kind === 'adf' && !p.hours_confirm_name) return res.status(400).json({ error: 'Choose who confirms the hours at the client (the site manager). Edit the placement and pick them under Hours confirmed by.' });
     const vars = await bridgeDocFacts(p, d0.st);
-    if (kind === 'adf') { vars.contactName = signerName; vars.contactEmail = signerEmail; }
     const now = new Date().toISOString();
     const row = { ...(cur || {}), id, placement_id: p.id, kind, token: (cur && cur.token) || crypto.randomBytes(24).toString('hex'), status: cur && cur.status === 'sent' ? 'sent' : 'draft', vars: JSON.stringify(vars), hash: bridgeDocs.docHash(kind, vars),
       signer_name: cur && cur.signer_name || '', signer_email: signerEmail, signer_title: '', created_by: (cur && cur.created_by) || actorOf(req), created_at: (cur && cur.created_at) || now, updated_at: now };
@@ -26367,7 +26366,7 @@ async function bridgeSendDoc(row, p, req) {
   const first = String(row.signer_name || '').split(/\s+/)[0] || 'there';
   const text = row.kind === 'contract'
     ? `Hi ${first},\n\nPlease read and sign your temporary worker agreement for your work as ${p.role} at ${p.company}. It takes a couple of minutes and you can do it on your phone:\n\n${link}\n\nIt records the terms that have applied since you started on ${bridgeDocs.longDate(p.start_date)}. If anything is unclear, reply to this email or call me before you sign.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`
-    : `Hi ${first},\n\nPlease confirm the placement of ${p.candidate_name} as ${p.role} at ${p.company} by reading and signing the assignment details form here:\n\n${link}\n\nIt sets out the weekly charge rate, how hours are confirmed, the plan to move ${p.candidate_name} onto your payroll, and the placement fee that applies when that happens. Call me if you would like to talk it through.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
+    : `Hi ${first},\n\nPlease confirm the placement of ${p.candidate_name} as ${p.role} at ${p.company} by reading and signing the assignment details form here (you are named as the person who confirms the hours):\n\n${link}\n\nIt sets out the weekly charge rate, how hours are confirmed, the plan to move ${p.candidate_name} onto your payroll, and the placement fee that applies when that happens. Call me if you would like to talk it through.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
   const sent = await emailTransporter.sendMail({ from: dan.email, to: row.signer_email, subject: `${title} - ${p.candidate_name}`, text, headers: { 'X-L2H-Kind': 'bridge_document' } });
   if (sent && sent.preview) return { sent: false, preview: true, row };
   const next = { ...row, status: row.status === 'draft' ? 'sent' : row.status, sent_at: new Date().toISOString(), sent_to: row.signer_email };

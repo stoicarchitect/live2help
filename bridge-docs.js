@@ -1,6 +1,6 @@
 // Build 77.2: the two documents for a Perm Bridge placement.
 //   contract - the temporary worker agreement, signed by the worker
-//   adf      - the assignment details form (confirmation of placement), signed by the client contact
+//   adf      - the assignment details form (confirmation of placement), signed by the site manager who confirms the hours
 // Pure: the words and the layout. Routes, tokens and storage are in server.js. Wording is drafted for Daniel Brown to approve.
 // No em dashes anywhere in the documents.
 import crypto from 'crypto';
