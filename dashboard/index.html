@@ -18710,6 +18710,8 @@ function buildTagApply(){
     o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_pay', 'Hourly pay rate (£)', f.pay_rate, 'size="8"') + fld('pbF_hours', 'Basic hours a week', f.hours_per_week || '37.5', 'size="8"') +
       '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">How you set your charge<select class="p41-in" id="pbF_mode" onchange="pb77.prev()">' + Object.keys(PB.modes).map(k => '<option value="' + k + '"' + ((f.charge_mode || 'on_cost_per_hour') === k ? ' selected' : '') + '>' + h(PB.modes[k]) + '</option>').join('') + '</select></label>' +
       fld('pbF_val', 'Amount (£ or %)', f.charge_value, 'size="8"') + '</div>';
+    o += '<div class="p41-bar" style="align-items:flex-end"><label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Hours confirmed by (site manager at the client)<select class="p41-in" id="pbF_hc" onchange="pb77.hcPick()"><option value="">' + (f.company ? 'Choose who confirms the hours' : 'Choose the client first') + '</option>' + pbContacts(f.company).map(x => '<option value="' + h(x.email) + '"' + (x.email === f.hours_confirm_email ? ' selected' : '') + '>' + h(x.name) + ' (' + h(x.email) + ')' + (x.via ? ' - linked' : '') + '</option>').join('') + '<option value="__other"' + (f.hours_confirm_name && !pbContacts(f.company).some(x => x.email === f.hours_confirm_email) ? ' selected' : '') + '>Someone else (type their details)</option></select></label>' +
+      '<span id="pbHcOther" style="display:' + (f.hours_confirm_name && !pbContacts(f.company).some(x => x.email === f.hours_confirm_email) ? 'flex' : 'none') + ';gap:8px;align-items:flex-end">' + fld('pbF_hcn', 'Site manager name', f.hours_confirm_name, 'size="18"') + fld('pbF_hce', 'Site manager email', f.hours_confirm_email, 'size="24"') + '</span></div>';
     o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_terms', 'Payment terms (days)', f.terms_days || PB.st.terms_days || 7, 'size="6"') + '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Invoice to (contact at the client)<select class="p41-in" id="pbF_contact" onchange="pb77.prev()"><option value="">' + (f.company ? 'Choose contact' : 'Choose the client first') + '</option>' + pbContacts(f.company).map(x => '<option value="' + h(x.email) + '"' + (x.email === f.billing_email ? ' selected' : '') + '>' + h(x.name) + ' (' + h(x.email) + ')' + (x.via ? ' - linked' : '') + '</option>').join('') + '</select></label>' + fld('pbF_po', 'Client PO number (only if they gave you one)', f.po_number, 'size="12"') + fld('pbF_wemail', 'Worker email (for the contract link)', f.worker_email, 'size="26"') +
       '<label><input type="checkbox" id="pbF_pen"' + (f.pension_on === 'Yes' ? ' checked' : '') + ' onchange="pb77.prev()"> Pension</label><label><input type="checkbox" id="pbF_ni"' + (f.ni_exempt === 'Yes' ? ' checked' : '') + ' onchange="pb77.prev()"> NI exempt</label></div>';
     o += '<div id="pbPrev" class="p41-grid g4"></div><div id="pbWarn"></div>';
@@ -18719,7 +18721,7 @@ function buildTagApply(){
   function pbRead(){
     const g = pbVal;
     return { candidate_name: g('pbF_name'), candidate_ref: PB.form.candidate_ref || '', company: PB.form.company || g('pbF_company'), role: g('pbF_role'), start_date: g('pbF_start'), planned_transfer_date: g('pbF_transfer'), guarantee_start: g('pbF_gstart'),
-      pay_rate: g('pbF_pay'), hours_per_week: g('pbF_hours'), charge_mode: g('pbF_mode'), charge_value: g('pbF_val'), terms_days: g('pbF_terms'), billing_name: pbContactName(g('pbF_contact'), PB.form.company || g('pbF_company')), billing_email: g('pbF_contact'), po_number: g('pbF_po'), worker_email: g('pbF_wemail'),
+      pay_rate: g('pbF_pay'), hours_per_week: g('pbF_hours'), charge_mode: g('pbF_mode'), charge_value: g('pbF_val'), terms_days: g('pbF_terms'), billing_name: pbContactName(g('pbF_contact'), PB.form.company || g('pbF_company')), billing_email: g('pbF_contact'), po_number: g('pbF_po'), worker_email: g('pbF_wemail'), hours_confirm_name: (g('pbF_hc') === '__other' || !g('pbF_hc')) ? g('pbF_hcn') : pbContactName(g('pbF_hc'), PB.form.company || g('pbF_company')), hours_confirm_email: (g('pbF_hc') === '__other' || !g('pbF_hc')) ? g('pbF_hce') : g('pbF_hc'),
       pension_on: !!($('pbF_pen') && $('pbF_pen').checked), ni_exempt: !!($('pbF_ni') && $('pbF_ni').checked) };
   }
   function pbContacts(company){ return company && typeof invContactsFor === 'function' ? invContactsFor(company) : []; }
@@ -18799,6 +18801,7 @@ function buildTagApply(){
       const note = prompt('Anything to add for the accountant? (optional)', '') || '';
       pbDo(async () => { const r = await post41('/api/bridge/starters/' + encodeURIComponent(id) + '/email-accountant', {to: to.trim(), note}); if(r.preview) toast41(r.message); return r; }, 'Sent to the accountant.');
     },
+    hcPick: () => { const o = $('pbF_hc'); const x = $('pbHcOther'); if(x) x.style.display = o && o.value === '__other' ? 'flex' : 'none'; },
     docMake: async (pid, kind, send) => {
       const p = PB.pl.find(x => x.id === pid) || {}; const body = {kind, send: !!send};
       if(kind === 'contract' && !p.worker_email){ const e = prompt('Worker email address for the contract link'); if(!e) return; body.signer_email = e; }
@@ -18810,7 +18813,7 @@ function buildTagApply(){
     docCounter: id => { if(confirm('Countersign as Daniel Brown, Managing Director?')) pbDo(() => post41('/api/bridge/documents/' + encodeURIComponent(id) + '/countersign', {}), 'Countersigned.'); },
     sheetFor: id => { PB.sel = id; PB.tab = 'timesheets'; pbRender(); },
     addSheet: () => pbDo(() => post41('/api/bridge/timesheets', {placement_id: pbVal('pbTsP'), week_start: pbVal('pbTsW'), std_hours: pbVal('pbTsS'), ot_hours: pbVal('pbTsO')}), 'Week added. Approve it once the client confirms.'),
-    approve: id => { const by = prompt('Who at the client confirmed the hours? (name or email)'); if(by) pbDo(() => post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/approve', {approved_by:by}), 'Approved.'); },
+    approve: id => { const t = PB.ts.find(x => x.id === id) || {}; const pl = PB.pl.find(x => x.id === t.placement_id) || {}; const by = prompt('Who at the client confirmed the hours? (name or email)', pl.hours_confirm_name || ''); if(by) pbDo(() => post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/approve', {approved_by:by}), 'Approved.'); },
     delSheet: id => { if(confirm('Delete this draft week?')) pbDo(() => b2Del('/api/bridge/timesheets', id), 'Deleted.'); },
     invoiceSheet: id => pbDo(() => post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/invoice', {}), 'Invoice raised.'),
     invoiceAll: () => pbDo(() => post41('/api/bridge/invoices/generate', {}), 'Invoices raised.'),

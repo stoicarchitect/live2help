@@ -29,7 +29,7 @@ export function docVars({ placement: p, billing, settings: st, fee, today }) {
     guaranteeStart: p.guarantee_start || p.start_date || '', guaranteeWeeks: num(p.guarantee_weeks) || st.guarantee_weeks,
     plannedTransfer: p.planned_transfer_date || '', chargeRate: num(p.charge_rate), otChargeMult: num(p.ot_charge_mult) || st.ot_charge_mult,
     termsDays: p.terms_days === '' || p.terms_days == null ? st.terms_days : num(p.terms_days), vatPct: p.vat_pct === '' || p.vat_pct == null ? st.vat_pct : num(p.vat_pct),
-    po: p.po_number || '', contactName: p.billing_name || '', contactEmail: p.billing_email || '',
+    po: p.po_number || '', contactName: p.billing_name || '', contactEmail: p.billing_email || '', hoursName: p.hours_confirm_name || '', hoursEmail: p.hours_confirm_email || '',
     fee: fee || null, feeTermsDays: num(b.payment_terms_days) || 30, ref: String(p.id || '').toUpperCase(), prepared: today || '',
   };
 }
@@ -91,9 +91,9 @@ function adfBlocks(v) {
       { h: '2. What we charge while the worker is with us' },
       { table: [row('Charge rate', `${gbp(v.chargeRate)} an hour for each hour worked`), row('Overtime', `Hours beyond ${v.hours} a week, agreed in advance by the client, are charged at ${v.otChargeMult} times the charge rate`),
         row('VAT', v.vatPct > 0 ? `${v.vatPct}% is added to each invoice` : 'Not charged on these invoices unless the law changes'), row('Invoices', 'One invoice each week, for the hours confirmed for that week'),
-        row('Payment terms', `${v.termsDays} days from the invoice date, by bank transfer to the account on the invoice`), row('Purchase order', v.po || 'None required unless the client tells us')] },
+        row('Payment terms', `${v.termsDays} days from the invoice date, by bank transfer to the account on the invoice`), row('Hours confirmed by', v.hoursName ? v.hoursName + (v.hoursEmail ? ', ' + v.hoursEmail : '') : 'The site manager, to be named by the client'), row('Invoices go to', v.contactName ? v.contactName + (v.contactEmail ? ', ' + v.contactEmail : '') : 'The client contact named on the invoice'), row('Purchase order', v.po || 'None required unless the client tells us')] },
       { h: '3. Weekly hours' },
-      { p: [`${v.contactName ? v.contactName + ' (' + v.contactEmail + ')' : 'The client contact named on this form'} confirms the worker's hours each week by email, by midday on the following Monday. We invoice from those confirmed hours. If the client does not respond, we invoice the hours the worker reports and the client can query them within 7 days.`] },
+      { p: [`${v.hoursName ? v.hoursName + (v.hoursEmail ? ' (' + v.hoursEmail + ')' : '') : 'The site manager named by the client'} confirms the worker's hours each week by email, by midday on the following Monday. We invoice from those confirmed hours. If the client does not respond, we invoice the hours the worker reports and the client can query them within 7 days.`] },
       { h: '4. Moving the worker onto the client payroll' },
       { p: [`The client intends to take the worker on as their own permanent employee${v.plannedTransfer ? ' from ' + longDate(v.plannedTransfer) : ''}. The client will tell us the start date in writing at least one week before it.`,
         f ? `On that date a placement fee of **${gbp(f.fee)}** is payable to us. It is ${f.rate}% of an annual salary of ${gbp(f.salary)}, worked out from the hourly rate of ${gbp(v.payRate)} for ${v.hours} hours a week over 52 weeks. If the agreed salary is different, the fee is worked out on that salary using the same bands in the Terms of Engagement 2026. The fee is invoiced when the worker starts on the client payroll, and is due ${v.feeTermsDays} days after the invoice date.`

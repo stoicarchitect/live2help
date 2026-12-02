@@ -120,14 +120,17 @@ try {
   ok(r.status === 200 && J(r).data.status === 'countersigned', 'countersigned');
   const dpdf = await call('GET', '/api/bridge/documents/' + cdoc.id + '/pdf', 'dan');
   ok(dpdf.status === 200 && dpdf.text.startsWith('%PDF'), 'Dan PDF');
-  // ADF needs a client contact on the placement
+  // ADF needs a client contact and a site manager who confirms the hours
   ok((await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'dan', { kind: 'adf' })).status === 400, 'ADF needs a client contact');
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'dan', { kind: 'adf', signer_name: 'Shaun Smith', signer_email: 'shaun@msf.test' })).status === 400, 'ADF needs the site manager who confirms hours');
+  ok((await call('PUT', '/api/bridge/placements/' + pl.id, 'dan', { hours_confirm_name: 'Pat Site', hours_confirm_email: 'bad' })).status === 400, 'site manager email checked');
+  ok((await call('PUT', '/api/bridge/placements/' + pl.id, 'dan', { hours_confirm_name: 'Pat Site', hours_confirm_email: 'pat@msf.test' })).status === 200, 'site manager saved');
   r = await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'dan', { kind: 'adf', signer_name: 'Shaun Smith', signer_email: 'shaun@msf.test' });
   ok(r.status === 200, 'ADF created ' + r.text.slice(0, 160));
   const atok = J(r).data.link.split('t=')[1];
   await call('POST', '/api/bridge/documents/' + J(r).data.id + '/link', 'dan', {});
   r = await pub('GET', '/api/bridge-sign/' + atok);
-  ok(J(r).ask.title && !J(r).ask.address, 'ADF asks for job title');
+  ok(J(r).ask.title && !J(r).ask.address && J(r).html.includes('Pat Site') && J(r).html.includes('confirms the worker'), 'ADF asks for job title and names the site manager as hours confirmer');
   r = await pub('POST', '/api/bridge-sign/' + atok + '/sign', { method: 'typed', typed: 'Shaun Smith', agree: true, hash: J(r).hash, title: 'Site Manager' });
   ok(r.status === 200, 'ADF signed ' + r.text.slice(0, 160));
   ok(J(await call('GET', '/api/bridge/documents?placement=' + pl.id, 'dan')).data.length === 2, 'both documents listed');

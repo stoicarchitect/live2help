@@ -25716,7 +25716,7 @@ const bridgePlacementsTable = makeSimpleTable({
   tab: 'Bridge Placements',
   header: ['id', 'candidate_name', 'candidate_ref', 'company', 'role', 'pay_rate', 'hours_per_week', 'ot_pay_mult', 'ot_charge_mult', 'charge_mode', 'charge_value', 'charge_rate',
     'holiday_pct', 'pension_on', 'pension_pct', 'ni_exempt', 'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks',
-    'status', 'perm_start_date', 'transferred_at', 'ended_at', 'end_reason', 'billing_name', 'billing_email', 'po_number', 'notes', 'created_by', 'created_at', 'updated_at', 'worker_email', 'perm_invoice', 'perm_invoice_at'],
+    'status', 'perm_start_date', 'transferred_at', 'ended_at', 'end_reason', 'billing_name', 'billing_email', 'po_number', 'notes', 'created_by', 'created_at', 'updated_at', 'worker_email', 'perm_invoice', 'perm_invoice_at', 'hours_confirm_name', 'hours_confirm_email'],
   path: null,
   label: 'Bridge placement',
 });
@@ -25763,7 +25763,7 @@ function bridgeBuild(b, cur, st) {
   const row = { ...(cur || {}) };
   const set = (k, v) => { if (v !== undefined) row[k] = typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v).trim(); };
   ['candidate_name', 'candidate_ref', 'company', 'role', 'pay_rate', 'hours_per_week', 'ot_pay_mult', 'ot_charge_mult', 'charge_mode', 'charge_value', 'holiday_pct', 'pension_pct',
-    'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks', 'billing_name', 'billing_email', 'po_number', 'notes', 'worker_email'].forEach(k => set(k, b[k]));
+    'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks', 'billing_name', 'billing_email', 'po_number', 'notes', 'worker_email', 'hours_confirm_name', 'hours_confirm_email'].forEach(k => set(k, b[k]));
   ['pension_on', 'ni_exempt'].forEach(k => { if (b[k] !== undefined) row[k] = (b[k] === true || b[k] === 'Yes' || b[k] === 'true') ? 'Yes' : 'No'; });
   if (!row.candidate_name) errors.push('Choose the worker');
   if (!row.company) errors.push('Choose the client');
@@ -25775,6 +25775,7 @@ function bridgeBuild(b, cur, st) {
   if (row.planned_transfer_date && !bridge.isISO(row.planned_transfer_date)) errors.push('The planned move to permanent must be a date');
   if (row.billing_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.billing_email)) errors.push('The billing email does not look right');
   if (row.worker_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.worker_email)) errors.push('The worker email does not look right');
+  if (row.hours_confirm_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.hours_confirm_email)) errors.push('The site manager email does not look right');
   const terms = row.terms_days === '' || row.terms_days === undefined ? st.terms_days : parseFloat(row.terms_days);
   if (!(terms >= 0 && terms <= 60)) errors.push('Payment terms must be 0 to 60 days');
   row.terms_days = String(terms);
@@ -26342,6 +26343,7 @@ app.post('/api/bridge/placements/:id/documents', requireDan, async (req, res) =>
     const id = `${p.id}-${kind}`;
     const cur = (await bridgeDocsTable.list()).find(x => x.id === id);
     if (cur && (cur.status === 'signed' || cur.status === 'countersigned')) return res.status(409).json({ error: 'This has already been signed. It cannot be changed.' });
+    if (kind === 'adf' && !p.hours_confirm_name) return res.status(400).json({ error: 'Choose who confirms the hours at the client (the site manager). Edit the placement and pick them under Hours confirmed by.' });
     const vars = await bridgeDocFacts(p, d0.st);
     if (kind === 'adf') { vars.contactName = signerName; vars.contactEmail = signerEmail; }
     const now = new Date().toISOString();
