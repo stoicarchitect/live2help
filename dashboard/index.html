@@ -14957,7 +14957,15 @@ function p64Render(j, s, runs){
     if(e.later.length) h += '<div class="note-line">Moving to next month (client paid after the cut-off of ' + esc(p64Day(p.cutoff)) + '): ' + e.later.map(function(l){ return esc(l.invoice) + ' ' + p64Gbp(l.amount); }).join(', ') + '</div>';
     if(e.waitingCount) h += '<div class="note-line">Not yet due (client has not paid): ' + e.waitingCount + ' invoice' + (e.waitingCount === 1 ? '' : 's') + ', ' + p64Gbp(e.waitingAmount) + '</div>';
   });
-  if(!p.people.length) h += '<div class="note-line" style="margin-top:10px;">No one is on payroll for this month. Team members and pay are under "Payroll, team and cost inputs" below.</div>';
+  if(p.bridge && p.bridge.workers.length){
+    h += '<div class="k62-sub" style="margin-top:16px;">Temporary workers (Perm Bridge)</div><div class="note-line">Paid weekly, in this batch. Each week counts in the month it ends. Marking payroll as sent marks these weeks as paid.</div>';
+    p.bridge.workers.forEach(function(w){
+      h += '<div style="font-size:12.5px;color:#555;line-height:1.7;margin-top:8px;"><strong>' + esc(w.name) + '</strong>' + (w.role ? ' - ' + esc(w.role) : '') + ' at ' + esc(w.company) + ' - Gross ' + p64Gbp(w.gross) + ' (includes ' + p64Gbp(w.holiday) + ' holiday pay) - Employer NI ' + p64Gbp(w.employerNi) + (w.pension ? ' - Employer pension ' + p64Gbp(w.pension) : '') + '</div>' +
+        '<div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Week commencing</th><th>Hours</th><th>Basic</th><th>Overtime</th><th>Holiday pay</th><th>Gross pay</th></tr></thead><tbody>' +
+        w.weeks.map(function(x){ return '<tr><td class="strong">' + esc(p64Day(x.weekStart)) + '</td><td>' + (x.std + x.ot) + '</td><td>' + p64Gbp(x.basic) + '</td><td>' + p64Gbp(x.overtime) + '</td><td>' + p64Gbp(x.holiday) + '</td><td><strong>' + p64Gbp(x.gross) + '</strong></td></tr>'; }).join('') + '</tbody></table></div>';
+    });
+  }
+  if(!p.people.length && !(p.bridge && p.bridge.workers.length)) h += '<div class="note-line" style="margin-top:10px;">No one is on payroll for this month. Team members and pay are under "Payroll, team and cost inputs" below.</div>';
   (p.warnings || []).forEach(function(w){ h += '<div class="p64-flag">' + esc(w) + '</div>'; });
   (j.clawback || []).forEach(function(c){
     h += '<div class="p64-flag"><strong>Clawback check:</strong> ' + esc(c.text) +
@@ -14996,7 +15004,7 @@ async function p64OpenEmail(fromBanner){
     var j = fromBanner ? null : P64.pack;
     if(!j){ j = await b2Api('/api/payroll/pack'); P64.pack = j; P64.month = j.month; }
     if(j.run){ showToast('Payroll for this month is already marked as sent'); return; }
-    if(!j.pack.people.length){ showToast('No one is on payroll for this month'); return; }
+    if(!j.pack.people.length && !(j.pack.bridge && j.pack.bridge.workers.length)){ showToast('No one is on payroll for this month'); return; }
     if(!j.email.to) showToast('No payroll email address is saved yet. Add it in the To box, and save it under Payroll, team and cost inputs.');
     var gross = j.pack.totals.gross, month = j.month;
     mailOpen({to: j.email.to, subject: j.email.subject, body: j.email.body, atts: [], kind: 'email', meta: {entityType: 'client', entity: 'Payroll'},
@@ -18226,7 +18234,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '2 Dec 2026 - build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))))))))';
+var PAGE_BUILD = '2 Dec 2026 - build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))))))))))';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -18541,13 +18549,13 @@ function buildTagApply(){
   async function pbLoad(){
     const body = $('pbBody'); if(!body) return;
     try{
-      const [s, p, t, i] = await Promise.all([api41('/api/bridge/summary'), api41('/api/bridge/placements'), api41('/api/bridge/timesheets'), api41('/api/bridge/invoices')]);
-      PB.sum = s; PB.pl = p.data || []; PB.modes = p.modes || {}; PB.st = p.settings || {}; PB.ts = t.data || []; PB.inv = i.data || []; PB.err = '';
+      const [s, p, t, i, dc, sr] = await Promise.all([api41('/api/bridge/summary'), api41('/api/bridge/placements'), api41('/api/bridge/timesheets'), api41('/api/bridge/invoices'), api41('/api/bridge/documents').catch(() => ({data:[]})), api41('/api/bridge/starters').catch(() => ({data:[], accountant_email:''}))]);
+      PB.sum = s; PB.pl = p.data || []; PB.modes = p.modes || {}; PB.st = p.settings || {}; PB.ts = t.data || []; PB.inv = i.data || []; PB.docs = dc.data || []; PB.starters = sr.data || []; PB.accEmail = sr.accountant_email || ''; PB.err = '';
     }catch(e){ PB.err = e.message; }
     pbRender();
   }
   function pbTabs(){
-    const T = [['overview','Overview'],['placements','Placements'],['timesheets','Timesheets'],['invoices','Invoices'],['tools','Credit and pay file'],['settings','Settings']];
+    const T = [['overview','Overview'],['placements','Placements'],['timesheets','Timesheets'],['invoices','Invoices'],['tools','Cancel an invoice'],['settings','Settings']];
     return '<div class="p41-tabs">' + T.map(([k,l]) => '<button class="p41-chip" aria-pressed="' + (PB.tab === k) + '" onclick="pb77.tab(\'' + k + '\')">' + l + '</button>').join('') + '</div>';
   }
   function pbRender(){
@@ -18589,6 +18597,40 @@ function buildTagApply(){
     o += '</div></div></div>';
     return o;
   }
+  const PB_DOC_LABEL = {draft:'Not sent', sent:'Waiting for signature', signed:'Signed - needs your countersignature', countersigned:'Signed and countersigned'};
+  function pbDocRow(p, kind){
+    const d = (PB.docs || []).find(x => x.placement_id === p.id && x.kind === kind);
+    const title = kind === 'contract' ? 'Worker contract' : 'Placement confirmation (ADF)';
+    const who = kind === 'contract' ? (p.worker_email || 'worker email missing') : (p.billing_name ? p.billing_name + ' (' + p.billing_email + ')' : 'choose the Invoice to contact');
+    let o = '<div class="p41-row"><div class="m"><b>' + title + '</b> <span class="p41-pill ' + (d && (d.status === 'countersigned') ? 'ok' : d && d.status === 'signed' ? 'warn' : '') + '">' + h(d ? PB_DOC_LABEL[d.status] : 'Not made yet') + '</span><div class="s" style="color:var(--muted);font-size:12.5px">Signs: ' + h(who) + (d && d.signed_at ? '. Signed ' + pbDate(String(d.signed_at).slice(0,10)) : '') + '</div></div><div class="p41-bar">';
+    const idq = '\'' + p.id + '\',\'' + kind + '\'';
+    if(!d || d.status === 'draft' || d.status === 'sent'){
+      o += '<button class="p41-btn sm" onclick="pb77.docMake(' + idq + ',true)">' + (d && d.status === 'sent' ? 'Email again' : 'Email to sign') + '</button><button class="p41-btn sm" onclick="pb77.docMake(' + idq + ',false)">' + (d ? 'Refresh wording' : 'Create') + '</button>';
+      if(d) o += '<button class="p41-btn sm" onclick="pb77.docLink(\'' + d.id + '\')">Copy link</button>';
+    }
+    if(d) o += '<button class="p41-btn sm" onclick="pb77.docPdf(\'' + d.id + '\')">PDF</button>';
+    if(d && d.status === 'signed') o += '<button class="p41-btn sm" onclick="pb77.docCounter(\'' + d.id + '\')">Countersign</button>';
+    return o + '</div></div>';
+  }
+  function pbStarterRow(p){
+    const d = (PB.starters || []).find(x => x.placement_id === p.id);
+    const state = !d ? 'Not sent' : d.accountant_sent_at ? 'Sent to accountant ' + pbDate(String(d.accountant_sent_at).slice(0,10)) : d.submitted_at ? (d.route === 'p45' ? 'P45 received' : 'Starter checklist received') : 'Waiting for the worker';
+    let o = '<div class="p41-row"><div class="m"><b>Starter details (P45 or starter checklist)</b> <span class="p41-pill ' + (d && d.accountant_sent_at ? 'ok' : d && d.submitted_at ? 'warn' : '') + '">' + h(state) + '</span><div class="s" style="color:var(--muted);font-size:12.5px">The worker uploads their P45 or fills in the HMRC starter checklist online. Then you can send it on to your accountant.' + (d && d.statement ? ' Tax statement ' + h(d.statement) + '.' : '') + '</div></div><div class="p41-bar">';
+    const id = '\'' + p.id + '\'';
+    if(!d || !d.submitted_at){
+      o += '<button class="p41-btn sm" onclick="pb77.starterMake(' + id + ',true)">' + (d ? 'Email again' : 'Email to worker') + '</button>';
+      o += '<button class="p41-btn sm" onclick="pb77.starterMake(' + id + ',false)">' + (d ? 'Refresh link' : 'Create link') + '</button>';
+      if(d) o += '<button class="p41-btn sm" onclick="pb77.starterCopy(\'' + d.id + '\')">Copy link</button>';
+    } else {
+      o += '<button class="p41-btn sm" onclick="pb77.starterView(\'' + d.id + '\',\'pdf\')">Starter checklist PDF</button>' + (d.has_file ? '<button class="p41-btn sm" onclick="pb77.starterView(\'' + d.id + '\',\'p45\')">View P45</button>' : '') +
+        '<button class="gold-btn" onclick="pb77.emailAcc(\'' + d.id + '\')">' + (d.accountant_sent_at ? 'Email accountant again' : 'Email accountant') + '</button>';
+    }
+    return o + '</div></div>';
+  }
+  function pbDocs(p){
+    return '<div class="s" style="font-weight:600;margin-top:6px">Contract, placement confirmation and starter details</div>' + pbDocRow(p, 'contract') + pbDocRow(p, 'adf') + pbStarterRow(p) +
+      '<div class="s" style="color:var(--muted);font-size:12.5px">Best signed before the first day. For someone who has already started, the contract is backdated to the start date and the real signing date is recorded separately.</div>';
+  }
   function pbPlacements(){
     if(!PB.pl.length) return '<div class="p41-empty">Nobody is on a bridge yet. Use "Put someone on a bridge" to start with Thomas at MSF.</div>';
     return PB.pl.map(p => {
@@ -18599,6 +18641,7 @@ function buildTagApply(){
       (r.warnings || []).forEach(w => { o += '<div class="p41-pill warn" style="white-space:normal">' + h(w) + '</div>'; });
       o += '<div class="s" style="color:var(--muted);font-size:12.5px">Started ' + pbDate(p.start_date) + (p.planned_transfer_date ? '. Planned move to permanent ' + pbDate(p.planned_transfer_date) : '') + '. Guarantee from ' + pbDate(p.guarantee_start) + ' to ' + pbDate(p.guarantee_end) + '.' + (p.perm_start_date ? ' Permanent from ' + pbDate(p.perm_start_date) + '.' : '') + '</div>';
       if(p.perm) o += '<div class="s" style="font-size:12.5px">Permanent fee when they move: <b>' + pbMoney(p.perm.fee) + '</b> (' + p.perm.rate + '% of ' + pbMoney(p.perm.salary) + '). ' + h(p.perm.note) + '</div>';
+      o += pbDocs(p);
       if(p.status === 'active') o += '<div class="p41-bar"><button class="p41-btn sm" onclick="pb77.sheetFor(\'' + p.id + '\')">Add timesheet</button><button class="p41-btn sm" onclick="pb77.editPlacement(\'' + p.id + '\')">Edit rate and terms</button><button class="p41-btn sm" onclick="pb77.transfer(\'' + p.id + '\')">Move to permanent</button><button class="p41-btn sm" onclick="pb77.end(\'' + p.id + '\')">End bridge</button></div>';
       return o + '</div>';
     }).join('');
@@ -18637,11 +18680,15 @@ function buildTagApply(){
     });
     return o + '</div></div>';
   }
+  const PB_REASONS = ['Cancelled and replaced: temp to perm agreed with the client', 'Raised in error', 'Wrong amount', 'Wrong hours on the timesheet', 'Client cancelled the placement', 'Other (write it below)'];
   function pbTools(){
-    return '<div class="p41-panel"><div class="p41-ph"><h3>Cancel a placement fee invoice</h3></div><div class="s" style="color:var(--muted);font-size:13px">For an invoice already sent from the Invoices screen that has not been paid, such as the permanent fee for Thomas. It creates a credit note, marks the original void so it is no longer chased or counted, and leaves you to raise the new invoice in January as normal.</div>' +
-      '<div class="p41-bar"><input class="p41-in" id="pbCfN" placeholder="Invoice number, e.g. L2H-2026-012"><input class="p41-in" id="pbCfR" placeholder="Reason" style="flex:1;min-width:220px" value="Cancelled and replaced: temp to perm agreed with client"><button class="gold-btn" onclick="pb77.creditFee()">Create credit note</button></div></div>' +
-      '<div class="p41-panel"><div class="p41-ph"><h3>Accountant pay file</h3></div><div class="s" style="color:var(--muted);font-size:13px">One row per approved week: gross, rolled up holiday pay, employer NI and pension. Send it with your monthly payroll information.</div>' +
-      '<div class="p41-bar"><label>From <input type="date" class="p41-in" id="pbPfF"></label><label>To <input type="date" class="p41-in" id="pbPfT"></label><button class="gold-btn" onclick="pb77.payfile()">Download CSV</button></div></div>';
+    const list = PB.fee || [];
+    const opts = list.map(i => '<option value="' + h(i.src + '|' + i.number) + '">' + h(i.number) + ' - ' + h(i.candidate) + (i.role ? ', ' + h(i.role) : '') + ' at ' + h(i.company) + ' - ' + pbMoney(i.amount) + ' (' + h(i.status) + ')</option>').join('');
+    return '<div class="p41-panel"><div class="p41-ph"><h3>Cancel an invoice</h3></div><div class="s" style="color:var(--muted);font-size:13px">Choose an unpaid invoice, such as the permanent fee already sent to MSF for Thomas. It creates a credit note, marks the original void so it is no longer chased or counted, and fills in the worker and client for you. Raise the new invoice in January from the Invoices screen after "Move to permanent".</div>' +
+      '<div class="p41-bar"><select class="p41-in" id="pbCfN" onchange="pb77.feePick()" style="min-width:320px"><option value="">' + (list.length ? 'Choose the invoice to cancel' : 'No unpaid invoices') + '</option>' + opts + '</select>' +
+      '<select class="p41-in" id="pbCfR">' + PB_REASONS.map(r => '<option>' + h(r) + '</option>').join('') + '</select><input class="p41-in" id="pbCfX" placeholder="Extra note (optional)" style="flex:1;min-width:180px"></div>' +
+      '<div id="pbCfI" class="s" style="color:var(--muted);font-size:12.5px"></div><div class="p41-bar"><button class="gold-btn" onclick="pb77.creditFee()">Create credit note</button></div></div>' +
+      '<div class="p41-panel"><div class="p41-ph"><h3>Payroll</h3></div><div class="s" style="color:var(--muted);font-size:13px">Bridge workers are paid in the same monthly batch as the team. Their approved weeks appear in KPI Reporting, Payroll, in the pack and in the email to the accountant, and are marked paid when you mark that payroll as sent. A week counts in the month it ends.</div></div>';
   }
   function pbSettings(){
     const s = PB.st || {};
@@ -18662,7 +18709,7 @@ function buildTagApply(){
     o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_pay', 'Hourly pay rate (£)', f.pay_rate, 'size="8"') + fld('pbF_hours', 'Basic hours a week', f.hours_per_week || '37.5', 'size="8"') +
       '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">How you set your charge<select class="p41-in" id="pbF_mode" onchange="pb77.prev()">' + Object.keys(PB.modes).map(k => '<option value="' + k + '"' + ((f.charge_mode || 'on_cost_per_hour') === k ? ' selected' : '') + '>' + h(PB.modes[k]) + '</option>').join('') + '</select></label>' +
       fld('pbF_val', 'Amount (£ or %)', f.charge_value, 'size="8"') + '</div>';
-    o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_terms', 'Payment terms (days)', f.terms_days || PB.st.terms_days || 7, 'size="6"') + fld('pbF_bname', 'Invoice to (company name)', f.billing_name) + fld('pbF_bemail', 'Invoice email', f.billing_email) + fld('pbF_po', 'PO number', f.po_number, 'size="10"') +
+    o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_terms', 'Payment terms (days)', f.terms_days || PB.st.terms_days || 7, 'size="6"') + '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Invoice to (contact at the client)<select class="p41-in" id="pbF_contact" onchange="pb77.prev()"><option value="">' + (f.company ? 'Choose contact' : 'Choose the client first') + '</option>' + pbContacts(f.company).map(x => '<option value="' + h(x.email) + '"' + (x.email === f.billing_email ? ' selected' : '') + '>' + h(x.name) + ' (' + h(x.email) + ')' + (x.via ? ' - linked' : '') + '</option>').join('') + '</select></label>' + fld('pbF_po', 'Client PO number (only if they gave you one)', f.po_number, 'size="12"') + fld('pbF_wemail', 'Worker email (for the contract link)', f.worker_email, 'size="26"') +
       '<label><input type="checkbox" id="pbF_pen"' + (f.pension_on === 'Yes' ? ' checked' : '') + ' onchange="pb77.prev()"> Pension</label><label><input type="checkbox" id="pbF_ni"' + (f.ni_exempt === 'Yes' ? ' checked' : '') + ' onchange="pb77.prev()"> NI exempt</label></div>';
     o += '<div id="pbPrev" class="p41-grid g4"></div><div id="pbWarn"></div>';
     o += '<div class="p41-bar"><button class="gold-btn" onclick="pb77.savePlacement()">' + (f.id ? 'Save changes' : 'Create bridge') + '</button><span id="pbFErr" style="color:#B3261E;font-size:13px"></span></div></div>';
@@ -18671,9 +18718,11 @@ function buildTagApply(){
   function pbRead(){
     const g = pbVal;
     return { candidate_name: g('pbF_name'), candidate_ref: PB.form.candidate_ref || '', company: PB.form.company || g('pbF_company'), role: g('pbF_role'), start_date: g('pbF_start'), planned_transfer_date: g('pbF_transfer'), guarantee_start: g('pbF_gstart'),
-      pay_rate: g('pbF_pay'), hours_per_week: g('pbF_hours'), charge_mode: g('pbF_mode'), charge_value: g('pbF_val'), terms_days: g('pbF_terms'), billing_name: g('pbF_bname'), billing_email: g('pbF_bemail'), po_number: g('pbF_po'),
+      pay_rate: g('pbF_pay'), hours_per_week: g('pbF_hours'), charge_mode: g('pbF_mode'), charge_value: g('pbF_val'), terms_days: g('pbF_terms'), billing_name: pbContactName(g('pbF_contact'), PB.form.company || g('pbF_company')), billing_email: g('pbF_contact'), po_number: g('pbF_po'), worker_email: g('pbF_wemail'),
       pension_on: !!($('pbF_pen') && $('pbF_pen').checked), ni_exempt: !!($('pbF_ni') && $('pbF_ni').checked) };
   }
+  function pbContacts(company){ return company && typeof invContactsFor === 'function' ? invContactsFor(company) : []; }
+  function pbContactName(email, company){ const c = pbContacts(company).find(x => x.email === email); return c ? c.name : ''; }
   let pbTimer = null;
   function pbPreview(){
     clearTimeout(pbTimer);
@@ -18687,14 +18736,23 @@ function buildTagApply(){
       }catch(e){ box.innerHTML = '<div class="p41-empty" style="grid-column:1/-1">' + h(e.message) + '</div>'; }
     }, 250);
   }
+  async function pbFeeLoad(){
+    PB.fee = [];
+    try{
+      const r = await api41('/api/invoices'); const cn = new Set((PB.inv || []).filter(i => i.kind === 'credit_note').map(i => i.credits_number));
+      ((r && r.data) || []).forEach(i => { const st = String(i.status || '').toLowerCase(); if(['paid','void','refunded','cancelled'].indexOf(st) < 0 && !cn.has(i.number)) PB.fee.push({src:'fee', number:i.number, company:i.company, candidate:i.candidateName, role:i.role, amount:i.amount, status:st || 'pending'}); });
+    }catch(e){}
+    (PB.inv || []).forEach(i => { if(i.kind !== 'credit_note' && i.status !== 'paid' && i.status !== 'void') PB.fee.push({src:'bridge', number:i.number, company:i.company, candidate:i.candidate_name, role:i.role, amount:i.total, status:i.status, week:i.week_start}); });
+  }
   const pbDo = async (fn, ok) => { try{ const r = await fn(); if(ok) toast41(ok); await pbLoad(); return r; }catch(e){ toast41(e.message); } };
   window.pb77 = {
     load: pbLoad,
-    tab: t => { PB.tab = t; pbRender(); },
+    tab: async t => { PB.tab = t; if(t === 'tools') await pbFeeLoad(); pbRender(); },
     prev: pbPreview,
     closeForm: () => { PB.form = null; pbRender(); },
     newPlacement: async () => {
       PB.form = { charge_mode:'on_cost_per_hour', start_date: pbToday(), hours_per_week:'37.5' }; PB.tab = 'placements';
+      try{ if(typeof invLoadContacts === 'function') await invLoadContacts(); }catch(e){}
       try{ PB.cand = await api41('/api/bridge/candidates'); }catch(e){ PB.cand = {clients:[], candidates:[]}; }
       pbRender();
     },
@@ -18705,10 +18763,10 @@ function buildTagApply(){
     },
     pickCand: id => {
       const c = (PB.cand.candidates || []).find(x => x.id === id); const keep = pbRead(); PB.form = Object.assign({}, PB.form, keep);
-      if(c){ PB.form.candidate_ref = c.id; PB.form.candidate_name = c.name; PB.form.role = c.role; if(c.startDate) PB.form.start_date = String(c.startDate).slice(0,10).match(/^\d{4}-\d\d-\d\d$/) ? String(c.startDate).slice(0,10) : PB.form.start_date; }
+      if(c){ PB.form.candidate_ref = c.id; PB.form.candidate_name = c.name; PB.form.role = c.role; if(c.email && !PB.form.worker_email) PB.form.worker_email = c.email; if(c.startDate) PB.form.start_date = String(c.startDate).slice(0,10).match(/^\d{4}-\d\d-\d\d$/) ? String(c.startDate).slice(0,10) : PB.form.start_date; }
       pbRender();
     },
-    editPlacement: id => { const p = PB.pl.find(x => x.id === id); if(!p) return; PB.form = Object.assign({}, p); PB.cand = {clients:[p.company], candidates:[]}; pbRender(); window.scrollTo(0, 0); },
+    editPlacement: async id => { const p = PB.pl.find(x => x.id === id); if(!p) return; try{ if(typeof invLoadContacts === 'function') await invLoadContacts(); }catch(e){} PB.form = Object.assign({}, p); PB.cand = {clients:[p.company], candidates:[]}; pbRender(); window.scrollTo(0, 0); },
     savePlacement: async () => {
       const b = pbRead(); const id = PB.form.id;
       try{
@@ -18722,6 +18780,28 @@ function buildTagApply(){
       const d = prompt('Date they start on the client payroll (YYYY-MM-DD)', pbToday()); if(!d) return;
       pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/transfer', {perm_start_date:d}); if(r.perm) alert('Moved to permanent. The placement fee to invoice from the Invoices screen is ' + pbMoney(r.perm.fee) + ' (' + r.perm.rate + '% of ' + pbMoney(r.perm.salary) + '). The guarantee ends ' + pbDate(r.guarantee_end) + '.'); return r; });
     },
+    starterMake: async (pid, send) => {
+      const p = PB.pl.find(x => x.id === pid) || {}; const body = {send: !!send};
+      if(send && !p.worker_email){ const e = prompt('Worker email address'); if(!e) return; body.worker_email = e; }
+      pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/starter', body); if(r.preview) toast41('Preview mode: nothing was emailed. Use Copy link.'); else if(send) toast41('Emailed.'); return r; }, send ? '' : 'Link ready.');
+    },
+    starterCopy: async id => { const link = ((PB.starters || []).find(x => x.id === id) || {}).link; if(!link) return; try{ await navigator.clipboard.writeText(link); toast41('Link copied.'); }catch(e){ prompt('Copy this link', link); } },
+    starterView: (id, what) => window.open(authUrl(API_BASE + '/api/bridge/starters/' + encodeURIComponent(id) + '/' + what), '_blank'),
+    emailAcc: id => {
+      const d = (PB.starters || []).find(x => x.id === id) || {};
+      const to = prompt('Send the ' + (d.route === 'p45' ? 'P45' : 'starter checklist') + ' to your accountant at which email address?\n\nThe email says they are paid for the hours they complete.', PB.accEmail || ''); if(!to) return;
+      const note = prompt('Anything to add for the accountant? (optional)', '') || '';
+      pbDo(async () => { const r = await post41('/api/bridge/starters/' + encodeURIComponent(id) + '/email-accountant', {to: to.trim(), note}); if(r.preview) toast41(r.message); return r; }, 'Sent to the accountant.');
+    },
+    docMake: async (pid, kind, send) => {
+      const p = PB.pl.find(x => x.id === pid) || {}; const body = {kind, send: !!send};
+      if(kind === 'contract' && !p.worker_email){ const e = prompt('Worker email address for the contract link'); if(!e) return; body.signer_email = e; }
+      if(kind === 'adf' && !p.billing_email){ toast41('Edit the placement and choose the Invoice to contact first.'); return; }
+      pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/documents', body); if(r.preview) toast41('Preview mode: nothing was emailed. Use Copy link.'); else if(send) toast41('Emailed.'); return r; }, send ? '' : 'Saved.');
+    },
+    docLink: async id => { try{ const r = await post41('/api/bridge/documents/' + encodeURIComponent(id) + '/link', {}); const link = ((PB.docs || []).find(x => x.id === id) || {}).link; if(link){ try{ await navigator.clipboard.writeText(link); toast41('Link copied.'); }catch(e){ prompt('Copy this link', link); } } await pbLoad(); }catch(e){ toast41(e.message); } },
+    docPdf: id => window.open(authUrl(API_BASE + '/api/bridge/documents/' + encodeURIComponent(id) + '/pdf'), '_blank'),
+    docCounter: id => { if(confirm('Countersign as Daniel Brown, Managing Director?')) pbDo(() => post41('/api/bridge/documents/' + encodeURIComponent(id) + '/countersign', {}), 'Countersigned.'); },
     sheetFor: id => { PB.sel = id; PB.tab = 'timesheets'; pbRender(); },
     addSheet: () => pbDo(() => post41('/api/bridge/timesheets', {placement_id: pbVal('pbTsP'), week_start: pbVal('pbTsW'), std_hours: pbVal('pbTsS'), ot_hours: pbVal('pbTsO')}), 'Week added. Approve it once the client confirms.'),
     approve: id => { const by = prompt('Who at the client confirmed the hours? (name or email)'); if(by) pbDo(() => post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/approve', {approved_by:by}), 'Approved.'); },
@@ -18735,13 +18815,18 @@ function buildTagApply(){
       pbDo(async () => { const r = await post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/send', {to}); if(r.preview) toast41(r.message); return r; }, 'Sent.');
     },
     paid: n => { const d = prompt('Date the payment arrived (YYYY-MM-DD)', pbToday()); if(d) pbDo(() => post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/paid', {date:d}), 'Marked paid.'); },
-    credit: n => {
-      const r = prompt('Reason for the credit note?'); if(!r) return;
-      const re = confirm('Put that week back to approved so it can be invoiced again?\n\nOK = yes, re-invoice it\nCancel = no, just credit it');
-      pbDo(() => post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/credit', {reason:r, reissue:re}), 'Credit note created.');
+    credit: async n => { PB.tab = 'tools'; await pbFeeLoad(); pbRender(); const e = $('pbCfN'); if(e){ e.value = 'bridge|' + n; pb77.feePick(); } },
+    feePick: () => { const v = pbVal('pbCfN'); const i = (PB.fee || []).find(x => x.src + '|' + x.number === v); const b = $('pbCfI'); if(b) b.innerHTML = i ? 'Credit note for <b>' + pbMoney(i.amount) + '</b>: ' + h(i.candidate) + (i.role ? ', ' + h(i.role) : '') + ' at ' + h(i.company) + (i.src === 'bridge' && i.week ? ', week of ' + pbDate(i.week) : '') : ''; },
+    creditFee: () => {
+      const v = pbVal('pbCfN'); const i = (PB.fee || []).find(x => x.src + '|' + x.number === v); if(!i){ toast41('Choose the invoice first.'); return; }
+      let r = pbVal('pbCfR'); const x = pbVal('pbCfX').trim(); if(/^Other/.test(r)){ if(!x){ toast41('Write the reason in the note.'); return; } r = x; } else if(x) r += ': ' + x;
+      if(!confirm('Cancel ' + i.number + ' for ' + i.candidate + '? A credit note will be created and the invoice marked void.')) return;
+      pbDo(async () => {
+        if(i.src === 'bridge') { const re = i.week ? confirm('Put that week back to approved so it can be invoiced again?\n\nOK = yes\nCancel = no') : false; await post41('/api/bridge/invoices/' + encodeURIComponent(i.number) + '/credit', {reason:r, reissue:re}); }
+        else await post41('/api/bridge/credit-fee-invoice', {number:i.number, reason:r});
+        PB.tab = 'invoices'; await pbFeeLoad();
+      }, 'Credit note created. The invoice is now void.');
     },
-    creditFee: () => { const n = pbVal('pbCfN').trim(), r = pbVal('pbCfR').trim(); if(!n || !r){ toast41('Enter the invoice number and a reason.'); return; } if(!confirm('Credit ' + n + '? It will be marked void and a credit note created.')) return; pbDo(async () => { const x = await post41('/api/bridge/credit-fee-invoice', {number:n, reason:r}); PB.tab = 'invoices'; return x; }, 'Credit note created. The invoice is now void.'); },
-    payfile: () => { const f = pbVal('pbPfF'), t = pbVal('pbPfT'); window.open(authUrl(API_BASE + '/api/bridge/payfile?from=' + encodeURIComponent(f) + '&to=' + encodeURIComponent(t)), '_blank'); },
     saveSettings: () => {
       const keys = ['holiday_pct','employer_ni_rate','ni_threshold_weekly','pension_pct','ot_pay_mult','ot_charge_mult','terms_days','vat_pct','guarantee_weeks']; const b = {};
       keys.forEach(k => { b[k] = pbVal('pbS_' + k); }); b.pension_on = !!$('pbS_pension_on').checked; b.ni_covered = !!$('pbS_ni_covered').checked;

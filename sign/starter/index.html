@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0B0B18">
+<title>Your starter details - Live 2 Help</title>
+<link rel="icon" href="/assets/logo.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#0B0B18;--gold:#C9A84C;--bg:#F5F3EE;--ink:#1F2130;--grey:#4A4D5C;--muted:#6B6F80;--rule:#E3E1DA;--ok-bg:#E6F4EC;--bad:#B4382B;--bad-bg:#FBE9E6;--warn-bg:#FBF0DC;--f-display:'Poppins',system-ui,sans-serif;--f-body:'DM Sans',system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--f-body);-webkit-text-size-adjust:100%}
+button,input,select{font:inherit;color:inherit}
+.top{background:var(--navy);border-bottom:3px solid var(--gold);padding:18px 16px}
+.top-in{max-width:760px;margin:0 auto}.top img{height:44px;display:block}
+main{max-width:760px;margin:0 auto;padding:22px 16px 80px}
+h1{font-family:var(--f-display);font-weight:600;font-size:clamp(22px,5vw,30px);line-height:1.2;margin:4px 0 6px;color:var(--navy)}
+.eyebrow{font-family:var(--f-display);font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
+.lead{color:var(--grey);margin:0 0 18px}
+.card{background:#fff;border:1px solid var(--rule);border-radius:14px;padding:20px;margin-bottom:16px}
+.card h2{font-family:var(--f-display);font-weight:600;font-size:18px;color:var(--navy);margin:0 0 12px;padding-bottom:6px;border-bottom:1.5px solid var(--gold)}
+label.f{display:block;font-size:14px;color:var(--grey);margin-bottom:12px}
+label.f>span{display:block;margin-bottom:5px;font-weight:500;color:var(--ink)}
+.hint{font-size:13px;color:var(--muted);margin:-6px 0 12px}
+.in{width:100%;border:1px solid #D6D3C9;border-radius:10px;padding:11px 12px;background:#fff;min-height:44px}
+.in:focus{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px rgba(201,168,76,.35)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:520px){.row2{grid-template-columns:1fr}}
+.dob{display:grid;grid-template-columns:70px 70px 100px;gap:8px}
+.choice{display:flex;flex-wrap:wrap;gap:10px;margin:2px 0 14px}
+.choice label{flex:1 1 140px;display:flex;align-items:center;gap:10px;border:1px solid #D6D3C9;border-radius:10px;padding:11px 12px;cursor:pointer;min-height:46px;background:#fff}
+.choice input{width:20px;height:20px;accent-color:var(--navy);flex:none}
+.choice label:has(input:checked){border-color:var(--navy);background:#FAF8F2;box-shadow:inset 0 0 0 1px var(--navy)}
+.q{font-weight:500;color:var(--ink);margin:0 0 6px}
+.err{color:var(--bad);background:var(--bad-bg);border-radius:10px;padding:10px 12px;font-size:14px;margin:0 0 12px}.err:empty{display:none}
+.consent{display:flex;gap:10px;align-items:flex-start;background:#FAF8F2;border-radius:10px;padding:12px;margin:6px 0 14px;font-size:14.5px;color:var(--grey);cursor:pointer}
+.consent input{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--navy)}
+.btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--gold);background:var(--gold);color:var(--navy);border-radius:10px;padding:12px 22px;font-weight:600;cursor:pointer;min-height:46px}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.center{text-align:center;padding:48px 8px}.center .big{font-family:var(--f-display);font-weight:600;color:var(--navy);font-size:22px;margin:12px 0 6px}
+.ok-box{background:var(--ok-bg);color:#1F5E3D;border-radius:12px;padding:16px}
+.prev{background:var(--warn-bg);color:#A86B12;border-radius:10px;padding:10px 14px;font-size:14px;margin-bottom:16px}
+.file{font-size:14px;color:var(--grey);margin-top:6px}
+.foot{color:var(--muted);font-size:13px;text-align:center;margin-top:30px}
+.spin{width:28px;height:28px;border:3px solid #E5E1D6;border-top-color:var(--gold);border-radius:50%;animation:sp .9s linear infinite;margin:0 auto}@keyframes sp{to{transform:rotate(360deg)}}
+.hide{display:none}
+</style>
+</head>
+<body>
+<header class="top"><div class="top-in"><img src="/assets/logo3-transparent.png" alt="Live 2 Help Recruitment"></div></header>
+<main id="app"><div class="center"><div class="spin"></div></div></main>
+<script>
+(function(){
+  'use strict';
+  var API = 'https://api.live2helprecruitment.co.uk';
+  var qs = new URLSearchParams(location.search), T = qs.get('t') || '';
+  if(/^(localhost|127\.)/.test(location.hostname) && qs.get('api')) API = qs.get('api');
+  var app = document.getElementById('app'), D = null, fileData = '', fileName = '';
+  function $(id){ return document.getElementById(id); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function call(path, opts){
+    opts = opts || {};
+    return fetch(API + '/api/bridge-starter/' + encodeURIComponent(T) + path, {method: opts.method || 'GET', headers: opts.body ? {'Content-Type': 'application/json'} : {}, body: opts.body ? JSON.stringify(opts.body) : undefined, cache: 'no-store', referrerPolicy: 'no-referrer'})
+      .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok){ var e = new Error(j.error || 'Something went wrong'); e.code = j.code; throw e; } return j; }); });
+  }
+  function fail(msg){ app.innerHTML = '<div class="center"><div class="big">This link is not working</div><p class="lead">' + esc(msg) + '</p><p>Please call us on 01902 945444 and we will sort it out.</p></div>'; }
+  function yn(name, q, extra){ return '<p class="q">' + q + '</p>' + (extra ? '<p class="hint">' + extra + '</p>' : '') + '<div class="choice"><label><input type="radio" name="' + name + '" value="yes"> Yes</label><label><input type="radio" name="' + name + '" value="no"> No</label></div>'; }
+  function val(n){ var e = document.querySelector('[name="' + n + '"]'); return e ? e.value.trim() : ''; }
+  function radio(n){ var e = document.querySelector('[name="' + n + '"]:checked'); return e ? e.value : ''; }
+  function show(id, on){ var e = $(id); if(e) e.classList[on ? 'remove' : 'add']('hide'); }
+  function load(){
+    if(!T){ fail('The link is incomplete.'); return; }
+    call('').then(function(d){ D = d; render(); }).catch(function(e){ fail(e.message); });
+  }
+  function render(){
+    if(D.submitted){ app.innerHTML = '<div class="center"><div class="big">Thank you</div><p class="lead">We have your starter details. You do not need to do anything else.</p></div><div class="foot">Live 2 Help Recruitment Ltd<br><i>Anyone. Anywhere. Anytime.</i></div>'; return; }
+    app.innerHTML = (D.preview ? '<div class="prev">Preview: nothing can be sent here.</div>' : '') +
+      '<span class="eyebrow">Before your first pay</span><h1>Your starter details</h1><p class="lead">For your work as ' + esc(D.role) + ' at ' + esc(D.company) + '. These are the details we need to pay you and tax you correctly. It takes about five minutes.</p>' +
+      '<div class="card"><h2>Do you have a P45?</h2><p class="hint" style="margin-top:0">A P45 is the form your last employer gives you when you leave. If you have one, you can upload a photo of it instead of answering the tax questions.</p><div class="choice"><label><input type="radio" name="route" value="p45"> Yes, I have a P45</label><label><input type="radio" name="route" value="checklist"> No, I do not have one</label></div></div>' +
+      '<div class="card"><h2>About you</h2>' +
+        '<div class="row2"><label class="f"><span>First names</span><input class="in" name="first_names" autocomplete="given-name" value="' + esc(D.first_names) + '"></label><label class="f"><span>Last name</span><input class="in" name="last_name" autocomplete="family-name" value="' + esc(D.last_name) + '"></label></div>' +
+        '<p class="hint">Please use full names, not initials or short names (James, not Jim).</p>' +
+        '<p class="q">Sex, as shown on your birth certificate or gender recognition certificate</p><div class="choice"><label><input type="radio" name="sex" value="male"> Male</label><label><input type="radio" name="sex" value="female"> Female</label></div>' +
+        '<label class="f"><span>Date of birth</span><input class="in" type="date" name="dob" autocomplete="bday" max="' + new Date().toISOString().slice(0,10) + '"></label>' +
+        '<label class="f"><span>Home address</span><input class="in" name="addr1" autocomplete="address-line1" placeholder="Address line 1"></label><label class="f"><input class="in" name="addr2" autocomplete="address-line2" placeholder="Address line 2 (optional)"></label><label class="f"><input class="in" name="addr3" autocomplete="address-level2" placeholder="Town or city"></label>' +
+        '<div class="row2"><label class="f"><span>Postcode</span><input class="in" name="postcode" autocomplete="postal-code"></label><label class="f"><span>Country</span><input class="in" name="country" value="United Kingdom"></label></div>' +
+        '<label class="f"><span>National Insurance number (if you know it)</span><input class="in" name="ni" autocomplete="off" placeholder="AB 12 34 56 C"></label></div>' +
+      '<div class="card hide" id="p45card"><h2>Your P45</h2><label class="f"><span>Photo or PDF of your P45</span><input class="in" type="file" id="file" accept="image/*,application/pdf"></label><p class="hint">Make sure all of it is in the photo and you can read it. Parts 2 and 3 are the ones we need.</p><div class="file" id="fileInfo"></div></div>' +
+      '<div class="card hide" id="taxcard"><h2>Your tax</h2>' + yn('other_job', 'Do you have another job?') + yn('pension', 'Do you receive payments from a State, workplace or private pension?') +
+        '<div id="q10">' + yn('since_april', 'Since 6 April have you received payments from another job that has ended, or from Jobseeker\'s Allowance, Employment and Support Allowance or Incapacity Benefit?') + '</div></div>' +
+      '<div class="card"><h2>Student loans</h2>' + yn('student_loan', 'Do you have a student or postgraduate loan?') +
+        '<div id="q12" class="hide">' + yn('loan_q12', 'Does any of these apply to you?', 'You are still studying the course your loan is for. You finished or left your course after the start of this tax year (6 April). You have already repaid your loan in full. You pay the Student Loans Company by Direct Debit.') + '</div>' +
+        '<div id="q13" class="hide"><p class="q">Which loan do you repay?</p><p class="hint">Choose one of Plan 1, 2, 4 or 5, and Postgraduate loan as well if it applies. England: Plan 5 if your course started on or after 1 August 2023, Plan 2 if between 1 September 2012 and 31 July 2023, Plan 1 if before. Wales: Plan 2 from 1 September 2012, otherwise Plan 1. Scotland: Plan 4. Northern Ireland: Plan 1. You can check at gov.uk/sign-in-to-manage-your-student-loan-balance.</p>' +
+          D.plans.map(function(p){ return '<div class="choice" style="margin:0 0 8px"><label><input type="checkbox" name="plan" value="' + esc(p) + '"> ' + esc(p) + '</label></div>'; }).join('') + '</div></div>' +
+      '<div class="card"><h2>Declaration</h2><label class="f"><span>Type your full name to sign</span><input class="in" name="declaration_name" autocomplete="name"></label>' +
+        '<label class="consent"><input type="checkbox" id="agree"><span>' + esc(D.consent) + '</span></label><div class="err" id="err"></div><button class="btn" id="go"' + (D.preview ? ' disabled' : '') + '>Send my details</button></div>' +
+      '<div class="foot">Live 2 Help Recruitment Ltd<br><i>Anyone. Anywhere. Anytime.</i></div>';
+    wire();
+  }
+  function sync(){
+    var route = radio('route'); show('p45card', route === 'p45'); show('taxcard', route === 'checklist');
+    show('q10', !(radio('other_job') === 'yes' || radio('pension') === 'yes'));
+    var sl = radio('student_loan'); show('q12', sl === 'yes'); show('q13', sl === 'yes' && radio('loan_q12') === 'no');
+  }
+  function wire(){
+    app.addEventListener('change', sync);
+    $('file').onchange = function(){
+      var f = this.files && this.files[0]; fileData = ''; $('fileInfo').textContent = ''; if(!f) return;
+      fileName = f.name;
+      if(f.type === 'application/pdf'){
+        if(f.size > 4400000){ $('fileInfo').textContent = 'That PDF is too big. Please send a photo instead.'; return; }
+        var r = new FileReader(); r.onload = function(){ fileData = r.result; $('fileInfo').textContent = 'Ready: ' + f.name; }; r.readAsDataURL(f);
+      } else if(/^image\//.test(f.type)){
+        var im = new Image(), u = URL.createObjectURL(f);
+        im.onload = function(){ var s = Math.min(1, 2000 / Math.max(im.width, im.height)), c = document.createElement('canvas'); c.width = Math.round(im.width * s); c.height = Math.round(im.height * s); c.getContext('2d').drawImage(im, 0, 0, c.width, c.height); fileData = c.toDataURL('image/jpeg', 0.85); fileName = f.name.replace(/\.[^.]+$/, '') + '.jpg'; URL.revokeObjectURL(u); $('fileInfo').textContent = 'Ready: ' + f.name; };
+        im.onerror = function(){ $('fileInfo').textContent = 'We could not read that photo. Please try a PDF or a different photo.'; };
+        im.src = u;
+      } else $('fileInfo').textContent = 'Please choose a photo or a PDF.';
+    };
+    $('go').onclick = send;
+  }
+  function send(){
+    var err = $('err'); err.textContent = '';
+    var route = radio('route'); if(!route){ err.textContent = 'Please say whether you have a P45'; window.scrollTo(0, 0); return; }
+    var plans = Array.prototype.map.call(document.querySelectorAll('[name="plan"]:checked'), function(e){ return e.value; });
+    var b = { route: route, first_names: val('first_names'), last_name: val('last_name'), sex: radio('sex'), dob: val('dob'), addr1: val('addr1'), addr2: val('addr2'), addr3: val('addr3'), postcode: val('postcode'), country: val('country'), ni: val('ni'),
+      other_job: radio('other_job'), pension: radio('pension'), since_april: radio('since_april'), student_loan: radio('student_loan'), loan_q12: radio('loan_q12'), plans: plans, declaration_name: val('declaration_name'), agree: !!$('agree').checked };
+    if(route === 'p45'){ if(!fileData){ err.textContent = 'Please choose a photo or PDF of your P45'; return; } b.file = fileData; b.file_name = fileName; }
+    var btn = $('go'); btn.disabled = true; btn.textContent = 'Sending...';
+    call('/submit', {method: 'POST', body: b}).then(function(){ window.scrollTo(0, 0); load(); }).catch(function(e){
+      if(e.code === 'ALREADY_SENT'){ load(); return; }
+      err.textContent = e.message; btn.disabled = false; btn.textContent = 'Send my details';
+    });
+  }
+  load();
+})();
+</script>
+</body>
+</html>

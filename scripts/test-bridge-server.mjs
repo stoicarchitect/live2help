@@ -93,6 +93,66 @@ try {
   r = await call('POST', '/api/bridge/invoices/generate', 'dan', {});
   ok(J(r).data.length === 1, 'the credited week can be invoiced again');
 
+  // contract and ADF: create, link, sign online, countersign
+  const pub = async (method, path, body) => { const x = await fetch('http://127.0.0.1:3995' + path, { method, headers: { 'Content-Type': 'application/json' }, body: body ? JSON.stringify(body) : undefined }); return { status: x.status, text: await x.text() }; };
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'ella', { kind: 'contract' })).status === 403, 'ella cannot make documents');
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'dan', { kind: 'contract' })).status === 400, 'contract needs the worker email');
+  r = await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'dan', { kind: 'contract', signer_email: 'thomas@example.com' });
+  ok(r.status === 200 && J(r).data.status === 'draft' && /\?t=[a-f0-9]{48}$/.test(J(r).data.link), 'contract created ' + r.text.slice(0, 200));
+  const cdoc = J(r).data, ctok = cdoc.link.split('t=')[1];
+  ok((await pub('GET', '/api/bridge-sign/' + ctok)).status === 404, 'a draft link does not open');
+  ok((await call('POST', '/api/bridge/documents/' + cdoc.id + '/link', 'dan', {})).status === 200, 'link handed over by hand marks it sent');
+  r = await pub('GET', '/api/bridge-sign/' + ctok);
+  ok(r.status === 200 && J(r).ask.address && !J(r).ask.title && J(r).html.includes('Thomas'), 'sign page loads without a login');
+  ok((await pub('GET', '/api/bridge-sign/' + 'a'.repeat(48))).status === 404, 'unknown token refused');
+  const hash = J(r).hash;
+  ok((await pub('POST', '/api/bridge-sign/' + ctok + '/sign', { method: 'typed', typed: 'Thomas', agree: false, hash, address: '1 High St' })).status === 400, 'consent required');
+  ok((await pub('POST', '/api/bridge-sign/' + ctok + '/sign', { method: 'typed', typed: 'Someone Else', agree: true, hash, address: '1 High St' })).status === 400, 'typed name must match');
+  ok((await pub('POST', '/api/bridge-sign/' + ctok + '/sign', { method: 'typed', typed: 'Thomas', agree: true, hash: 'bad', address: '1 High St' })).status === 409, 'changed document refused');
+  ok((await pub('POST', '/api/bridge-sign/' + ctok + '/sign', { method: 'typed', typed: 'Thomas', agree: true, hash })).status === 400, 'address required on the contract');
+  r = await pub('POST', '/api/bridge-sign/' + ctok + '/sign', { method: 'typed', typed: 'Thomas', agree: true, hash, address: '1 High St, Stoke' });
+  ok(r.status === 200, 'contract signed ' + r.text.slice(0, 200));
+  ok(J(await pub('POST', '/api/bridge-sign/' + ctok + '/sign', { method: 'typed', typed: 'Thomas', agree: true, hash, address: 'x' })).code === 'ALREADY_SIGNED', 'cannot sign twice');
+  const spdf = await pub('GET', '/api/bridge-sign/' + ctok + '/pdf');
+  ok(spdf.status === 200 && spdf.text.startsWith('%PDF'), 'signed copy downloads');
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'dan', { kind: 'contract', signer_email: 'thomas@example.com' })).status === 409, 'signed contract cannot be remade');
+  r = await call('POST', '/api/bridge/documents/' + cdoc.id + '/countersign', 'dan', {});
+  ok(r.status === 200 && J(r).data.status === 'countersigned', 'countersigned');
+  const dpdf = await call('GET', '/api/bridge/documents/' + cdoc.id + '/pdf', 'dan');
+  ok(dpdf.status === 200 && dpdf.text.startsWith('%PDF'), 'Dan PDF');
+  // ADF needs a client contact on the placement
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'dan', { kind: 'adf' })).status === 400, 'ADF needs a client contact');
+  r = await call('POST', '/api/bridge/placements/' + pl.id + '/documents', 'dan', { kind: 'adf', signer_name: 'Shaun Smith', signer_email: 'shaun@msf.test' });
+  ok(r.status === 200, 'ADF created ' + r.text.slice(0, 160));
+  const atok = J(r).data.link.split('t=')[1];
+  await call('POST', '/api/bridge/documents/' + J(r).data.id + '/link', 'dan', {});
+  r = await pub('GET', '/api/bridge-sign/' + atok);
+  ok(J(r).ask.title && !J(r).ask.address, 'ADF asks for job title');
+  r = await pub('POST', '/api/bridge-sign/' + atok + '/sign', { method: 'typed', typed: 'Shaun Smith', agree: true, hash: J(r).hash, title: 'Site Manager' });
+  ok(r.status === 200, 'ADF signed ' + r.text.slice(0, 160));
+  ok(J(await call('GET', '/api/bridge/documents?placement=' + pl.id, 'dan')).data.length === 2, 'both documents listed');
+
+  // starter details: P45 or checklist, then the accountant email
+  r = await call('POST', '/api/bridge/placements/' + pl.id + '/starter', 'dan', { worker_email: 'thomas@example.com' });
+  ok(r.status === 200 && /starter\/\?t=[a-f0-9]{48}$/.test(J(r).data.link), 'starter link made ' + r.text.slice(0, 160));
+  const stok = J(r).data.link.split('t=')[1], stid = J(r).data.id;
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/starter', 'ella', {})).status === 403, 'ella cannot make starter links');
+  r = await pub('GET', '/api/bridge-starter/' + stok);
+  ok(r.status === 200 && J(r).first_names === 'Thomas' && !J(r).submitted, 'worker page loads');
+  ok((await call('POST', '/api/bridge/starters/' + stid + '/email-accountant', 'dan', { to: 'acc@example.com' })).status === 409, 'cannot email before they submit');
+  const form = { route: 'checklist', first_names: 'Thomas', last_name: 'Smith', sex: 'male', dob: '1990-05-14', addr1: '1 High St', postcode: 'ST1 1AA', ni: 'AB123456C', other_job: 'no', pension: 'no', since_april: 'no', student_loan: 'no', declaration_name: 'Thomas Smith', agree: true };
+  ok((await pub('POST', '/api/bridge-starter/' + stok + '/submit', { ...form, agree: false })).status === 400, 'starter consent required');
+  ok((await pub('POST', '/api/bridge-starter/' + stok + '/submit', { ...form, declaration_name: 'Someone Else' })).status === 400, 'declaration name must match');
+  ok((await pub('POST', '/api/bridge-starter/' + stok + '/submit', { ...form, route: 'p45' })).status === 400, 'p45 route needs a file');
+  ok((await pub('POST', '/api/bridge-starter/' + 'b'.repeat(48) + '/submit', form)).status === 404, 'unknown starter token');
+  r = await pub('POST', '/api/bridge-starter/' + stok + '/submit', form);
+  ok(r.status === 200, 'starter checklist submitted ' + r.text.slice(0, 160));
+  ok((await pub('POST', '/api/bridge-starter/' + stok + '/submit', form)).status === 409, 'cannot submit twice');
+  const spdf2 = await call('GET', '/api/bridge/starters/' + stid + '/pdf', 'dan');
+  ok(spdf2.status === 200 && spdf2.text.startsWith('%PDF'), 'starter checklist pdf for Dan');
+  ok((await call('GET', '/api/bridge/starters/' + stid + '/p45', 'dan')).status === 404, 'no p45 on the checklist route');
+  ok((await call('POST', '/api/bridge/starters/' + stid + '/email-accountant', 'dan', { to: 'bad' })).status === 400, 'accountant address checked');
+  ok(J(await call('GET', '/api/bridge/starters?placement=' + pl.id, 'dan')).data[0].statement === 'A', 'statement A listed');
   // move to permanent: needs everything invoiced, then the fee is suggested
   ok((await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', {})).status === 400, 'transfer needs a start date');
   await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-12-14', std_hours: 37.5 });

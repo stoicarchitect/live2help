@@ -1,0 +1,192 @@
+// Build 77.2: the two documents for a Perm Bridge placement.
+//   contract - the temporary worker agreement, signed by the worker
+//   adf      - the assignment details form (confirmation of placement), signed by the client contact
+// Pure: the words and the layout. Routes, tokens and storage are in server.js. Wording is drafted for Daniel Brown to approve.
+// No em dashes anywhere in the documents.
+import crypto from 'crypto';
+
+export const DOC_VERSION = { contract: '1.0 (December 2026)', adf: '1.0 (December 2026)' };
+export const DOC_TITLES = { contract: 'Temporary Worker Agreement', adf: 'Assignment Details and Confirmation of Placement' };
+export const CONSENT = {
+  contract: 'I have read this agreement and I agree to it. I understand that it applies from the first day I started work on this assignment, and that the date I sign is shown in the signature record.',
+  adf: 'I have read this form and I confirm, on behalf of my company, that the details and terms above are correct and agreed.',
+};
+
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const gbp = n => '£' + Number(n || 0).toLocaleString('en-GB', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
+export const longDate = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${Number(m[3])} ${MONTHS[Number(m[2]) - 1]} ${m[1]}` : ''; };
+const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
+
+// the facts a document is built from, taken from the placement, the client's billing record and the settings
+export function docVars({ placement: p, billing, settings: st, fee, today }) {
+  const b = billing || {};
+  return {
+    company: p.company || '', regName: b.reg_name || p.company || '', siteAddress: b.reg_address || '',
+    worker: p.candidate_name || '', role: p.role || '', startDate: p.start_date || '',
+    hours: num(p.hours_per_week) || 37.5, payRate: num(p.pay_rate), otPayMult: num(p.ot_pay_mult) || st.ot_pay_mult,
+    holidayPct: p.holiday_pct === '' || p.holiday_pct == null ? st.holiday_pct : num(p.holiday_pct),
+    guaranteeStart: p.guarantee_start || p.start_date || '', guaranteeWeeks: num(p.guarantee_weeks) || st.guarantee_weeks,
+    plannedTransfer: p.planned_transfer_date || '', chargeRate: num(p.charge_rate), otChargeMult: num(p.ot_charge_mult) || st.ot_charge_mult,
+    termsDays: p.terms_days === '' || p.terms_days == null ? st.terms_days : num(p.terms_days), vatPct: p.vat_pct === '' || p.vat_pct == null ? st.vat_pct : num(p.vat_pct),
+    po: p.po_number || '', contactName: p.billing_name || '', contactEmail: p.billing_email || '',
+    fee: fee || null, feeTermsDays: num(b.payment_terms_days) || 30, ref: String(p.id || '').toUpperCase(), prepared: today || '',
+  };
+}
+
+const row = (k, v) => [k, v];
+function contractBlocks(v) {
+  const hrs = `${v.hours} hours a week, as set by ${v.company}'s rota`;
+  return {
+    title: DOC_TITLES.contract, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: DOC_VERSION.contract,
+    blocks: [
+      { p: ['This agreement is between **Live 2 Help Recruitment Ltd** ("we", "us", the employment business) and **' + v.worker + '** ("you").'] },
+      { h: '1. What this agreement is' },
+      { p: [`We employ you under a contract of employment and supply you to ${v.company} (the "client") to work for them on a temporary assignment. You are our employee, paid through our payroll. You are not employed by the client while this agreement lasts. We do not have to find you work, and you do not have to accept any assignment we offer.`,
+        `This agreement applies from ${longDate(v.startDate)}, the first day you started work on this assignment. It records the terms that have applied from that day. The date you sign is shown in the signature record at the end.`] },
+      { h: '2. Your assignment' },
+      { table: [row('Client', v.regName), row('Position', v.role), row('Place of work', v.siteAddress || 'The client site, as confirmed by the client'), row('Start date', longDate(v.startDate)), row('Hours', hrs),
+        row('Expected length', v.plannedTransfer ? `Until you move to the client's own payroll, planned for ${longDate(v.plannedTransfer)}, or until the assignment ends sooner under section 9` : 'Until the assignment ends under section 9'), row('Day to day direction', `The client tells you what work to do and how. We remain your employer.`)] },
+      { h: '3. Pay' },
+      { table: [row('Hourly rate', `${gbp(v.payRate)} an hour, before tax and National Insurance`), row('Overtime', `Hours worked beyond ${v.hours} in a week, when the client has agreed them in advance, are paid at ${v.otPayMult} times your hourly rate`),
+        row('Paid', 'Through our payroll, in arrears, once a month on the last working day of the month, for the hours confirmed for weeks ending in that month'), row('Payslip', 'You will get a payslip for every payment')] },
+      { p: ['We deduct income tax and National Insurance as the law requires. We will pay you for the hours you have worked whether or not the client has paid us. We may ask the client to confirm your hours each week, and we will not hold your pay back because of a delay on their side without good reason. If you think a payment is wrong, tell us and we will check it promptly.'] },
+      { h: '4. Holiday' },
+      { p: [`You are entitled to 5.6 weeks paid holiday each year, which includes bank holidays, in proportion to the time you work. Holiday builds up at ${v.holidayPct}% of the hours you work. Your holiday pay is paid to you as a separate amount of ${v.holidayPct}% added to the pay for each week and shown on your payslip. Because it is paid as you go, you are not paid again when you take time off. Tell us and the client as early as you can before you want to take time off. Time off is agreed with the client.`] },
+      { h: '5. Pension' },
+      { p: ['You may be enrolled in a workplace pension under the auto-enrolment rules when you meet the age and earnings conditions. We will write to you if that applies.'] },
+      { h: '6. Sickness and absence' },
+      { p: ['If you cannot come to work, call or message both the client and us before your shift starts, and tell us when you expect to return. You may get Statutory Sick Pay if you qualify. You must not take time off without agreement, except for sickness or an emergency.'] },
+      { h: '7. Your conduct and safety at work' },
+      { p: ['You must follow the client\'s site rules, safety instructions and reasonable instructions, and wear the protective equipment you are given. Report any accident, injury or near miss to the client and to us straight away. You must keep client and customer information confidential, both during and after the assignment, and look after any property you are given.'] },
+      { h: '8. Agency Workers Regulations' },
+      { p: ['After 12 weeks in the same role with the same client, you have the right to the same basic working and employment conditions as someone the client employs directly in that role. This covers pay, working time, rest breaks and holiday. We will ask the client for that information and tell you what it means for you. The 12 weeks count from your start date, and some breaks count towards it.'] },
+      { h: '9. Ending the assignment' },
+      { p: ['Either of us can end this agreement and the assignment by giving one week\'s notice in writing. We can end it immediately for gross misconduct, serious breach of the client\'s safety rules, or if you no longer have the right to work in the UK. The client can end the assignment at any time, and we will tell you straight away. If it ends, we pay you everything you have earned up to the end date, including any holiday pay owed, and give you a P45.'] },
+      { h: '10. Moving to the client permanently' },
+      { p: [`${v.company} plans to take you on as their own permanent employee${v.plannedTransfer ? ' from ' + longDate(v.plannedTransfer) : ''}. If that happens, your employment with us ends on the day before you start with them, and we will pay you everything owed and give you a P45. You will not be charged any fee. We may charge the client a placement fee, which is a matter between us and the client. Nothing in this agreement stops you working for the client or for anyone else, once your assignment has ended.`] },
+      { h: '11. Right to work' },
+      { p: ['We must check that you have the right to work in the UK before you start, and keep copies of what we see. You confirm that the documents and information you give us are genuine and correct, and you will tell us straight away if your right to work changes.'] },
+      { h: '12. Your information' },
+      { p: ['We keep and use your details to employ and pay you, and to meet our legal duties. We share what is needed with the client (for example your name and the hours you work) and with our accountant and payroll provider. Our privacy notice explains how we use your information and your rights. Ask us for a copy at any time.'] },
+      { h: '13. Key information' },
+      { table: [row('Type of work', v.role), row('Pay rate', `${gbp(v.payRate)} an hour`), row('How you are paid', 'By us, through payroll, monthly in arrears'), row('Notice', 'One week on either side'), row('Fees charged to you', 'None. We do not charge you anything for finding you work or for this agreement'),
+        row('Expenses', 'None are paid unless we agree them in writing before you spend anything'), row('Any questions', 'Daniel Brown, Managing Director, dan.brown@live2helprecruitment.co.uk')] },
+      { h: '14. General' },
+      { p: ['This agreement is the whole agreement between us for this assignment. Any change must be agreed in writing. It is governed by the law of England and Wales.'] },
+    ],
+    sign: { party: 'worker', label: `Signed by ${v.worker}`, askAddress: true, agency: 'Daniel Brown, Managing Director, for Live 2 Help Recruitment Ltd' },
+  };
+}
+
+function adfBlocks(v) {
+  const f = v.fee;
+  return {
+    title: DOC_TITLES.adf, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: DOC_VERSION.adf,
+    blocks: [
+      { p: [`This form confirms the placement of **${v.worker}** with **${v.regName}** (the "client") by **Live 2 Help Recruitment Ltd** ("we", "us"). It adds to the Terms of Engagement 2026 and the Data Sharing Agreement that the client has already signed. If anything here differs for this assignment, this form applies.`] },
+      { h: '1. The assignment' },
+      { table: [row('Worker', v.worker), row('Position', v.role), row('Client', v.regName), row('Place of work', v.siteAddress || 'The client site'), row('Start date', longDate(v.startDate)), row('Basic hours', `${v.hours} hours a week`),
+        row('Who we are to the worker', 'We employ and pay the worker for the whole assignment, and the client directs the day to day work')] },
+      { h: '2. What we charge while the worker is with us' },
+      { table: [row('Charge rate', `${gbp(v.chargeRate)} an hour for each hour worked`), row('Overtime', `Hours beyond ${v.hours} a week, agreed in advance by the client, are charged at ${v.otChargeMult} times the charge rate`),
+        row('VAT', v.vatPct > 0 ? `${v.vatPct}% is added to each invoice` : 'Not charged on these invoices unless the law changes'), row('Invoices', 'One invoice each week, for the hours confirmed for that week'),
+        row('Payment terms', `${v.termsDays} days from the invoice date, by bank transfer to the account on the invoice`), row('Purchase order', v.po || 'None required unless the client tells us')] },
+      { h: '3. Weekly hours' },
+      { p: [`${v.contactName ? v.contactName + ' (' + v.contactEmail + ')' : 'The client contact named on this form'} confirms the worker's hours each week by email, by midday on the following Monday. We invoice from those confirmed hours. If the client does not respond, we invoice the hours the worker reports and the client can query them within 7 days.`] },
+      { h: '4. Moving the worker onto the client payroll' },
+      { p: [`The client intends to take the worker on as their own permanent employee${v.plannedTransfer ? ' from ' + longDate(v.plannedTransfer) : ''}. The client will tell us the start date in writing at least one week before it.`,
+        f ? `On that date a placement fee of **${gbp(f.fee)}** is payable to us. It is ${f.rate}% of an annual salary of ${gbp(f.salary)}, worked out from the hourly rate of ${gbp(v.payRate)} for ${v.hours} hours a week over 52 weeks. If the agreed salary is different, the fee is worked out on that salary using the same bands in the Terms of Engagement 2026. The fee is invoiced when the worker starts on the client payroll, and is due ${v.feeTermsDays} days after the invoice date.`
+          : 'On that date a placement fee is payable to us, worked out under the Terms of Engagement 2026 on the permanent salary.',
+        'No separate fee is charged for the temporary period, and we do not charge a fee to the worker. If the client engages the worker directly or through anyone else without first telling us, the placement fee is payable.'] },
+      { h: '5. Guarantee' },
+      { p: [`The ${v.guaranteeWeeks} week guarantee in the Terms of Engagement 2026 runs from ${longDate(v.guaranteeStart)}, the first day the worker started with the client. If the worker leaves, or the client has to end the placement for a reason covered by the guarantee within that time, we will find a replacement or credit the fee as the Terms of Engagement 2026 set out.`] },
+      { h: '6. If the worker is not taken on' },
+      { p: ['The assignment carries on at the charge rate above until either of us ends it by giving one week\'s notice. No placement fee is payable if the worker is not engaged by the client.'] },
+      { h: '7. The client\'s responsibilities' },
+      { ul: ['Give the worker a site induction, any training and equipment needed for the work, and a safe place to work.', 'Report any accident, injury or near miss to us straight away.', 'Keep working time and rest breaks within the law, and tell us before agreeing any overtime.',
+        'After 12 weeks in the same role, give us accurate information about the pay and conditions of comparable employees, so we can meet the Agency Workers Regulations.', 'Tell us at once if the worker is absent, late or not suitable.'] },
+      { h: '8. General' },
+      { p: ['The person signing confirms they are allowed to sign for the client. This form is governed by the law of England and Wales.'] },
+    ],
+    sign: { party: 'client', label: `Signed for ${v.regName}`, askTitle: true, agency: 'Daniel Brown, Managing Director, for Live 2 Help Recruitment Ltd' },
+  };
+}
+
+export function buildDoc(kind, vars) {
+  if (kind === 'contract') return contractBlocks(vars);
+  if (kind === 'adf') return adfBlocks(vars);
+  throw new Error('Unknown document');
+}
+
+// the document is fixed when it is sent: the hash covers the words, so a change after sending is noticed
+export function docHash(kind, vars) {
+  const d = buildDoc(kind, vars);
+  return crypto.createHash('sha256').update(JSON.stringify([kind, d.version, d.blocks])).digest('hex');
+}
+
+const bold = s => esc(s).replace(/\*\*(.+?)\*\*/g, '<strong>$1</strong>');
+export function docHtml(doc) {
+  return doc.blocks.map(b => {
+    if (b.h) return `<h2>${esc(b.h)}</h2>`;
+    if (b.p) return b.p.map(t => `<p>${bold(t)}</p>`).join('');
+    if (b.ul) return `<ul>${b.ul.map(t => `<li>${bold(t)}</li>`).join('')}</ul>`;
+    if (b.table) return `<div class="tw"><table><tbody>${b.table.map(r => `<tr><td>${esc(r[0])}</td><td>${bold(r[1])}</td></tr>`).join('')}</tbody></table></div>`;
+    return '';
+  }).join('');
+}
+
+// PDF: same words, with the signature record at the end. PDFDocument and logo come from server.js
+export function buildPdf({ PDFDocument, logo, doc, record }) {
+  const NAVY = '#0B0B18', GOLD = '#C9A84C', GREY = '#4A4D5C';
+  const pdf = new PDFDocument({ size: 'A4', margin: 54, bufferPages: true });
+  const chunks = []; pdf.on('data', c => chunks.push(c));
+  const done = new Promise(r => pdf.on('end', () => r(Buffer.concat(chunks))));
+  if (logo) { try { pdf.image(logo, 54, 40, { width: 130 }); } catch (e) { /* logo optional */ } }
+  pdf.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text('LIVE 2 HELP RECRUITMENT LTD', 54, 46, { align: 'right', width: 487 });
+  pdf.moveDown(2.2);
+  pdf.font('Helvetica-Bold').fontSize(20).fillColor(NAVY).text(doc.title, 54, 100, { width: 487 });
+  pdf.font('Helvetica').fontSize(11).fillColor(GOLD).text(doc.subtitle, { width: 487 });
+  pdf.font('Helvetica').fontSize(8.5).fillColor('#6B6F80').text(`Version ${doc.version}${record && record.reference ? '   Reference ' + record.reference : ''}`, { width: 487 });
+  pdf.moveTo(54, pdf.y + 6).lineTo(541, pdf.y + 6).strokeColor(GOLD).lineWidth(1.5).stroke(); pdf.moveDown(1);
+  const runs = (t, size, color) => {
+    const parts = String(t).split(/(\*\*.+?\*\*)/g).filter(Boolean);
+    parts.forEach((s, i) => { const b = /^\*\*.+\*\*$/.test(s); pdf.font(b ? 'Helvetica-Bold' : 'Helvetica').fontSize(size).fillColor(b ? NAVY : color).text(b ? s.slice(2, -2) : s, { continued: i < parts.length - 1, width: 487 }); });
+    if (!parts.length) pdf.text('');
+  };
+  const room = n => { if (pdf.y + n > 770) pdf.addPage(); };
+  doc.blocks.forEach(b => {
+    if (b.h) { room(60); pdf.moveDown(0.7); pdf.font('Helvetica-Bold').fontSize(12).fillColor(NAVY).text(b.h, { width: 487 }); pdf.moveTo(54, pdf.y + 1).lineTo(541, pdf.y + 1).strokeColor(GOLD).lineWidth(0.8).stroke(); pdf.moveDown(0.5); }
+    else if (b.p) b.p.forEach(t => { room(50); runs(t, 10, GREY); pdf.moveDown(0.6); });
+    else if (b.ul) b.ul.forEach(t => { room(30); pdf.font('Helvetica').fontSize(10).fillColor(GREY).text('-  ', { continued: true, width: 487 }); runs(t, 10, GREY); pdf.moveDown(0.3); });
+    else if (b.table) b.table.forEach(r => {
+      const hgt = Math.max(pdf.heightOfString(String(r[1]).replace(/\*\*/g, ''), { width: 330 }), 14) + 8; room(hgt + 4);
+      const y = pdf.y; pdf.rect(54, y, 487, hgt).strokeColor('#E3E1DA').lineWidth(0.5).stroke();
+      pdf.font('Helvetica-Bold').fontSize(9.5).fillColor(NAVY).text(r[0], 60, y + 4, { width: 140 });
+      pdf.font('Helvetica').fontSize(9.5).fillColor(GREY).text(String(r[1]).replace(/\*\*/g, ''), 205, y + 4, { width: 330 });
+      pdf.y = y + hgt;
+    });
+  });
+  // signature record
+  room(260); pdf.moveDown(1);
+  pdf.font('Helvetica-Bold').fontSize(12).fillColor(NAVY).text('Signatures', 54, pdf.y, { width: 487 }); pdf.moveTo(54, pdf.y + 1).lineTo(541, pdf.y + 1).strokeColor(GOLD).lineWidth(0.8).stroke(); pdf.moveDown(0.6);
+  const sigBlock = (title, s, fallback) => {
+    room(120); const y = pdf.y;
+    pdf.font('Helvetica-Bold').fontSize(10).fillColor(NAVY).text(title, 54, y, { width: 487 });
+    if (s) {
+      if (s.png) { try { pdf.image(s.png, 54, y + 16, { fit: [200, 60] }); } catch (e) { /* ignore */ } pdf.y = y + 80; }
+      else { pdf.font('Helvetica-Oblique').fontSize(22).fillColor(NAVY).text(s.name, 54, y + 20, { width: 400 }); pdf.y = y + 56; }
+      pdf.font('Helvetica').fontSize(9).fillColor(GREY).text(`${s.name}${s.title ? ', ' + s.title : ''}   |   Signed ${s.at ? s.at.replace('T', ' ').slice(0, 16) + ' UTC' : ''}   |   ${s.method === 'drawn' ? 'Drawn signature' : 'Typed name'}${s.address ? '\nAddress: ' + s.address : ''}`, 54, pdf.y, { width: 487 });
+    } else pdf.font('Helvetica-Oblique').fontSize(9.5).fillColor('#6B6F80').text(fallback, 54, y + 18, { width: 487 });
+    pdf.moveDown(1);
+  };
+  sigBlock(doc.sign.label, record && record.signer, 'Not yet signed');
+  sigBlock(`Signed for Live 2 Help Recruitment Ltd`, record && record.counter, 'Awaiting countersignature by ' + doc.sign.agency);
+  if (record && record.signer) {
+    room(60); pdf.font('Helvetica').fontSize(8).fillColor('#6B6F80').text(`Consent given: ${record.consent}\nDocument fingerprint: ${record.hash}\nSigned from IP ${record.ip || 'not recorded'}.${record.effective ? '  Applies from ' + record.effective + '.' : ''}`, 54, pdf.y, { width: 487 });
+  }
+  const range = pdf.bufferedPageRange();
+  for (let i = 0; i < range.count; i++) { pdf.switchToPage(i); pdf.font('Helvetica').fontSize(8).fillColor('#9AA0AE').text(`Live 2 Help Recruitment Ltd  |  ${doc.title}  |  Page ${i + 1} of ${range.count}`, 54, 800, { width: 487, align: 'center' }); }
+  pdf.end();
+  return done;
+}

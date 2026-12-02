@@ -29,10 +29,12 @@ import { createMailSync, SUGGESTION_KINDS, isClientType } from './mailsync.js'; 
 import { niRatesFrom } from './employee-pay.js'; // build 70
 import { forceOwnerSender } from './owner-mail.js'; // build 73.1: owner only mail always sent from Daniel's own mailbox
 import { planMove, belongsTo, retarget, rekey, invoiceFollows, summaryText } from './role-move.js'; // build 73.3: move a candidate to another role
-import { londonToday, monthOf, readPayrollSettings, validOverride, payDateFor, payrollWatch, currentPayrollMonth, bannerFor, reminderFor, payrollPack, clawbackCheck, payrollBankCheck, payrollEmail, runRecords, monthName as payrollMonthName } from './payroll.js'; // build 64
+import { londonToday, monthOf, readPayrollSettings, validOverride, payDateFor, payrollWatch, currentPayrollMonth, bannerFor, reminderFor, payrollPack, bridgePayroll, clawbackCheck, payrollBankCheck, payrollEmail, runRecords, monthName as payrollMonthName } from './payroll.js'; // build 64
 import { computeTargets, backwardsTargets, historicalRatios, normaliseGoal, targetsForPerson, personProgress, goalProgress, salesByLine, SERVICE_LINES, cleanLine } from './targets.js'; // build 67
 import * as growth from './growth.js'; // build 76: growth engine rules
 import * as bridge from './bridge.js'; // build 77: Perm Bridge rules
+import * as bridgeStarter from './bridge-starter.js'; // build 77.2: starter details and P45
+import * as bridgeDocs from './bridge-docs.js'; // build 77.2: Perm Bridge contract and ADF
 import { scoreCredit, termsGate as creditTermsGate, worsened as creditWorsened } from './credit-check.js'; // build 76.6
 import { computeOwnerKpi, computeMyKpi, vatAlertsDue, vatAlertText, monthKey, KPI_SETTING_DEFAULTS, KPI_SETTING_KEYS, personKey } from './kpi-owner.js'; // build 62
 
@@ -319,7 +321,7 @@ const TABLE_GROUPS = {
   'Applicant Roles': 'candidates', 'Candidate Details': 'candidates', 'Submission Drafts': 'candidates',
   'Interview Packs': 'candidates', 'Offer Details': 'candidates', 'Compliance': 'candidates', 'Signatures': 'candidates',
   'Pool CV Index': 'candidates', 'Pool Match Scores': 'candidates', 'Spec CVs': 'candidates', 'Spec Sends': 'candidates',
-  'Spec Checkins': 'candidates', 'Referrals': 'candidates', 'Pool Releases': 'candidates', 'Candidate Employers': 'candidates', 'Credit Checks': 'clients', 'Bridge Placements': 'clients', 'Bridge Timesheets': 'clients', 'Bridge Invoices': 'clients',
+  'Spec Checkins': 'candidates', 'Referrals': 'candidates', 'Pool Releases': 'candidates', 'Candidate Employers': 'candidates', 'Credit Checks': 'clients', 'Bridge Placements': 'clients', 'Bridge Timesheets': 'clients', 'Bridge Invoices': 'clients', 'Bridge Documents': 'clients', 'Bridge Starters': 'clients',
   'Client Sites': 'clients', 'Client Terms': 'clients', 'Client Feedback': 'clients', 'Comms Log': 'clients',
   'Lead Pipeline': 'clients', 'Funnel Leads': 'clients', 'Site Details': 'clients', 'Reply Links': 'clients',
   'Contact Links': 'clients', 'Employees': 'hr', 'Holiday Requests': 'hr', 'Absences': 'hr', 'HR Documents': 'hr', 'Reviews': 'hr', 'Commission': 'hr',
@@ -1064,6 +1066,11 @@ const PUBLIC_API = [
   // build 72: the candidate offer portal (a secure link, checked on every call)
   { method: 'GET', re: /^\/api\/cportal\/(c\/)?[A-Za-z0-9_-]+(\/(doc|pdf))?$/ },
   { method: 'POST', re: /^\/api\/cportal\/[A-Za-z0-9_-]+\/(sign|decline|info|upload|prestart|upload\/\d+\/delete)$/ },
+  // build 77.2: Perm Bridge contract and ADF signing (a secure link, checked on every call)
+  { method: 'GET', re: /^\/api\/bridge-starter\/[a-f0-9]{48}$/ },
+  { method: 'POST', re: /^\/api\/bridge-starter\/[a-f0-9]{48}\/submit$/ },
+  { method: 'GET', re: /^\/api\/bridge-sign\/[a-f0-9]{48}(\/pdf)?$/ },
+  { method: 'POST', re: /^\/api\/bridge-sign\/[a-f0-9]{48}\/sign$/ },
   { method: 'GET', re: /^\/api\/testimonials$/ },
   { method: 'POST', re: /^\/api\/cportal\/c\/[A-Za-z0-9_-]+\/(confirm|review)$/ },
 ];
@@ -17816,7 +17823,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '2 Dec 2026 - build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))';
+const SERVER_BUILD = '2 Dec 2026 - build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -24322,7 +24329,12 @@ async function payrollBuildPack(month, state) {
   if (!Array.isArray(employees)) employees = [];
   const invoices = invRows.filter(r => r && r[0]).map(rowToInvoice);
   const pd = payDateFor(month, state.settings, state.bank);
-  const pack = payrollPack({ month, payDate: pd.date, employees, invoices, ledger, cutoffDay: set.get('fin:l2h-payroll-cutoff') || '', niRates: niRatesFrom(k => set.get(k)), today: state.today });
+  let bridgeRows = [];
+  try {
+    const [bp, bt] = await Promise.all([bridgePlacementsTable.list(), bridgeTimesheetsTable.list()]);
+    bridgeRows = bt.filter(t => t.status !== 'draft').map(t => { const p = bp.find(x => x.id === t.placement_id) || {}; return { ...t, candidate_name: p.candidate_name || '', company: p.company || '', role: p.role || '' }; });
+  } catch (e) { console.error('Payroll input bridge failed:', e.message); }
+  const pack = payrollPack({ month, payDate: pd.date, employees, invoices, ledger, cutoffDay: set.get('fin:l2h-payroll-cutoff') || '', niRates: niRatesFrom(k => set.get(k)), today: state.today, bridge: bridgePayroll(bridgeRows, month) });
   pack.payDateSource = pd.source;
   const clawback = clawbackCheck({ pack, employees, hrEmployees: hrRows, ledger, placements, today: state.today, bank: state.bank, settings: state.settings });
   const bankCheck = payrollBankCheck(bankRows ? bankRows.map(r => ({ ...r, bucket: r.cost_bucket })) : null, pd.date);
@@ -24412,6 +24424,9 @@ async function payrollMarkSent({ month, gross, to, note, actor }) {
   let stamped = 0;
   try { stamped = await payrollStampInvoices(built.pack.invoices, s.today); }
   catch (e) { console.error('Payroll: stamping commission paid failed:', e.message); run.note = [run.note, 'Commission paid date not stamped on the invoices: ' + e.message].filter(Boolean).join(' | '); }
+  try {
+    if (built.pack.bridge) for (const id of built.pack.bridge.ids) { const t = (await bridgeTimesheetsTable.list()).find(x => x.id === id); if (t) await bridgeTimesheetsTable.upsert({ ...t, payroll_month: month }); }
+  } catch (e) { console.error('Payroll: stamping bridge weeks failed:', e.message); run.note = [run.note, 'Bridge weeks not stamped as paid: ' + e.message].filter(Boolean).join(' | '); }
   await payrollRunsTable.upsert(run);
   auditLog(actor, 'payroll_sent', 'payroll', month, `pay date ${run.pay_date}; salary £${run.salary}; commission £${run.commission}; pension £${run.pension}; gross £${run.gross}; employer cost £${run.employer_cost}; invoices ${run.invoices || 'none'}; to ${run.to || 'not recorded'}`);
   const closed = await closeAutoTasks(key => key.startsWith(`payroll-${month}-`) ? `payroll for ${payrollMonthName(month)} was marked as sent` : null).catch(() => []);
@@ -25696,14 +25711,14 @@ const bridgePlacementsTable = makeSimpleTable({
   tab: 'Bridge Placements',
   header: ['id', 'candidate_name', 'candidate_ref', 'company', 'role', 'pay_rate', 'hours_per_week', 'ot_pay_mult', 'ot_charge_mult', 'charge_mode', 'charge_value', 'charge_rate',
     'holiday_pct', 'pension_on', 'pension_pct', 'ni_exempt', 'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks',
-    'status', 'perm_start_date', 'transferred_at', 'ended_at', 'end_reason', 'billing_name', 'billing_email', 'po_number', 'notes', 'created_by', 'created_at', 'updated_at'],
+    'status', 'perm_start_date', 'transferred_at', 'ended_at', 'end_reason', 'billing_name', 'billing_email', 'po_number', 'notes', 'created_by', 'created_at', 'updated_at', 'worker_email'],
   path: null,
   label: 'Bridge placement',
 });
 const bridgeTimesheetsTable = makeSimpleTable({
   tab: 'Bridge Timesheets',
   header: ['id', 'placement_id', 'week_start', 'std_hours', 'ot_hours', 'status', 'approved_by', 'approved_at', 'basic', 'overtime', 'gross', 'holiday', 'emp_ni', 'pension', 'cost',
-    'charge_rate', 'net', 'vat', 'total', 'margin', 'invoice_number', 'note', 'entered_by', 'entered_at'],
+    'charge_rate', 'net', 'vat', 'total', 'margin', 'invoice_number', 'note', 'entered_by', 'entered_at', 'payroll_month'],
   path: null,
   label: 'Bridge timesheet',
 });
@@ -25743,7 +25758,7 @@ function bridgeBuild(b, cur, st) {
   const row = { ...(cur || {}) };
   const set = (k, v) => { if (v !== undefined) row[k] = typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v).trim(); };
   ['candidate_name', 'candidate_ref', 'company', 'role', 'pay_rate', 'hours_per_week', 'ot_pay_mult', 'ot_charge_mult', 'charge_mode', 'charge_value', 'holiday_pct', 'pension_pct',
-    'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks', 'billing_name', 'billing_email', 'po_number', 'notes'].forEach(k => set(k, b[k]));
+    'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks', 'billing_name', 'billing_email', 'po_number', 'notes', 'worker_email'].forEach(k => set(k, b[k]));
   ['pension_on', 'ni_exempt'].forEach(k => { if (b[k] !== undefined) row[k] = (b[k] === true || b[k] === 'Yes' || b[k] === 'true') ? 'Yes' : 'No'; });
   if (!row.candidate_name) errors.push('Choose the worker');
   if (!row.company) errors.push('Choose the client');
@@ -25754,6 +25769,7 @@ function bridgeBuild(b, cur, st) {
   if (!bridge.isISO(row.start_date)) errors.push('Enter the first day on site');
   if (row.planned_transfer_date && !bridge.isISO(row.planned_transfer_date)) errors.push('The planned move to permanent must be a date');
   if (row.billing_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.billing_email)) errors.push('The billing email does not look right');
+  if (row.worker_email && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(row.worker_email)) errors.push('The worker email does not look right');
   const terms = row.terms_days === '' || row.terms_days === undefined ? st.terms_days : parseFloat(row.terms_days);
   if (!(terms >= 0 && terms <= 60)) errors.push('Payment terms must be 0 to 60 days');
   row.terms_days = String(terms);
@@ -25808,7 +25824,7 @@ app.get('/api/bridge/candidates', requireDan, async (req, res) => {
       .map(c => {
         const role = roles.find(x => lc(x.company) === lc(c.company) && lc(x.role) === lc(c.role)) || {};
         const pay = {}; Object.keys(role).forEach(k => { if (/pay|salary|hours/i.test(k)) pay[k] = role[k]; });
-        return { id: c.id, name: c.name, role: c.role, stage: normStage(c.stage), startDate: c.startDate, salary: c.salary, invoiceNumber: c.invoiceNumber, rolePay: pay };
+        return { id: c.id, name: c.name, role: c.role, stage: normStage(c.stage), startDate: c.startDate, salary: c.salary, invoiceNumber: c.invoiceNumber, email: c.email, rolePay: pay };
       });
     res.json({ clients: [...new Set(clients)].sort((a, b) => a.localeCompare(b)), candidates: cands });
   } catch (e) { res.status(500).json({ error: e.message }); }
@@ -26045,7 +26061,7 @@ async function bridgePdfBuffer(rec) {
   const chunks = [];
   doc.on('data', c => chunks.push(c));
   const done = new Promise(r => doc.on('end', () => r(Buffer.concat(chunks))));
-  try { doc.image(path.join(__dirname, 'assets', 'Logo_3.png'), 50, 45, { width: 160 }); } catch (e) { /* logo optional */ }
+  try { doc.image(bridgeLogo(), 50, 45, { width: 160 }); } catch (e) { /* logo optional */ }
   doc.font('Helvetica-Bold').fontSize(isCn ? 26 : 32).fillColor(DARK).text(isCn ? 'CREDIT NOTE' : 'INVOICE', 0, 55, { align: 'right' });
   doc.font('Helvetica').fontSize(11).fillColor(LIGHT_GREY).text(rec.id, 0, 90, { align: 'right' });
   doc.moveTo(50, 130).lineTo(545, 130).strokeColor(GOLD).lineWidth(2).stroke();
@@ -26054,9 +26070,9 @@ async function bridgePdfBuffer(rec) {
   doc.font('Helvetica-Bold').fontSize(10).fillColor(DARK).text('Live 2 Help Recruitment Ltd', 50, colY + 14);
   doc.font('Helvetica').fontSize(9).fillColor(GREY).text('dan.brown@live2helprecruitment.co.uk', 50, colY + 30).text('07424 087576', 50, colY + 43).text('www.live2helprecruitment.co.uk', 50, colY + 56);
   doc.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text('BILLED TO', 220, colY);
-  doc.font('Helvetica-Bold').fontSize(10).fillColor(DARK).text((p && p.billing_name) || (billing && billing.reg_name) || rec.company, 220, colY + 14, { width: 170 });
+  doc.font('Helvetica-Bold').fontSize(10).fillColor(DARK).text((billing && billing.reg_name) || rec.company, 220, colY + 14, { width: 170 });
   const addr = billing ? onbSplitAddress(billing.reg_address) : null;
-  const lines = [addr ? [addr.address, addr.postcode].filter(Boolean).join(', ') : '', billing && billing.billing_name ? `FAO ${billing.billing_name}` : '', (p && p.billing_email) || (billing && (billing.ap_email || billing.billing_email)) || '',
+  const lines = [addr ? [addr.address, addr.postcode].filter(Boolean).join(', ') : '', (p && p.billing_name) || (billing && billing.billing_name) ? `FAO ${(p && p.billing_name) || billing.billing_name}` : '', (p && p.billing_email) || (billing && (billing.ap_email || billing.billing_email)) || '',
     (p && p.po_number) ? `PO number: ${p.po_number}` : (billing && billing.po_required === 'Yes' ? `PO number: ${billing.po_number || 'to be confirmed'}` : '')].filter(Boolean);
   if (lines.length) doc.font('Helvetica').fontSize(8).fillColor(GREY).text(lines.join('\n'), 220, doc.y + 2, { width: 170, height: 70, ellipsis: true });
   doc.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text(isCn ? 'CREDIT NOTE DATE' : 'INVOICE DATE', 400, colY);
@@ -26253,6 +26269,331 @@ app.get('/api/bridge/payfile', requireDan, async (req, res) => {
     res.setHeader('Content-Disposition', `attachment; filename=bridge-pay-file-${from === '0000-01-01' ? 'all' : from}.csv`);
     res.send(bridge.payFileCsv(rows));
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* ======================================================================
+   Build 77.2: Perm Bridge documents - the worker contract and the ADF (confirmation of placement).
+   Wording and layout: bridge-docs.js. Each document is fixed when it is made (its figures are saved with it), sent as a link,
+   signed on the careers site (sign/index.html) with a typed name or a drawn signature, then countersigned by Daniel Brown.
+   ====================================================================== */
+const bridgeDocsTable = makeSimpleTable({
+  tab: 'Bridge Documents',
+  header: ['id', 'placement_id', 'kind', 'token', 'status', 'vars', 'hash', 'signer_name', 'signer_email', 'signer_title', 'signer_address', 'method', 'signature', 'consent', 'ip', 'user_agent',
+    'signed_at', 'counter_name', 'counter_at', 'sent_at', 'sent_to', 'created_by', 'created_at', 'updated_at'],
+  path: null,
+  label: 'Bridge document',
+});
+const BRIDGE_SIGN_URL = (process.env.BRIDGE_SIGN_URL || 'https://careers.live2helprecruitment.co.uk/sign/').replace(/\/?$/, '/');
+const bridgeDocLink = d => `${BRIDGE_SIGN_URL}?t=${encodeURIComponent(d.token)}`;
+function bridgeLogo() { try { return fs.readFileSync(path.join(__dirname, 'assets', 'Logo_3.png')); } catch (e) { return onbLogo(); } }
+const bridgeDocOut = d => ({ id: d.id, placement_id: d.placement_id, kind: d.kind, status: d.status, signer_name: d.signer_name, signer_email: d.signer_email, signed_at: d.signed_at, counter_at: d.counter_at, sent_at: d.sent_at, sent_to: d.sent_to, link: d.token ? bridgeDocLink(d) : '', title: bridgeDocs.DOC_TITLES[d.kind] });
+const bridgeParse = (s, f) => { try { return JSON.parse(s); } catch (e) { return f; } };
+
+async function bridgeDocFacts(p, st) {
+  const billing = await clientBillingFor(p.company).catch(() => null);
+  const f = bridgePermFee(p);
+  const terms = await paymentTermsDaysFor(p.company).catch(() => 30);
+  return bridgeDocs.docVars({ placement: p, billing: billing ? { ...billing, payment_terms_days: terms } : { payment_terms_days: terms }, settings: st, fee: f ? { fee: f.fee, rate: f.rate, salary: f.salary } : null, today: todayISO() });
+}
+
+app.get('/api/bridge/documents', requireDan, async (req, res) => {
+  try {
+    const pid = String(req.query.placement || '');
+    res.json({ data: (await bridgeDocsTable.list()).filter(d => !pid || d.placement_id === pid).map(bridgeDocOut) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// make (or remake, until signed) a document for a placement. Optionally email the link to the signer.
+app.post('/api/bridge/placements/:id/documents', requireDan, async (req, res) => {
+  try {
+    const d0 = await bridgeLoad();
+    const p = d0.placements.find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    const b = req.body || {};
+    const kind = b.kind === 'adf' ? 'adf' : b.kind === 'contract' ? 'contract' : '';
+    if (!kind) return res.status(400).json({ error: 'Choose the contract or the ADF' });
+    const signerName = String(b.signer_name || (kind === 'adf' ? p.billing_name : p.candidate_name) || '').trim();
+    const signerEmail = String(b.signer_email || (kind === 'adf' ? p.billing_email : p.worker_email) || '').trim();
+    if (!signerName) return res.status(400).json({ error: kind === 'adf' ? 'Choose the client contact who signs (edit the placement and pick the Invoice to contact)' : 'The worker name is missing' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(signerEmail)) return res.status(400).json({ error: kind === 'adf' ? 'The client contact needs an email address' : 'Enter the worker\'s email address' });
+    const id = `${p.id}-${kind}`;
+    const cur = (await bridgeDocsTable.list()).find(x => x.id === id);
+    if (cur && (cur.status === 'signed' || cur.status === 'countersigned')) return res.status(409).json({ error: 'This has already been signed. It cannot be changed.' });
+    const vars = await bridgeDocFacts(p, d0.st);
+    if (kind === 'adf') { vars.contactName = signerName; vars.contactEmail = signerEmail; }
+    const now = new Date().toISOString();
+    const row = { ...(cur || {}), id, placement_id: p.id, kind, token: (cur && cur.token) || crypto.randomBytes(24).toString('hex'), status: cur && cur.status === 'sent' ? 'sent' : 'draft', vars: JSON.stringify(vars), hash: bridgeDocs.docHash(kind, vars),
+      signer_name: cur && cur.signer_name || '', signer_email: signerEmail, signer_title: '', created_by: (cur && cur.created_by) || actorOf(req), created_at: (cur && cur.created_at) || now, updated_at: now };
+    row.signer_name = signerName;
+    await bridgeDocsTable.upsert(row);
+    if (kind === 'contract' && signerEmail && signerEmail !== p.worker_email) await bridgePlacementsTable.upsert({ ...p, worker_email: signerEmail, updated_at: now });
+    auditLog(auditActorOf(req), 'created', 'bridge_document', `${p.candidate_name} ${kind}`, `for ${signerName}`);
+    if (b.send === true) {
+      const r = await bridgeSendDoc(row, p, req);
+      return res.json({ ok: true, data: bridgeDocOut(r.row), sent: r.sent, preview: r.preview });
+    }
+    res.json({ ok: true, data: bridgeDocOut(row) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+async function bridgeSendDoc(row, p, req) {
+  const dan = profileOf('dan'), link = bridgeDocLink(row);
+  const title = bridgeDocs.DOC_TITLES[row.kind];
+  const first = String(row.signer_name || '').split(/\s+/)[0] || 'there';
+  const text = row.kind === 'contract'
+    ? `Hi ${first},\n\nPlease read and sign your temporary worker agreement for your work as ${p.role} at ${p.company}. It takes a couple of minutes and you can do it on your phone:\n\n${link}\n\nIt records the terms that have applied since you started on ${bridgeDocs.longDate(p.start_date)}. If anything is unclear, reply to this email or call me before you sign.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`
+    : `Hi ${first},\n\nPlease confirm the placement of ${p.candidate_name} as ${p.role} at ${p.company} by reading and signing the assignment details form here:\n\n${link}\n\nIt sets out the weekly charge rate, how hours are confirmed, the plan to move ${p.candidate_name} onto your payroll, and the placement fee that applies when that happens. Call me if you would like to talk it through.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
+  const sent = await emailTransporter.sendMail({ from: dan.email, to: row.signer_email, subject: `${title} - ${p.candidate_name}`, text, headers: { 'X-L2H-Kind': 'bridge_document' } });
+  if (sent && sent.preview) return { sent: false, preview: true, row };
+  const next = { ...row, status: row.status === 'draft' ? 'sent' : row.status, sent_at: new Date().toISOString(), sent_to: row.signer_email };
+  await bridgeDocsTable.upsert(next);
+  auditLog(auditActorOf(req), 'emailed', 'bridge_document', `${p.candidate_name} ${row.kind}`, `to ${row.signer_email}`);
+  return { sent: true, row: next };
+}
+app.post('/api/bridge/documents/:id/send', requireDan, async (req, res) => {
+  try {
+    const row = (await bridgeDocsTable.list()).find(x => x.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Document not found' });
+    if (row.status === 'signed' || row.status === 'countersigned') return res.status(409).json({ error: 'Already signed' });
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id);
+    const r = await bridgeSendDoc(row, p, req);
+    res.json({ ok: true, data: bridgeDocOut(r.row), sent: r.sent, preview: r.preview });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// hand the link over some other way (WhatsApp, in person): marks the document as sent and returns the link
+app.post('/api/bridge/documents/:id/link', requireDan, async (req, res) => {
+  try {
+    const row = (await bridgeDocsTable.list()).find(x => x.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Document not found' });
+    if (row.status === 'signed' || row.status === 'countersigned') return res.status(409).json({ error: 'Already signed' });
+    const next = { ...row, status: 'sent', sent_at: row.sent_at || new Date().toISOString(), sent_to: row.sent_to || 'link shared by hand', updated_at: new Date().toISOString() };
+    await bridgeDocsTable.upsert(next);
+    res.json({ ok: true, data: bridgeDocOut(next) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+async function bridgeDocPdf(row) {
+  const vars = bridgeParse(row.vars, {});
+  const doc = bridgeDocs.buildDoc(row.kind, vars);
+  const signed = row.signed_at ? { name: row.signer_name, title: row.signer_title, at: row.signed_at, method: row.method, address: row.signer_address, png: row.signature ? Buffer.from(row.signature, 'base64') : null } : null;
+  const counter = row.counter_at ? { name: row.counter_name || 'Daniel Brown', title: 'Managing Director', at: row.counter_at, method: 'typed' } : null;
+  const record = { reference: `BR-${String(row.id).toUpperCase().slice(-24)}`, signer: signed, counter, consent: row.consent, hash: row.hash, ip: row.ip, effective: vars.startDate ? bridgeDocs.longDate(vars.startDate) : '' };
+  return bridgeDocs.buildPdf({ PDFDocument, logo: bridgeLogo(), doc, record });
+}
+app.get('/api/bridge/documents/:id/pdf', requireDan, async (req, res) => {
+  try {
+    const row = (await bridgeDocsTable.list()).find(x => x.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Document not found' });
+    const buf = await bridgeDocPdf(row);
+    res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename=${row.kind}-${row.placement_id}.pdf`); res.send(buf);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/bridge/documents/:id/countersign', requireDan, async (req, res) => {
+  try {
+    const row = (await bridgeDocsTable.list()).find(x => x.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Document not found' });
+    if (row.status === 'countersigned') return res.status(409).json({ error: 'Already countersigned' });
+    if (row.status !== 'signed') return res.status(409).json({ error: 'It has not been signed yet' });
+    const next = { ...row, status: 'countersigned', counter_name: 'Daniel Brown', counter_at: new Date().toISOString(), updated_at: new Date().toISOString() };
+    await bridgeDocsTable.upsert(next);
+    auditLog(auditActorOf(req), 'countersigned', 'bridge_document', row.id, bridgeDocs.DOC_TITLES[row.kind]);
+    res.json({ ok: true, data: bridgeDocOut(next) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- the signing page (no sign in: the link is the key) ----
+async function bridgeDocByToken(req, res) {
+  const t = String(req.params.token || '');
+  if (!/^[a-f0-9]{48}$/.test(t)) { res.status(404).json({ error: 'This link is not valid' }); return null; }
+  const row = (await bridgeDocsTable.list()).find(x => x.token === t);
+  if (!row) { res.status(404).json({ error: 'This link is not valid' }); return null; }
+  if (row.status === 'draft') { res.status(404).json({ error: 'This document has not been sent yet' }); return null; }
+  return row;
+}
+app.get('/api/bridge-sign/:token', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store'); res.set('X-Robots-Tag', 'noindex, nofollow');
+    const row = await bridgeDocByToken(req, res); if (!row) return;
+    const doc = bridgeDocs.buildDoc(row.kind, bridgeParse(row.vars, {}));
+    res.json({ kind: row.kind, title: doc.title, subtitle: doc.subtitle, version: doc.version, html: bridgeDocs.docHtml(doc), hash: row.hash, signer: { name: row.signer_name, email: row.signer_email },
+      ask: { address: !!doc.sign.askAddress, title: !!doc.sign.askTitle }, consent: bridgeDocs.CONSENT[row.kind], status: row.status, signed: row.signed_at ? { at: row.signed_at, name: row.signer_name } : null, preview: isPreview() });
+  } catch (e) { res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
+});
+app.post('/api/bridge-sign/:token/sign', async (req, res) => {
+  try {
+    const row = await bridgeDocByToken(req, res); if (!row) return;
+    if (isPreview()) return res.status(409).json({ error: 'This is the preview, nothing can be signed here.' });
+    if (row.status === 'signed' || row.status === 'countersigned') return res.status(409).json({ error: 'This document has already been signed', code: 'ALREADY_SIGNED' });
+    const b = req.body || {};
+    if (b.agree !== true) return res.status(400).json({ error: 'Please tick the box to confirm you agree' });
+    if (String(b.hash || '') !== row.hash) return res.status(409).json({ error: 'This document was updated while you had it open. Please read it again before signing.', code: 'CHANGED' });
+    const doc = bridgeDocs.buildDoc(row.kind, bridgeParse(row.vars, {}));
+    const method = b.method === 'drawn' ? 'drawn' : 'typed';
+    let png = '';
+    if (method === 'drawn') {
+      const buf = hrPngFromDataUrl(b.signature);
+      if (!buf) return res.status(400).json({ error: 'Please draw your signature in the box' });
+      png = buf.toString('base64');
+      if (png.length > 44000) return res.status(400).json({ error: 'That signature is too large. Please clear it and draw a smaller one, or type your name instead.' });
+    } else if (onbNameKey(b.typed) !== onbNameKey(row.signer_name)) return res.status(400).json({ error: `Please type your full name exactly as shown: ${row.signer_name}` });
+    const address = doc.sign.askAddress ? onbClean(b.address, 240) : '';
+    if (doc.sign.askAddress && !address) return res.status(400).json({ error: 'Please enter your home address' });
+    const title = doc.sign.askTitle ? onbClean(b.title, 120) : '';
+    if (doc.sign.askTitle && !title) return res.status(400).json({ error: 'Please enter your job title' });
+    const now = new Date().toISOString();
+    const next = { ...row, status: 'signed', method, signature: png, signer_title: title, signer_address: address, consent: bridgeDocs.CONSENT[row.kind], ip: onbIp(req), user_agent: onbClean(req.get('user-agent'), 300), signed_at: now, updated_at: now };
+    await bridgeDocsTable.upsert(next);
+    auditLog('signing link', 'signed', 'bridge_document', row.id, `${bridgeDocs.DOC_TITLES[row.kind]} signed by ${row.signer_name}`);
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id) || {};
+    mailDan(`${bridgeDocs.DOC_TITLES[row.kind]} signed: ${p.candidate_name || ''}`, `${row.signer_name} has signed the ${bridgeDocs.DOC_TITLES[row.kind]} for ${p.candidate_name || ''} at ${p.company || ''}.\n\nOpen Perm Bridge in the Live 2 Help Workspace, Placements, and press Countersign.`).catch(() => {});
+    res.json({ ok: true, signed_at: now });
+  } catch (e) { console.error('POST bridge-sign error:', e.message); res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
+});
+app.get('/api/bridge-sign/:token/pdf', async (req, res) => {
+  try {
+    const row = await bridgeDocByToken(req, res); if (!row) return;
+    if (!row.signed_at) return res.status(409).json({ error: 'Not signed yet' });
+    const buf = await bridgeDocPdf(row);
+    res.set('Cache-Control', 'no-store'); res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename=${row.kind}.pdf`); res.send(buf);
+  } catch (e) { res.status(500).json({ error: 'Something went wrong' }); }
+});
+
+
+/* ----------------------------------------------------------------------
+   Build 77.2: starter details. The worker gets a link (sign/starter/) and either uploads their P45 or fills in the HMRC starter checklist
+   online. Dan can then email the accountant the P45 or the completed checklist, saying the worker is paid for the hours they complete.
+   ---------------------------------------------------------------------- */
+const bridgeStartersTable = makeSimpleTable({
+  tab: 'Bridge Starters',
+  header: ['id', 'placement_id', 'token', 'status', 'data', 'p45_name', 'p45_type', 'p45_file', 'sent_at', 'sent_to', 'submitted_at', 'ip', 'user_agent', 'consent', 'accountant_sent_at', 'accountant_sent_to', 'created_by', 'created_at', 'updated_at'],
+  path: null,
+  label: 'Bridge starter',
+});
+const bridgeStarterLink = r => `${BRIDGE_SIGN_URL}starter/?t=${encodeURIComponent(r.token)}`;
+const bridgeStarterOut = r => ({ id: r.id, placement_id: r.placement_id, status: r.status, route: (bridgeParse(r.data, {}) || {}).route || '', statement: (bridgeParse(r.data, {}) || {}).statement || '', has_file: !!r.p45_file, p45_name: r.p45_name || '', sent_at: r.sent_at, sent_to: r.sent_to,
+  submitted_at: r.submitted_at, accountant_sent_at: r.accountant_sent_at, accountant_sent_to: r.accountant_sent_to, link: r.token ? bridgeStarterLink(r) : '' });
+
+app.get('/api/bridge/starters', requireDan, async (req, res) => {
+  try {
+    const pid = String(req.query.placement || '');
+    const acc = (await settingsTable.list().catch(() => [])).find(o => o.id === 'bridge_accountant');
+    res.json({ data: (await bridgeStartersTable.list()).filter(x => !pid || x.placement_id === pid).map(bridgeStarterOut), accountant_email: acc ? acc.value : '' });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// make (or reuse) the starter link for a placement. Optionally email it to the worker.
+app.post('/api/bridge/placements/:id/starter', requireDan, async (req, res) => {
+  try {
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    const b = req.body || {};
+    const to = String(b.worker_email || p.worker_email || '').trim();
+    if (b.send === true && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return res.status(400).json({ error: 'Enter the worker\'s email address' });
+    const id = `${p.id}-starter`, now = new Date().toISOString();
+    const cur = (await bridgeStartersTable.list()).find(x => x.id === id);
+    let row = { ...(cur || {}), id, placement_id: p.id, token: (cur && cur.token) || crypto.randomBytes(24).toString('hex'), status: (cur && cur.status) || 'sent', created_by: (cur && cur.created_by) || actorOf(req), created_at: (cur && cur.created_at) || now, updated_at: now };
+    if (!row.sent_at) { row.sent_at = now; row.sent_to = to || 'link shared by hand'; }
+    await bridgeStartersTable.upsert(row);
+    if (to && to !== p.worker_email) await bridgePlacementsTable.upsert({ ...p, worker_email: to, updated_at: now });
+    if (b.send === true) {
+      const dan = profileOf('dan'), first = String(p.candidate_name || '').split(/\s+/)[0] || 'there';
+      const sent = await emailTransporter.sendMail({ from: dan.email, to, subject: `Your starter details - ${p.company}`, headers: { 'X-L2H-Kind': 'bridge_starter' },
+        text: `Hi ${first},\n\nBefore your first pay we need your tax details. It takes about five minutes and you can do it on your phone:\n\n${bridgeStarterLink(row)}\n\nIf you have a P45 from your last job, take a photo of it or upload the PDF. If you do not have one, you fill in the same questions as the HMRC starter checklist on the page. Either way you can ignore the NI number box if you do not know it yet.\n\nYou will be paid for the hours you complete.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment` });
+      if (sent && sent.preview) return res.json({ ok: true, data: bridgeStarterOut(row), preview: true });
+      row = { ...row, sent_at: now, sent_to: to }; await bridgeStartersTable.upsert(row);
+      auditLog(auditActorOf(req), 'emailed', 'bridge_starter', p.candidate_name, `to ${to}`);
+      return res.json({ ok: true, data: bridgeStarterOut(row), sent: true });
+    }
+    auditLog(auditActorOf(req), 'created', 'bridge_starter', p.candidate_name, 'link');
+    res.json({ ok: true, data: bridgeStarterOut(row) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+async function bridgeStarterPdf(row) {
+  const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id) || {};
+  return bridgeStarter.buildPdf({ PDFDocument, logo: bridgeLogo(), placement: p, rec: bridgeParse(row.data, {}), record: { submitted_at: row.submitted_at, ip: row.ip } });
+}
+app.get('/api/bridge/starters/:id/pdf', requireDan, async (req, res) => {
+  try {
+    const row = (await bridgeStartersTable.list()).find(x => x.id === req.params.id);
+    if (!row || !row.submitted_at) return res.status(404).json({ error: 'Nothing has been submitted yet' });
+    res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename=starter-checklist-${row.placement_id}.pdf`); res.send(await bridgeStarterPdf(row));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/bridge/starters/:id/p45', requireDan, async (req, res) => {
+  try {
+    const row = (await bridgeStartersTable.list()).find(x => x.id === req.params.id);
+    const f = row && row.p45_file ? bridgeStarter.fileFromDataUrl(`data:${row.p45_type};base64,${row.p45_file}`) : null;
+    if (!f) return res.status(404).json({ error: 'No P45 uploaded' });
+    res.setHeader('Content-Type', f.type); res.setHeader('Content-Disposition', `inline; filename=p45-${row.placement_id}.${f.ext}`); res.send(f.buf);
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// email the accountant: the P45 or the completed starter checklist, and the statement that the worker is paid for the hours they complete
+app.post('/api/bridge/starters/:id/email-accountant', requireDan, async (req, res) => {
+  try {
+    const row = (await bridgeStartersTable.list()).find(x => x.id === req.params.id);
+    if (!row || !row.submitted_at) return res.status(409).json({ error: 'The worker has not sent their starter details yet' });
+    const b = req.body || {}, to = String(b.to || '').trim(), cc = String(b.cc || '').trim();
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(to)) return res.status(400).json({ error: 'Enter the accountant\'s email address' });
+    if (cc && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(cc)) return res.status(400).json({ error: 'The Cc address does not look right' });
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id) || {};
+    const rec = bridgeParse(row.data, {});
+    const dan = profileOf('dan');
+    const em = bridgeStarter.accountantEmail({ placement: p, rec, note: b.note, sender: dan.fullName });
+    const attachments = [];
+    const f = row.p45_file ? bridgeStarter.fileFromDataUrl(`data:${row.p45_type};base64,${row.p45_file}`) : null;
+    if (rec.route === 'p45' && f) attachments.push({ filename: `P45 ${rec.first_names} ${rec.last_name}.${f.ext}`, content: f.buf, contentType: f.type });
+    attachments.push({ filename: `Starter checklist ${rec.first_names} ${rec.last_name}.pdf`, content: await bridgeStarterPdf(row), contentType: 'application/pdf' });
+    const sent = await emailTransporter.sendMail({ from: dan.email, to, cc: cc || undefined, subject: em.subject, text: em.text, attachments, headers: { 'X-L2H-Kind': 'bridge_accountant' } });
+    await settingsTable.upsert({ id: 'bridge_accountant', value: to, updated_by: actorOf(req) });
+    if (sent && sent.preview) return res.json({ ok: true, preview: true, message: 'Preview mode: nothing was emailed.' });
+    const next = { ...row, accountant_sent_at: new Date().toISOString(), accountant_sent_to: to, updated_at: new Date().toISOString() };
+    await bridgeStartersTable.upsert(next);
+    auditLog(auditActorOf(req), 'emailed', 'bridge_starter', `${p.candidate_name} to accountant`, `to ${to}`);
+    res.json({ ok: true, data: bridgeStarterOut(next) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- the worker's page (no sign in: the link is the key) ----
+async function bridgeStarterByToken(req, res) {
+  const t = String(req.params.token || '');
+  if (!/^[a-f0-9]{48}$/.test(t)) { res.status(404).json({ error: 'This link is not valid' }); return null; }
+  const row = (await bridgeStartersTable.list()).find(x => x.token === t);
+  if (!row) { res.status(404).json({ error: 'This link is not valid' }); return null; }
+  return row;
+}
+app.get('/api/bridge-starter/:token', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store'); res.set('X-Robots-Tag', 'noindex, nofollow');
+    const row = await bridgeStarterByToken(req, res); if (!row) return;
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id) || {};
+    const parts = String(p.candidate_name || '').trim().split(/\s+/);
+    res.json({ submitted: !!row.submitted_at, submitted_at: row.submitted_at || '', company: p.company || '', role: p.role || '', start_date: p.start_date || '', first_names: parts.slice(0, -1).join(' ') || parts[0] || '', last_name: parts.length > 1 ? parts[parts.length - 1] : '',
+      consent: bridgeStarter.CONSENT, plans: bridgeStarter.PLANS, preview: isPreview() });
+  } catch (e) { res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
+});
+app.post('/api/bridge-starter/:token/submit', async (req, res) => {
+  try {
+    const row = await bridgeStarterByToken(req, res); if (!row) return;
+    if (isPreview()) return res.status(409).json({ error: 'This is the preview, nothing can be sent here.' });
+    if (row.submitted_at) return res.status(409).json({ error: 'You have already sent your details. Please call us if something needs changing.', code: 'ALREADY_SENT' });
+    const b = req.body || {};
+    if (b.agree !== true) return res.status(400).json({ error: 'Please tick the box to confirm the details are correct' });
+    let file = null;
+    if (b.route === 'p45') { file = bridgeStarter.fileFromDataUrl(b.file); if (!file) return res.status(400).json({ error: 'Please choose a photo (JPG or PNG) or a PDF of your P45, no bigger than 6MB' }); }
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === row.placement_id) || {};
+    const { errors, data } = bridgeStarter.cleanStarter({ ...b, start_date: p.start_date }, { hasFile: !!file });
+    if (!bridgeStarter.sameName(data.declaration_name, bridgeStarter.fullName(data))) errors.push('Type your full name exactly as you entered it above to sign');
+    if (errors.length) return res.status(400).json({ error: errors[0], errors });
+    const now = new Date().toISOString();
+    const next = { ...row, status: 'received', data: JSON.stringify(data), p45_name: file ? onbClean(b.file_name, 120) : '', p45_type: file ? file.type : '', p45_file: file ? file.buf.toString('base64') : '', submitted_at: now, ip: onbIp(req), user_agent: onbClean(req.get('user-agent'), 300), consent: bridgeStarter.CONSENT, updated_at: now };
+    await bridgeStartersTable.upsert(next);
+    auditLog('starter link', 'submitted', 'bridge_starter', p.candidate_name || row.id, data.route === 'p45' ? 'P45 uploaded' : 'starter checklist completed');
+    mailDan(`Starter details received: ${p.candidate_name || ''}`, `${p.candidate_name || 'A worker'} has sent their ${data.route === 'p45' ? 'P45' : 'starter checklist'} for ${p.company || ''}.\n\nOpen Perm Bridge in the Live 2 Help Workspace, Placements, and press Email accountant.`).catch(() => {});
+    res.json({ ok: true });
+  } catch (e) { console.error('POST bridge-starter error:', e.message); res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
 });
 
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));

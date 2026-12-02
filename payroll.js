@@ -138,7 +138,34 @@ const paidOn = i => String(i.paymentDate || i.date || '').slice(0, 10);
 
 /* employees: the dashboard employee list (name, salary a year, startDate, endDate, pensionPct, commissionPct, pensionOnComm)
    invoices: rowToInvoice shapes. ledger: Commission Ledger rows. cutoffDay: optional day of the month for commission. */
-export function payrollPack({ month, payDate, employees, invoices, ledger, cutoffDay, niRates, today }) {
+/* ---------- Build 77.1: Perm Bridge workers in the same monthly batch ----------
+   A week belongs to the month it ENDS in (Monday to Sunday), so a week that runs over a month end is paid in the later month.
+   rows: approved or invoiced Bridge Timesheets, each with candidate_name, company, role, week_start and the kept pay figures.
+   Pay to the worker is basic + overtime + rolled up holiday pay. Employer NI is listed in full even when the Employment Allowance covers it. */
+export function bridgeWeekMonth(weekStart) {
+  if (!ISO.test(weekStart || '')) return '';
+  const d = new Date(weekStart + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 6);
+  return d.toISOString().slice(0, 7);
+}
+export function bridgePayroll(rows, month) {
+  const mine = (rows || []).filter(r => r && r.status !== 'draft' && bridgeWeekMonth(r.week_start) === month && (!r.payroll_month || r.payroll_month === month));
+  const by = new Map();
+  mine.forEach(r => {
+    const key = r.placement_id || r.candidate_name;
+    if (!by.has(key)) by.set(key, { name: r.candidate_name || '', company: r.company || '', role: r.role || '', weeks: [] });
+    const paid = round2(num(r.gross) + num(r.holiday));
+    by.get(key).weeks.push({ id: r.id, weekStart: r.week_start, std: num(r.std_hours), ot: num(r.ot_hours), basic: round2(num(r.basic)), overtime: round2(num(r.overtime)), holiday: round2(num(r.holiday)), gross: paid, employerNi: round2(num(r.emp_ni)), pension: round2(num(r.pension)) });
+  });
+  const workers = [...by.values()].map(w => {
+    w.weeks.sort((a, b) => a.weekStart.localeCompare(b.weekStart));
+    const t = k => round2(w.weeks.reduce((a, x) => a + x[k], 0));
+    return { ...w, gross: t('gross'), holiday: t('holiday'), employerNi: t('employerNi'), pension: t('pension'), hours: t('std') + t('ot') };
+  }).sort((a, b) => a.name.localeCompare(b.name));
+  const tot = k => round2(workers.reduce((a, w) => a + w[k], 0));
+  return { workers, totals: { gross: tot('gross'), holiday: tot('holiday'), employerNi: tot('employerNi'), pension: tot('pension') }, ids: mine.map(r => r.id) };
+}
+
+export function payrollPack({ month, payDate, employees, invoices, ledger, cutoffDay, niRates, today, bridge }) {
   const mStart = `${month}-01`, mEnd = monthEnd(month), days = Number(mEnd.slice(8));
   const cd = parseInt(cutoffDay, 10);
   const cutoff = cd >= 1 && cd <= 31 ? `${month}-${String(Math.min(cd, days)).padStart(2, '0')}` : (payDate && payDate < mEnd ? payDate : mEnd);
@@ -189,10 +216,13 @@ export function payrollPack({ month, payDate, employees, invoices, ledger, cutof
     });
   });
   const tot = k => round2(people.reduce((s, p) => s + p[k], 0));
+  const bp = bridge && bridge.workers && bridge.workers.length ? bridge : null;
+  const bt = bp ? bp.totals : { gross: 0, employerNi: 0, pension: 0 };
   return {
     month, monthName: monthName(month), payDate, cutoff, people, warnings,
-    totals: { salary: tot('salary'), commission: tot('commission'), pension: tot('pension'), employerNi: tot('employerNi'), gross: tot('gross'), employerCost: tot('employerCost') },
+    totals: { salary: tot('salary'), commission: tot('commission'), pension: round2(tot('pension') + bt.pension), employerNi: round2(tot('employerNi') + bt.employerNi), gross: round2(tot('gross') + bt.gross), employerCost: round2(tot('employerCost') + bt.gross + bt.employerNi + bt.pension) },
     invoices: people.flatMap(p => p.lines.map(l => l.invoice)),
+    bridge: bp ? { workers: bp.workers, totals: bt, ids: bp.ids } : null,
   };
 }
 
@@ -268,6 +298,17 @@ export function payrollEmail(pack, signer) {
     }
     lines.push('');
   });
+  if (pack.bridge && pack.bridge.workers.length) {
+    lines.push('Temporary workers (Perm Bridge, paid weekly through Live 2 Help payroll, invoiced on to the client):');
+    pack.bridge.workers.forEach(w => {
+      lines.push(`${w.name}${w.role ? ' (' + w.role + ')' : ''}, placed with ${w.company}`);
+      w.weeks.forEach(x => lines.push(`- Week commencing ${ukDate(x.weekStart)}: ${x.std} standard hours${x.ot ? ' and ' + x.ot + ' overtime hours' : ''}, basic ${gbp(x.basic)}${x.overtime ? ', overtime ' + gbp(x.overtime) : ''}, holiday pay (rolled up) ${gbp(x.holiday)}, gross pay ${gbp(x.gross)}`));
+      lines.push(`- Total gross pay: ${gbp(w.gross)} (includes ${gbp(w.holiday)} rolled up holiday pay)`);
+      lines.push(`- Employer National Insurance: ${gbp(w.employerNi)}`);
+      if (w.pension) lines.push(`- Employer pension: ${gbp(w.pension)}`);
+      lines.push('');
+    });
+  }
   lines.push(`Total gross pay for the month: ${gbp(pack.totals.gross)}`);
   lines.push('', 'Thank you,', signer || 'Daniel Brown', 'Live 2 Help Recruitment');
   return { subject: `Payroll for ${pack.monthName}`, body: lines.join('\n') };
@@ -279,7 +320,7 @@ export function runRecords(pack, { by, at, to, bankCheck }) {
     id: pack.month, month: pack.month, pay_date: pack.payDate, status: 'sent', sent_at: at, sent_by: by, to: to || '',
     salary: String(pack.totals.salary), commission: String(pack.totals.commission), pension: String(pack.totals.pension), note: pack.totals.employerNi ? `employer NI ${pack.totals.employerNi}` : '',
     gross: String(pack.totals.gross), employer_cost: String(pack.totals.employerCost), invoices: pack.invoices.join(' '),
-    people: pack.people.map(p => p.name).join(', '), bank_check: bankCheck && bankCheck.connected ? String(bankCheck.total) : '',
+    people: pack.people.map(p => p.name).concat(pack.bridge ? pack.bridge.workers.map(w => w.name + ' (bridge)') : []).join(', '), bank_check: bankCheck && bankCheck.connected ? String(bankCheck.total) : '',
   };
   const ledger = pack.people.flatMap(p => p.lines.map(l => ({
     id: l.invoice, invoice: l.invoice, employee: p.name, company: l.company, candidate: l.candidate, invoice_amount: String(l.invoiceAmount),
