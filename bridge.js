@@ -110,18 +110,34 @@ export function ratePreview(p, st = DEFAULTS) {
 }
 
 // ---- one week: timesheet figures and the invoice that goes with them ----
-export function weekFigures(p, std, ot, st = DEFAULTS) {
+// holiday: accrued is the default (hours build up at holiday_pct of hours worked, and are paid when taken or at the end).
+// rolled up is only for irregular hours or part-year workers, and pays the percentage on every payslip.
+export const holidayMode = p => (p && p.holiday_mode === 'rolled' ? 'rolled' : 'accrued');
+export function holPctOf(p, st = DEFAULTS) { return p.holiday_pct === '' || p.holiday_pct == null ? st.holiday_pct : num(p.holiday_pct, st.holiday_pct); }
+// hours accrued for the hours worked in a week (overtime hours count too)
+export const holidayAccruedHours = (p, std, ot, st = DEFAULTS) => (holidayMode(p) === 'accrued' ? round2((Math.max(0, num(std)) + Math.max(0, num(ot))) * holPctOf(p, st) / 100) : 0);
+// the balance: hours accrued less hours taken, over the weeks that are on the timesheets
+export function holidayBalance(p, timesheets, st = DEFAULTS) {
+  const mine = (timesheets || []).filter(t => t.placement_id === p.id);
+  const accrued = round2(mine.reduce((a, t) => a + num(t.hol_accrued_hours), 0));
+  const taken = round2(mine.reduce((a, t) => a + num(t.hol_hours), 0));
+  const balance = round2(accrued - taken), rate = num(p.pay_rate);
+  return { mode: holidayMode(p), accrued, taken, balance, value: round2(balance * rate), rate };
+}
+export function weekFigures(p, std, ot, st = DEFAULTS, hol = 0) {
   const c = weekCosts(p, std, ot, st);
+  const mode = holidayMode(p), holH = mode === 'accrued' ? Math.max(0, num(hol)) : 0;
+  const holTaken = round2(holH * num(p.pay_rate)), holPaid = mode === 'rolled' ? c.holiday : holTaken;
   const rate = num(p.charge_rate) || chargeRate(p, st);
   const otCharge = num(p.ot_charge_mult, st.ot_charge_mult) || st.ot_charge_mult;
   const stdNet = round2(c.std * rate), otNet = round2(c.ot * rate * otCharge);
   const net = round2(stdNet + otNet);
   const vatPct = p.vat_pct === '' || p.vat_pct == null ? st.vat_pct : num(p.vat_pct, st.vat_pct);
   const vat = round2(net * vatPct / 100);
-  return { ...c, charge_rate: rate, std_net: stdNet, ot_net: otNet, net, vat_pct: vatPct, vat, total: round2(net + vat), margin: round2(net - c.cost) };
+  return { ...c, hol_mode: mode, hol_hours: holH, hol_accrued_hours: holidayAccruedHours(p, c.std, c.ot, st), hol_taken_pay: holTaken, holiday_paid: holPaid, cash_pay: round2(c.gross + holPaid), charge_rate: rate, std_net: stdNet, ot_net: otNet, net, vat_pct: vatPct, vat, total: round2(net + vat), margin: round2(net - c.cost) };
 }
 
-export function validateTimesheet(p, week, std, ot, existing = []) {
+export function validateTimesheet(p, week, std, ot, existing = [], hol = 0, st = DEFAULTS) {
   const errs = [];
   if (!isMonday(week)) errs.push('The week must start on a Monday.');
   if (p && p.start_date && isISO(week) && addDaysISO(week, 6) < p.start_date) errs.push('That week ends before the placement started.');
@@ -130,6 +146,16 @@ export function validateTimesheet(p, week, std, ot, existing = []) {
   if (!Number.isFinite(o) || o < 0 || o > 40) errs.push('Overtime hours must be between 0 and 40.');
   if (Number.isFinite(s) && s + o > 100) errs.push('That is more than 100 hours in one week.');
   if (existing.some(t => t.placement_id === (p && p.id) && t.week_start === week)) errs.push('That week already has a timesheet.');
+  const h = num(hol, 0);
+  if (h) {
+    if (!Number.isFinite(h) || h < 0 || h > 80) errs.push('Holiday hours must be between 0 and 80.');
+    else if (p && holidayMode(p) === 'rolled') errs.push('This worker has holiday rolled up into their pay, so there are no holiday hours to take.');
+    else if (p) {
+      const others = (existing || []).filter(t => t.placement_id === p.id && t.week_start !== week);
+      const bal = holidayBalance(p, others, st).balance + holidayAccruedHours(p, std, ot, st);
+      if (h > bal + 0.001) errs.push('That is more holiday than they have accrued. They have ' + round2(bal) + ' hours available.');
+    }
+  }
   return errs;
 }
 
@@ -178,8 +204,8 @@ export function summarise({ placements, timesheets, invoices, today, st = DEFAUL
 
 // CSV for the accountant: one row per approved week
 export function payFileCsv(rows) {
-  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday pay (rolled up)', 'Employer NI', 'Employer pension', 'Total cost'];
+  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer NI', 'Employer pension', 'Total cost'];
   const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.holiday, r.emp_ni, r.pension, r.cost])]
+  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.emp_ni, r.pension, r.cost])]
     .map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

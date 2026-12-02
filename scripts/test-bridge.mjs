@@ -119,4 +119,31 @@ ok(csv.startsWith('Worker,Client,Week commencing'), 'csv header');
 ok(csv.includes('"Smith, A"'), 'commas are quoted');
 ok(csv.endsWith('\r\n'), 'csv ends with a new line');
 
+
+// ---- accrued holiday (the default) ----
+{
+  const pa = { id: 'h1', pay_rate: 16, hours_per_week: 37.5, holiday_pct: '12.07', charge_mode: 'on_cost_per_hour', charge_value: 3, ot_pay_mult: 1.5, ot_charge_mult: 1.5 };
+  eq(b.holidayMode(pa), 'accrued', 'accrued is the default');
+  eq(b.holidayMode({ holiday_mode: 'rolled' }), 'rolled', 'rolled only when chosen');
+  near(b.holidayAccruedHours(pa, 37.5, 0, st), 4.53, 'a 37.5 hour week accrues 4.53 hours');
+  const w1 = b.weekFigures(pa, 37.5, 0, st, 0);
+  eq(w1.holiday_paid, 0, 'no holiday paid in a week where none is taken');
+  eq(w1.cash_pay, 600, 'cash pay is just the gross in a normal accrued week');
+  near(w1.hol_accrued_hours, 4.53, 'the week accrues hours');
+  const w2 = b.weekFigures(pa, 29.5, 0, st, 8);
+  eq(w2.hol_taken_pay, 128, 'taken holiday is paid at the normal rate (8 x 16)');
+  eq(w2.cash_pay, 472 + 128, 'cash pay is hours worked plus holiday taken');
+  ok(Math.abs(w1.cost - b.weekFigures({ ...pa, holiday_mode: 'rolled' }, 37.5, 0, st).cost) < 0.011, 'the cost to Live 2 Help is the same in either mode');
+  const rolled = b.weekFigures({ ...pa, holiday_mode: 'rolled' }, 37.5, 0, st, 8);
+  eq(rolled.hol_hours, 0, 'rolled up workers take no holiday hours');
+  near(rolled.holiday_paid, 72.42, 'rolled up pays the percentage every week');
+  const sheets = [{ placement_id: 'h1', week_start: '2026-11-02', hol_accrued_hours: 4.53, hol_hours: 0 }, { placement_id: 'h1', week_start: '2026-11-09', hol_accrued_hours: 4.53, hol_hours: 0 }];
+  const bal = b.holidayBalance(pa, sheets, st);
+  near(bal.balance, 9.06, 'balance is hours accrued less hours taken');
+  near(bal.value, 144.96, 'balance value at the pay rate');
+  eq(b.validateTimesheet(pa, '2026-11-16', 37.5, 0, sheets, 8, st).length, 0, 'holiday within the balance is allowed');
+  ok(b.validateTimesheet(pa, '2026-11-16', 30, 0, sheets, 40, st).some(e => /more holiday/.test(e)), 'holiday over the balance is refused');
+  ok(b.validateTimesheet({ ...pa, holiday_mode: 'rolled' }, '2026-11-16', 37.5, 0, sheets, 8, st).some(e => /rolled up/.test(e)), 'no holiday hours for rolled up workers');
+}
+
 console.log(`bridge: ${n} checks passed`);

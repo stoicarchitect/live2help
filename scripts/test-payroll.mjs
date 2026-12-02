@@ -3,7 +3,7 @@ import assert from 'assert';
 import {
   londonToday, isWorkingDay, shiftWorkingDays, lastWorkingDay, readPayrollSettings, validOverride, payDateFor, reminderDates,
   reminderStage, payrollWatch, currentPayrollMonth, bannerFor, reminderFor, payrollPack, clawbackCheck, payrollBankCheck,
-  payrollEmail, runRecords, nextMonth, prevMonth,
+  payrollEmail, runRecords, nextMonth, prevMonth, bridgePayroll,
 } from '../payroll.js';
 import { computeMyKpi } from '../kpi-owner.js';
 
@@ -184,6 +184,28 @@ function round(n) { return Math.round(n * 100) / 100; }
   const k = computeMyKpi({ invoices, candidates: [], roles: [], activity: [], comms: [], interviews: [], audit: [], now: new Date('2026-11-27T10:00:00Z') }, 'ella');
   const s = JSON.stringify(k).toLowerCase();
   ok(!/payroll|commission|pension|salary/.test(s), "Ella's KPI response holds no payroll, commission, pension or salary data");
+}
+
+// ---------- Perm Bridge accrued holiday ----------
+{
+  const rows = [
+    { id: 'a', placement_id: 'p1', candidate_name: 'T', company: 'MSF', role: 'Polisher', week_start: '2026-12-07', status: 'approved', std_hours: 29.5, ot_hours: 0, basic: 472, overtime: 0, gross: 472, holiday: 56.97, emp_ni: 50, pension: 0, hol_mode: 'accrued', hol_hours: 8, holiday_paid: 128, cash_pay: 600 },
+    { id: 'b', placement_id: 'p1', candidate_name: 'T', company: 'MSF', role: 'Polisher', week_start: '2026-12-14', status: 'approved', std_hours: 37.5, ot_hours: 0, basic: 600, overtime: 0, gross: 600, holiday: 72.42, emp_ni: 86, pension: 0, hol_mode: 'accrued', hol_hours: 0, holiday_paid: 0, cash_pay: 600 },
+    { id: 'c', placement_id: 'p2', candidate_name: 'R', company: 'MSF', role: 'Polisher', week_start: '2026-12-07', status: 'approved', std_hours: 37.5, ot_hours: 0, basic: 600, overtime: 0, gross: 600, holiday: 72.42, emp_ni: 86, pension: 0 },
+  ];
+  const bp = bridgePayroll(rows, '2026-12', [{ id: 'p1', name: 'T', company: 'MSF', role: 'Polisher', hours: 9.06, pay: 144.96, date: '2026-12-20' }]);
+  const t = bp.workers.find(w => w.name === 'T'), r = bp.workers.find(w => w.name === 'R');
+  eq(t.weeks[0].holiday, 128, 'accrued: only the holiday taken is paid');
+  eq(t.weeks[1].gross, 600, 'accrued: a normal week is just the hours worked');
+  eq(t.payout.pay, 144.96, 'the untaken balance is paid as a payout');
+  eq(t.gross, 1344.96, 'worker gross includes the payout');
+  eq(t.holiday, 272.96, 'worker holiday pay is holiday taken plus the payout');
+  eq(r.weeks[0].gross, 672.42, 'a week made before accrued holiday keeps its rolled up pay');
+  eq(bp.payoutIds, ['p1'], 'payout ids are returned so they can be marked as paid');
+  eq(bridgePayroll(rows, '2026-12', [{ id: 'p1', name: 'T', pay: 10, hours: 1, date: '2026-12-20', payroll_month: '2026-11' }]).payoutIds, [], 'a payout already paid in another month is not repeated');
+  const pk = payrollPack({ month: '2026-12', payDate: '2026-12-31', employees: [], invoices: [], ledger: [], today: '2026-12-20', bridge: bp });
+  const em = payrollEmail(pk, 'Daniel Brown').body;
+  ok(/Holiday payout on leaving/.test(em) && /holiday taken 8 hours paid/.test(em), 'the accountant email shows the holiday payout');
 }
 
 console.log(`test-payroll: ${n} checks passed`);

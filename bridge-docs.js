@@ -25,6 +25,7 @@ export function docVars({ placement: p, billing, settings: st, fee, today }) {
     company: p.company || '', regName: b.reg_name || p.company || '', siteAddress: b.reg_address || '',
     worker: p.candidate_name || '', role: p.role || '', startDate: p.start_date || '',
     hours: num(p.hours_per_week) || 37.5, payRate: num(p.pay_rate), otPayMult: num(p.ot_pay_mult) || st.ot_pay_mult,
+    holidayMode: p.holiday_mode === 'rolled' ? 'rolled' : 'accrued',
     holidayPct: p.holiday_pct === '' || p.holiday_pct == null ? st.holiday_pct : num(p.holiday_pct),
     guaranteeStart: p.guarantee_start || p.start_date || '', guaranteeWeeks: num(p.guarantee_weeks) || st.guarantee_weeks,
     plannedTransfer: p.planned_transfer_date || '', chargeRate: num(p.charge_rate), otChargeMult: num(p.ot_charge_mult) || st.ot_charge_mult,
@@ -52,7 +53,10 @@ function contractBlocks(v) {
         row('Paid', 'Through our payroll, in arrears, once a month on the last working day of the month, for the hours confirmed for weeks ending in that month'), row('Payslip', 'You will get a payslip for every payment')] },
       { p: ['We deduct income tax and National Insurance as the law requires. We will pay you for the hours you have worked whether or not the client has paid us. We may ask the client to confirm your hours each week, and we will not hold your pay back because of a delay on their side without good reason. If you think a payment is wrong, tell us and we will check it promptly.'] },
       { h: '4. Holiday' },
-      { p: [`You are entitled to 5.6 weeks paid holiday each year, which includes bank holidays, in proportion to the time you work. Holiday builds up at ${v.holidayPct}% of the hours you work. Your holiday pay is paid to you as a separate amount of ${v.holidayPct}% added to the pay for each week and shown on your payslip. Because it is paid as you go, you are not paid again when you take time off. Tell us and the client as early as you can before you want to take time off. Time off is agreed with the client.`] },
+      { p: v.holidayMode === 'rolled'
+        ? [`You are entitled to 5.6 weeks paid holiday each year, which includes bank holidays, in proportion to the time you work. Because your hours vary from week to week, your holiday pay is paid as you go: ${v.holidayPct}% of your pay for the hours you work is added to each week and shown separately on your payslip. Because it is paid as you go, you are not paid again when you take time off. Tell us and the client as early as you can before you want to take time off. Time off is agreed with the client.`]
+        : [`You are entitled to 5.6 weeks paid holiday each year, which includes bank holidays, in proportion to the time you work. Your holiday builds up as you work, at ${v.holidayPct}% of the hours you work (about ${(v.hours * v.holidayPct / 100).toFixed(1)} hours of holiday for a ${v.hours} hour week). We keep a record of your balance and will tell you what it is whenever you ask.`,
+          `When you take time off, you are paid for the holiday hours you take at your normal hourly rate, in the same way as for hours worked, and it is shown on your payslip. You can only take as much holiday as you have built up. Tell us and the client as early as you can before you want to take time off, and time off is agreed with the client. Holiday you have built up but not taken when this agreement ends, or when you move to the client's payroll, is paid to you in your final pay at your normal hourly rate. Holiday is not paid on top of your hourly rate while you are working.`] },
       { h: '5. Pension' },
       { p: ['You may be enrolled in a workplace pension under the auto-enrolment rules when you meet the age and earnings conditions. We will write to you if that applies.'] },
       { h: '6. Sickness and absence' },

@@ -141,28 +141,36 @@ const paidOn = i => String(i.paymentDate || i.date || '').slice(0, 10);
 /* ---------- Build 77.1: Perm Bridge workers in the same monthly batch ----------
    A week belongs to the month it ENDS in (Monday to Sunday), so a week that runs over a month end is paid in the later month.
    rows: approved or invoiced Bridge Timesheets, each with candidate_name, company, role, week_start and the kept pay figures.
-   Pay to the worker is basic + overtime + rolled up holiday pay. Employer NI is listed in full even when the Employment Allowance covers it. */
+   Pay to the worker is basic + overtime + holiday pay. Holiday pay is only for hours taken (accrued, the default), or rolled up into each week for the few on rolled up holiday, plus a payout of any untaken balance when they leave. Employer NI is listed in full even when the Employment Allowance covers it. */
 export function bridgeWeekMonth(weekStart) {
   if (!ISO.test(weekStart || '')) return '';
   const d = new Date(weekStart + 'T00:00:00Z'); d.setUTCDate(d.getUTCDate() + 6);
   return d.toISOString().slice(0, 7);
 }
-export function bridgePayroll(rows, month) {
+export function bridgePayroll(rows, month, payouts = []) {
   const mine = (rows || []).filter(r => r && r.status !== 'draft' && bridgeWeekMonth(r.week_start) === month && (!r.payroll_month || r.payroll_month === month));
   const by = new Map();
+  const get = (key, r) => { if (!by.has(key)) by.set(key, { name: r.candidate_name || r.name || '', company: r.company || '', role: r.role || '', weeks: [], payout: null }); return by.get(key); };
   mine.forEach(r => {
-    const key = r.placement_id || r.candidate_name;
-    if (!by.has(key)) by.set(key, { name: r.candidate_name || '', company: r.company || '', role: r.role || '', weeks: [] });
-    const paid = round2(num(r.gross) + num(r.holiday));
-    by.get(key).weeks.push({ id: r.id, weekStart: r.week_start, std: num(r.std_hours), ot: num(r.ot_hours), basic: round2(num(r.basic)), overtime: round2(num(r.overtime)), holiday: round2(num(r.holiday)), gross: paid, employerNi: round2(num(r.emp_ni)), pension: round2(num(r.pension)) });
+    // accrued holiday: holiday pay is only paid for hours taken. Weeks made before accrued holiday existed keep the rolled up pay they were made with.
+    const accrued = r.hol_mode === 'accrued';
+    const holiday = accrued ? round2(num(r.holiday_paid)) : round2(num(r.holiday));
+    const paid = round2(num(r.gross) + holiday);
+    get(r.placement_id || r.candidate_name, r).weeks.push({ id: r.id, weekStart: r.week_start, std: num(r.std_hours), ot: num(r.ot_hours), basic: round2(num(r.basic)), overtime: round2(num(r.overtime)), holiday, holidayHours: accrued ? num(r.hol_hours) : 0, mode: accrued ? 'accrued' : 'rolled', gross: paid, employerNi: round2(num(r.emp_ni)), pension: round2(num(r.pension)) });
+  });
+  const payoutIds = [];
+  (payouts || []).filter(x => x && num(x.pay) > 0 && ISO.test(x.date || '') && x.date.slice(0, 7) === month && (!x.payroll_month || x.payroll_month === month)).forEach(x => {
+    const w = get(x.id, x); w.payout = { hours: num(x.hours), pay: round2(num(x.pay)), date: x.date }; payoutIds.push(x.id);
   });
   const workers = [...by.values()].map(w => {
     w.weeks.sort((a, b) => a.weekStart.localeCompare(b.weekStart));
     const t = k => round2(w.weeks.reduce((a, x) => a + x[k], 0));
-    return { ...w, gross: t('gross'), holiday: t('holiday'), employerNi: t('employerNi'), pension: t('pension'), hours: t('std') + t('ot') };
+    const po = w.payout ? w.payout.pay : 0;
+    // holiday payout is holiday pay, so it counts in both holiday and gross. Employer NI on it is on the accountant's payroll run.
+    return { ...w, gross: round2(t('gross') + po), holiday: round2(t('holiday') + po), employerNi: t('employerNi'), pension: t('pension'), hours: t('std') + t('ot') };
   }).sort((a, b) => a.name.localeCompare(b.name));
   const tot = k => round2(workers.reduce((a, w) => a + w[k], 0));
-  return { workers, totals: { gross: tot('gross'), holiday: tot('holiday'), employerNi: tot('employerNi'), pension: tot('pension') }, ids: mine.map(r => r.id) };
+  return { workers, totals: { gross: tot('gross'), holiday: tot('holiday'), employerNi: tot('employerNi'), pension: tot('pension') }, ids: mine.map(r => r.id), payoutIds };
 }
 
 export function payrollPack({ month, payDate, employees, invoices, ledger, cutoffDay, niRates, today, bridge }) {
@@ -222,7 +230,7 @@ export function payrollPack({ month, payDate, employees, invoices, ledger, cutof
     month, monthName: monthName(month), payDate, cutoff, people, warnings,
     totals: { salary: tot('salary'), commission: tot('commission'), pension: round2(tot('pension') + bt.pension), employerNi: round2(tot('employerNi') + bt.employerNi), gross: round2(tot('gross') + bt.gross), employerCost: round2(tot('employerCost') + bt.gross + bt.employerNi + bt.pension) },
     invoices: people.flatMap(p => p.lines.map(l => l.invoice)),
-    bridge: bp ? { workers: bp.workers, totals: bt, ids: bp.ids } : null,
+    bridge: bp ? { workers: bp.workers, totals: bt, ids: bp.ids, payoutIds: bp.payoutIds || [] } : null,
   };
 }
 
@@ -302,8 +310,9 @@ export function payrollEmail(pack, signer) {
     lines.push('Temporary workers (Perm Bridge, paid weekly through Live 2 Help payroll, invoiced on to the client):');
     pack.bridge.workers.forEach(w => {
       lines.push(`${w.name}${w.role ? ' (' + w.role + ')' : ''}, placed with ${w.company}`);
-      w.weeks.forEach(x => lines.push(`- Week commencing ${ukDate(x.weekStart)}: ${x.std} standard hours${x.ot ? ' and ' + x.ot + ' overtime hours' : ''}, basic ${gbp(x.basic)}${x.overtime ? ', overtime ' + gbp(x.overtime) : ''}, holiday pay (rolled up) ${gbp(x.holiday)}, gross pay ${gbp(x.gross)}`));
-      lines.push(`- Total gross pay: ${gbp(w.gross)} (includes ${gbp(w.holiday)} rolled up holiday pay)`);
+      w.weeks.forEach(x => lines.push(`- Week commencing ${ukDate(x.weekStart)}: ${x.std} standard hours${x.ot ? ' and ' + x.ot + ' overtime hours' : ''}, basic ${gbp(x.basic)}${x.overtime ? ', overtime ' + gbp(x.overtime) : ''}${x.mode === 'accrued' ? (x.holidayHours ? ', holiday taken ' + x.holidayHours + ' hours paid ' + gbp(x.holiday) : '') : ', holiday pay (rolled up) ' + gbp(x.holiday)}, gross pay ${gbp(x.gross)}`));
+      if (w.payout) lines.push(`- Holiday payout on leaving (${w.payout.hours} untaken accrued hours, paid on ${ukDate(w.payout.date)}): ${gbp(w.payout.pay)}`);
+      lines.push(`- Total gross pay: ${gbp(w.gross)}${w.holiday ? ' (includes ' + gbp(w.holiday) + ' holiday pay)' : ''}`);
       lines.push(`- Employer National Insurance: ${gbp(w.employerNi)}`);
       if (w.pension) lines.push(`- Employer pension: ${gbp(w.pension)}`);
       lines.push('');

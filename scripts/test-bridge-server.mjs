@@ -185,6 +185,25 @@ try {
   ok((await call('PUT', '/api/bridge/placements/' + pl.id, 'dan', { charge_value: 30 })).status === 409, 'a transferred placement cannot be edited');
   ok(J(await call('GET', '/api/bridge/placements', 'dan')).data.find(x => x.id === pl.id).perm_fee.fee > 0, 'transferred placement shows the permanent fee');
 
+  // accrued holiday
+  {
+    const done = J(await call('GET', '/api/bridge/placements', 'dan')).data.find(x => x.id === pl.id);
+    ok(done.holiday && done.holiday.mode === 'accrued' && done.holiday.balance > 0, 'accrued is the default and a balance has built up ' + JSON.stringify(done.holiday));
+    ok(parseFloat(done.holiday_payout_hours) === done.holiday.balance && parseFloat(done.holiday_payout_pay) > 0, 'moving to permanent records a payout of the untaken balance');
+    r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Hol Test', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2027-01-04' });
+    const hp = J(r).data;
+    ok((await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: hp.id, week_start: '2027-01-04', std_hours: 30, hol_hours: 8 })).status === 400, 'holiday cannot be taken before it is accrued');
+    await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: hp.id, week_start: '2027-01-04', std_hours: 37.5 });
+    const w1 = J(await call('GET', '/api/bridge/timesheets', 'dan')).data.find(t => t.placement_id === hp.id);
+    ok(parseFloat(w1.hol_accrued_hours) > 4 && parseFloat(w1.holiday_paid) === 0 && w1.hol_mode === 'accrued', 'a normal week accrues hours and pays no holiday');
+    await call('POST', '/api/bridge/timesheets/' + w1.id + '/approve', 'dan', { approved_by: 'Shaun' });
+    r = await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: hp.id, week_start: '2027-01-11', std_hours: 33.5, hol_hours: 4 });
+    ok(r.status === 200 && parseFloat(J(r).data.hol_taken_pay) === 64 && parseFloat(J(r).data.cash_pay) === 33.5 * 16 + 64, 'holiday taken is paid at the normal rate ' + r.text.slice(0, 200));
+    ok(J(await call('GET', '/api/bridge/placements', 'dan')).data.find(x => x.id === hp.id).holiday.mode === 'accrued', 'balance shows on the placement');
+    r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Rolled Test', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 20, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2027-01-04', holiday_mode: 'rolled' });
+    ok(J(r).data.holiday_mode === 'rolled', 'rolled up can be chosen on purpose');
+  }
+
   // settings
   ok((await call('PUT', '/api/bridge/settings', 'dan', { terms_days: 14 })).status === 200 && J(await call('GET', '/api/bridge/settings')).settings.terms_days === 14, 'settings saved');
   ok((await call('PUT', '/api/bridge/settings', 'dan', { terms_days: 'abc' })).status === 400, 'bad setting refused');
