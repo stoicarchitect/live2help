@@ -261,7 +261,7 @@ function nextMonthName(period) { const [y, m] = period.split('-').map(Number); r
 export function weeklyFacts({ today, k, invoices, audit, roles, tasks, outboxPending, payrollBanner }) {
   const from = addDays(today, -7), to = addDays(today, 7);
   const paidLast = (invoices || []).filter(i => lc(i.status) === 'paid' && String(i.paymentDate || '').slice(0, 10) >= from && String(i.paymentDate || '').slice(0, 10) <= today);
-  const unpaid = (invoices || []).filter(i => lc(i.status) !== 'paid' && i.number);
+  const unpaid = (invoices || []).filter(i => !['paid', 'void'].includes(lc(i.status)) && i.number); // build 77: credited (void) invoices are not owed
   const dueDate = i => String(i.dueDate || '').slice(0, 10) || (i.date ? addDays(String(i.date).slice(0, 10), 14) : '');
   const dueWeek = unpaid.filter(i => dueDate(i) >= today && dueDate(i) <= to);
   const moves = stage => (audit || []).filter(a => a.action === 'stage_changed' && String(a.timestamp || '').slice(0, 10) >= from && lc((String(a.detail || '').match(/\sto\s+(.*)$/i) || [])[1]).replace(/\s+/g, '_') === stage).length;

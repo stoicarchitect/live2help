@@ -1,0 +1,116 @@
+// Build 77 server test: Perm Bridge routes. Run against a scratch Postgres:
+//   TEST_DATABASE_URL=postgres://postgres@127.0.0.1:5499/l2h node scripts/test-bridge-server.mjs
+// Google Sheets, Companies House and Microsoft Graph are not reachable here, so those routes are not exercised.
+import { spawn } from 'child_process';
+import assert from 'assert';
+import pg from 'pg';
+
+const dbUrl = process.env.TEST_DATABASE_URL;
+if (!dbUrl) { console.log('bridge server test skipped: set TEST_DATABASE_URL to a scratch database'); process.exit(0); }
+let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
+const pool = new pg.Pool({ connectionString: dbUrl });
+await pool.query('drop schema public cascade; create schema public');
+const srv = spawn('node', ['server.js'], { env: { ...process.env, NODE_ENV: 'test', PORT: '3995', ANTHROPIC_API_KEY: 'x', DATABASE_URL: dbUrl, PG_LIVE_GROUPS: 'system,clients,candidates,records,rolefinder,planning,other',
+  BREVO_SMTP_HOST: '127.0.0.1', BREVO_SMTP_PORT: '1', BREVO_SMTP_USER: 'x', BREVO_SMTP_PASS: 'x', BREVO_SENDER_EMAIL: 'sender@l2h.test', REMINDER_EMAIL_TO: 'dan@l2h.test', CRON_SECRET: 'secret', COMPANIES_HOUSE_API_KEY: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
+let log = ''; srv.stdout.on('data', x => { log += x; }); srv.stderr.on('data', x => { log += x; });
+const call = async (method, path, role = 'dan', body) => {
+  const r = await fetch('http://127.0.0.1:3995' + path, { method, headers: { 'X-User-Role': role, 'Content-Type': 'application/json' }, body: body && method !== 'GET' ? JSON.stringify(body) : undefined });
+  return { status: r.status, text: await r.text(), type: r.headers.get('content-type') || '' };
+};
+const J = r => JSON.parse(r.text);
+try {
+  for (let i = 0; i < 40; i++) { try { if ((await fetch('http://127.0.0.1:3995/api/health')).ok) break; } catch (e) { /* not up yet */ } await new Promise(r => setTimeout(r, 500)); }
+
+  // Daniel Brown only
+  for (const [m, p] of [['GET', '/api/bridge/summary'], ['GET', '/api/bridge/placements'], ['GET', '/api/bridge/invoices'], ['POST', '/api/bridge/placements'], ['GET', '/api/bridge/payfile'], ['PUT', '/api/bridge/settings']]) {
+    ok((await call(m, p, 'ella', {})).status === 403, `ella refused on ${m} ${p}`);
+  }
+  ok(J(await call('GET', '/api/bridge/summary')).active === 0, 'empty summary');
+
+  // Thomas at MSF: £16 an hour, charge £3 an hour on top of the full cost
+  let r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Thomas', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30' });
+  ok(r.status === 200, 'create placement ' + r.text.slice(0, 200));
+  const pl = J(r).data;
+  ok(Math.abs(parseFloat(pl.charge_rate) - 23.24) < 0.011, 'charge rate on cost is 23.24: ' + pl.charge_rate);
+  ok(pl.guarantee_start === '2026-11-30', 'guarantee defaults to first day on site');
+  ok((await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'X', company: 'MSF', pay_rate: 2, charge_mode: 'fixed_rate', charge_value: 20, start_date: '2026-11-30' })).status === 400, 'a pay rate of 2 is refused');
+  ok((await call('POST', '/api/bridge/preview', 'dan', { pay_rate: 16, charge_mode: 'fixed_rate', charge_value: 18 })).text.includes('below'), 'loss making rate is warned about');
+
+  // edit the rate: it recalculates
+  r = await call('PUT', '/api/bridge/placements/' + pl.id, 'dan', { charge_mode: 'fixed_rate', charge_value: 24 });
+  ok(r.status === 200 && parseFloat(J(r).data.charge_rate) === 24, 'fixed rate 24 saved');
+
+  // timesheets
+  r = await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-11-30', std_hours: 37.5, ot_hours: 0 });
+  ok(r.status === 200, 'timesheet added ' + r.text.slice(0, 200));
+  const ts = J(r).data;
+  ok(ts.status === 'draft' && parseFloat(ts.cost) > 700, 'draft week with cost ' + ts.cost);
+  ok((await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-11-30', std_hours: 37.5 })).status === 400, 'same week twice refused');
+  ok((await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-12-02', std_hours: 37.5 })).status === 400, 'not a Monday refused');
+  ok((await call('POST', '/api/bridge/timesheets/' + ts.id + '/invoice', 'dan', {})).status === 409, 'cannot invoice an unapproved week');
+  ok((await call('POST', '/api/bridge/timesheets/' + ts.id + '/approve', 'dan', {})).status === 400, 'approval needs who confirmed');
+  r = await call('POST', '/api/bridge/timesheets/' + ts.id + '/approve', 'dan', { approved_by: 'Shaun' });
+  ok(r.status === 200 && J(r).data.status === 'approved', 'approved');
+  ok((await call('DELETE', '/api/bridge/timesheets/' + ts.id, 'dan')).status === 409, 'an approved week cannot be deleted');
+
+  // invoices: numbering and double invoicing
+  r = await call('POST', '/api/bridge/timesheets/' + ts.id + '/invoice', 'dan', {});
+  ok(r.status === 200, 'invoice raised ' + r.text.slice(0, 200));
+  const inv = J(r).data;
+  ok(/^L2H-\d{4}-\d{3}$/.test(inv.number), 'number format ' + inv.number);
+  ok(inv.status === 'draft' && parseFloat(inv.total) === parseFloat(ts.net), 'invoice total matches week ' + inv.total);
+  ok((await call('POST', '/api/bridge/timesheets/' + ts.id + '/invoice', 'dan', {})).status === 409, 'second invoice for the same week refused');
+  ok(inv.due_date === '2026-' + inv.due_date.slice(5) && inv.terms_days === '7', 'seven day terms');
+  r = await call('GET', '/api/bridge/invoices/' + inv.number + '/pdf', 'dan');
+  ok(r.status === 200 && r.type.includes('pdf') && r.text.startsWith('%PDF'), 'invoice pdf ' + r.status);
+
+  // a second week gets the next number
+  await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-12-07', std_hours: 40, ot_hours: 2 });
+  const ts2 = J(await call('GET', '/api/bridge/timesheets', 'dan')).data.find(t => t.week_start === '2026-12-07');
+  await call('POST', '/api/bridge/timesheets/' + ts2.id + '/approve', 'dan', { approved_by: 'Shaun' });
+  r = await call('POST', '/api/bridge/invoices/generate', 'dan', {});
+  ok(J(r).data.length === 1 && J(r).data[0].number !== inv.number, 'generate raises the second invoice with a new number');
+
+  // pay file
+  r = await call('GET', '/api/bridge/payfile', 'dan');
+  ok(r.status === 200 && r.type.includes('csv') && r.text.includes('Thomas') && r.text.split('\r\n').length >= 3, 'pay file has both weeks');
+
+  // paid, then credit rules
+  r = await call('POST', '/api/bridge/invoices/' + inv.number + '/paid', 'dan', { date: '2026-12-08' });
+  ok(J(r).data.status === 'paid', 'marked paid');
+  ok((await call('POST', '/api/bridge/invoices/' + inv.number + '/credit', 'dan', { reason: 'x' })).status === 409, 'a paid invoice cannot be credited');
+  const inv2 = J(await call('GET', '/api/bridge/invoices', 'dan')).data.find(i => i.number !== inv.number && i.kind !== 'credit_note');
+  ok((await call('POST', '/api/bridge/invoices/' + inv2.number + '/credit', 'dan', {})).status === 400, 'credit needs a reason');
+  r = await call('POST', '/api/bridge/invoices/' + inv2.number + '/credit', 'dan', { reason: 'Hours were wrong', reissue: true });
+  ok(r.status === 200 && /^CN-L2H-\d{4}-001$/.test(J(r).data.number) && parseFloat(J(r).data.total) < 0, 'credit note ' + r.text.slice(0, 200));
+  ok((await call('POST', '/api/bridge/invoices/' + inv2.number + '/credit', 'dan', { reason: 'again' })).status === 409, 'cannot credit twice');
+  const after = J(await call('GET', '/api/bridge/invoices', 'dan')).data;
+  ok(after.find(i => i.number === inv2.number).status === 'void', 'credited invoice is void');
+  ok(J(await call('GET', '/api/bridge/summary', 'dan')).owed === 0, 'void and paid invoices are not owed');
+  const cnPdf = await call('GET', '/api/bridge/invoices/' + J(r).data.number + '/pdf', 'dan');
+  ok(cnPdf.status === 200 && cnPdf.text.startsWith('%PDF'), 'credit note pdf');
+  ok(J(await call('GET', '/api/bridge/timesheets', 'dan')).data.find(t => t.id === ts2.id).status === 'approved', 'reissue puts the week back to approved');
+  r = await call('POST', '/api/bridge/invoices/generate', 'dan', {});
+  ok(J(r).data.length === 1, 'the credited week can be invoiced again');
+
+  // move to permanent: needs everything invoiced, then the fee is suggested
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', {})).status === 400, 'transfer needs a start date');
+  await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-12-14', std_hours: 37.5 });
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', { perm_start_date: '2027-01-04' })).status === 409, 'transfer blocked while a week is open');
+  const t3 = J(await call('GET', '/api/bridge/timesheets', 'dan')).data.find(t => t.week_start === '2026-12-14');
+  await call('DELETE', '/api/bridge/timesheets/' + t3.id, 'dan');
+  r = await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', { perm_start_date: '2027-01-04' });
+  ok(r.status === 200 && J(r).perm && J(r).perm.fee > 0 && J(r).guarantee_end, 'transferred with a fee ' + r.text.slice(0, 200));
+  ok((await call('PUT', '/api/bridge/placements/' + pl.id, 'dan', { charge_value: 30 })).status === 409, 'a transferred placement cannot be edited');
+
+  // settings
+  ok((await call('PUT', '/api/bridge/settings', 'dan', { terms_days: 14 })).status === 200 && J(await call('GET', '/api/bridge/settings')).settings.terms_days === 14, 'settings saved');
+  ok((await call('PUT', '/api/bridge/settings', 'dan', { terms_days: 'abc' })).status === 400, 'bad setting refused');
+
+  if (/SyntaxError|ReferenceError|TypeError/.test(log)) { console.log(log.split('\n').filter(l => /Error/.test(l)).slice(0, 10).join('\n')); }
+  console.log(`test-bridge-server: ${n} checks passed`);
+} catch (e) {
+  console.error('FAIL', e.message);
+  console.error(log.split('\n').slice(-30).join('\n'));
+  process.exitCode = 1;
+} finally { srv.kill(); await pool.end(); }

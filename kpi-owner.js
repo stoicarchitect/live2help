@@ -192,7 +192,7 @@ export function spendOccurrences(entries, fromISO, toISO) {
 function prepare(input) {
   const now = input.now ? new Date(input.now) : new Date();
   const today = dayOf(now);
-  const invoices = (input.invoices || []).filter(i => i && i.number).map(i => ({
+  const invoices = (input.invoices || []).filter(i => i && i.number && lc(i.status) !== 'void').map(i => ({ // build 77: credited (void) invoices are left out
     ...i, amount: num(i.amount), commissionAmount: num(i.commissionAmount),
     d: parseDate(i.date), paid: lc(i.status) === 'paid',
   }));
