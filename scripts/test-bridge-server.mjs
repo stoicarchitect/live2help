@@ -162,6 +162,14 @@ try {
   ok(spdf2.status === 200 && spdf2.text.startsWith('%PDF'), 'starter checklist pdf for Dan');
   ok((await call('GET', '/api/bridge/starters/' + stid + '/p45', 'dan')).status === 404, 'no p45 on the checklist route');
   ok((await call('POST', '/api/bridge/starters/' + stid + '/email-accountant', 'dan', { to: 'bad' })).status === 400, 'accountant address checked');
+  r = await call('POST', '/api/bridge/starters/' + stid + '/email-accountant', 'dan', {});
+  ok(r.status === 400 && /Payroll/.test(r.text), 'with no accountant saved it says where to add one');
+  await call('POST', '/api/settings', 'dan', { id: 'fin:l2h-payroll-email', value: 'acc@example.com', updated_by: 'Dan' });
+  await call('POST', '/api/settings', 'dan', { id: 'fin:l2h-accountant-name', value: 'Sarah Jones', updated_by: 'Dan' });
+  r = await call('POST', '/api/bridge/starters/' + stid + '/email-accountant', 'dan', {});
+  ok(r.status === 200 && J(r).queued, 'the accountant email uses the saved Payroll details with no address asked for ' + r.text.slice(0, 120));
+  const qd = J(await call('GET', '/api/outbox', 'dan')); const aq = (qd.pending || []).find(x => x.kind === 'bridge_mail' && /acc@example.com/.test(JSON.stringify(x)));
+  ok(!!aq, 'it is waiting in Emails to review, addressed to the saved accountant');
   ok(J(await call('GET', '/api/bridge/starters?placement=' + pl.id, 'dan')).data[0].statement === 'A', 'statement A listed');
   ok((await call('POST', '/api/bridge/placements/' + pl.id + '/perm-invoice', 'dan', {})).status === 409, 'permanent invoice needs the move to permanent first');
   ok((await call('POST', '/api/bridge/placements/' + pl.id + '/perm-invoice', 'ella', {})).status === 403, 'ella cannot raise it');
@@ -172,13 +180,13 @@ try {
   r = await call('POST', '/api/bridge/placements/' + pl.id + '/starter', 'dan', { worker_email: 'thomas@example.com', send: true });
   ok(r.status === 200 && J(r).queued === true && !J(r).sent, 'starter email is queued, not sent ' + r.text.slice(0, 160));
   r = await call('GET', '/api/outbox', 'dan');
-  const ob = J(r).pending.find(o => o.kind === 'bridge_mail');
+  const ob = J(r).pending.find(o => o.kind === 'bridge_mail' && o.to === 'thomas@example.com');
   ok(ob && ob.to === 'thomas@example.com', 'it waits in Emails to review');
   r = await call('GET', '/api/outbox/' + ob.id, 'dan');
   ok(r.status === 200 && J(r).item.text.includes('/starter/?t=') && /starter details/i.test(J(r).item.subject), 'the review screen shows exactly what will go');
   ok((await call('POST', '/api/outbox/' + ob.id + '/send', 'dan', {})).status === 409, 'it cannot be sent without reviewing it');
   r = await call('POST', '/api/bridge/placements/' + pl.id + '/starter', 'dan', { worker_email: 'thomas@example.com', send: true });
-  ok(J(await call('GET', '/api/outbox', 'dan')).pending.filter(o => o.kind === 'bridge_mail').length === 1, 'asking again replaces the waiting copy');
+  ok(J(await call('GET', '/api/outbox', 'dan')).pending.filter(o => o.kind === 'bridge_mail' && o.to === 'thomas@example.com').length === 1, 'asking again replaces the waiting copy');
   r = await call('POST', '/api/bridge/invoices/' + J(await call('GET', '/api/bridge/invoices', 'dan')).data.find(i => i.kind !== 'credit_note' && i.status === 'draft').id + '/send', 'dan', { to: 'shaun@msf.test' });
   ok(r.status === 200 && J(r).queued === true, 'invoice email is queued ' + r.text.slice(0, 120));
   // move to permanent: needs everything invoiced, then the fee is suggested

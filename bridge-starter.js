@@ -113,10 +113,10 @@ export function accountantRows({ placement: p, rec: d, plans }) {
   ];
 }
 
-export function accountantEmail({ placement: p, rec: d, note, sender }) {
+export function accountantEmail({ placement: p, rec: d, note, sender, accountantName }) {
   const name = fullName(d), rows = accountantRows({ placement: p, rec: d });
   const text = [
-    'Hello,', '',
+    `Hello${accountantName ? ' ' + String(accountantName).trim().split(/\s+/)[0] : ''},`, '',
     `Please set up ${name} on our payroll as a new starter. They are working as ${p.role || 'a temporary worker'} at ${p.company || 'our client'} from ${dmy(d.start_date || p.start_date)}.`, '',
     `${name} will be paid for the hours they complete, as confirmed on the weekly timesheets from the client, at £${Number(p.pay_rate || 0).toFixed(2)} an hour. Basic hours are ${p.hours_per_week || 37.5} a week and any overtime is paid on top. The hours will come through in our monthly payroll figures. ${p.holiday_mode === 'rolled' ? 'Holiday is rolled up: ' + (p.holiday_pct || 12.07) + '% is added to each week and shown on the payslip.' : 'Holiday is accrued, not paid on top: it builds up as hours (' + (p.holiday_pct || 12.07) + '% of hours worked), is paid at the normal hourly rate for the hours they take, and any untaken balance is paid in their final pay when they leave or move to the client payroll. We will send the holiday hours taken, and any final payout, with the monthly figures.'}`, '',
     d.route === 'p45' ? 'Their P45 is attached. Their starter details are below.' : 'Their completed HMRC starter checklist is attached. The details are below.', '',
