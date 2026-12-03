@@ -15,7 +15,7 @@
 :root{--navy:#0B0B18;--gold:#C9A84C;--bg:#F5F3EE;--ink:#1F2130;--grey:#4A4D5C;--muted:#6B6F80;--rule:#E3E1DA;--ok-bg:#E6F4EC;--bad:#B4382B;--bad-bg:#FBE9E6;--warn-bg:#FBF0DC;--f-display:'Poppins',system-ui,sans-serif;--f-body:'DM Sans',system-ui,sans-serif}
 *{box-sizing:border-box}
 html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--f-body);-webkit-text-size-adjust:100%}
-button,input,select{font:inherit;color:inherit}
+button,input,select,textarea{font:inherit;color:inherit}
 .top{background:var(--navy);border-bottom:3px solid var(--gold);padding:18px 16px}
 .top-in{max-width:760px;margin:0 auto}.top img{height:44px;display:block}
 main{max-width:760px;margin:0 auto;padding:22px 16px 80px}
@@ -71,6 +71,7 @@ textarea.in{min-height:96px;resize:vertical}
       .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok){ var e = new Error(j.error || 'Something went wrong'); e.code = j.code; throw e; } return j; }); });
   }
   function day(iso){ if(!iso) return ''; var d = new Date(iso + 'T00:00:00Z'); return d.toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'}); }
+  function firstName(s){ return String(s || '').split(/\s+/)[0]; }
   function n(v){ var x = parseFloat(v); return isFinite(x) ? x : 0; }
   function fail(msg){ app.innerHTML = '<div class="center"><div class="big">This link is not working</div><p class="lead">' + esc(msg) + '</p><p>Please call us on 01902 945444 and we will sort it out.</p></div>'; }
   function load(){
@@ -78,15 +79,17 @@ textarea.in{min-height:96px;resize:vertical}
     call('').then(function(d){ D = d; render(); }).catch(function(e){ fail(e.message); });
   }
   function hoursTable(){
-    var rows = '<tr><td>Standard hours</td><td>' + n(D.std_hours) + '</td></tr>';
+    var rows = '<tr><td>Hours worked</td><td>' + n(D.std_hours) + '</td></tr>';
     if(n(D.ot_hours)) rows += '<tr><td>Overtime hours</td><td>' + n(D.ot_hours) + '</td></tr>';
+    if(n(D.ot_hours)) rows += '<tr><td>Total hours worked</td><td>' + (Math.round((n(D.std_hours) + n(D.ot_hours)) * 100) / 100) + '</td></tr>';
     if(n(D.hol_hours)) rows += '<tr><td>Holiday taken</td><td>' + n(D.hol_hours) + ' hours</td></tr>';
-    return '<table class="hrs">' + rows + '</table>';
+    return '<table class="hrs">' + rows + '</table><p class="hint" style="margin:6px 0 0">Hours worked do not include breaks, which are unpaid.</p>';
   }
   function done(status, note){
     var cl = D.who === 'client';
+    var actual = D.actual_std !== undefined && D.actual_std !== '' ? '<br><br>The hours you gave: ' + n(D.actual_std) + ' hours worked' + (n(D.actual_ot) ? ' and ' + n(D.actual_ot) + ' overtime' : '') + '.' : '';
     var msg = status === 'confirmed' ? (cl ? 'Thank you. The hours are confirmed and the invoice will follow.' : 'Thank you. Your hours are confirmed' + (D.pay_date ? ' and will be paid on ' + esc(day(D.pay_date)) : '') + '.')
-      : status === 'queried' ? 'Thank you. We have your query and will be in touch before anything is ' + (cl ? 'invoiced' : 'paid') + '.' + (note ? '<br><br>What you told us: "' + esc(note) + '"' : '')
+      : status === 'queried' ? 'Thank you. We have the hours you gave and will check them before anything is ' + (cl ? 'invoiced' : 'paid') + '.' + actual + (note ? '<br><br>What you told us: "' + esc(note) + '"' : '')
       : status === 'auto' ? 'These hours were taken as confirmed at the cut-off. If something is wrong, please call us on 01902 945444.'
       : 'This has been dealt with. If something is wrong, please call us on 01902 945444.';
     app.innerHTML = '<p class="eyebrow">Week ' + esc(D.week_label) + '</p><h1>' + esc(D.worker) + '</h1><div class="' + (status === 'queried' ? 'bad-box' : 'ok-box') + '">' + msg + '</div><p class="foot">Live 2 Help Recruitment Ltd</p>';
@@ -100,7 +103,9 @@ textarea.in{min-height:96px;resize:vertical}
       '<p class="lead">' + (first ? 'Hi ' + esc(first) + '. ' : '') + (cl ? esc(D.worker) + (D.role ? ' (' + esc(D.role) + ')' : '') + ' worked at ' + esc(D.company) + ' that week. ' : '') + 'If we have not heard from you by ' + esc(cut) + ', the hours are taken as confirmed' + (cl ? ' and invoiced.' : (D.pay_date ? ' and paid on ' + esc(day(D.pay_date)) + '.' : '.')) + '</p>' +
       '<div class="card"><h2>Hours</h2>' + hoursTable() + '</div>' +
       '<div class="card" id="yes"><h2>' + (cl ? 'Confirm' : 'They are right') + '</h2><label class="consent"><input type="checkbox" id="agree"> ' + (cl ? 'I confirm, for ' + esc(D.company) + ', that these are the hours worked.' : 'I confirm these are the hours I worked.') + '</label><div class="err" id="e1"></div><button class="btn" id="bYes">Confirm the hours</button></div>' +
-      '<div class="card"><h2>Something is wrong</h2><label class="f"><span>What should they be, and why?</span><textarea class="in" id="note" maxlength="600"></textarea></label><div class="err" id="e2"></div><button class="btn alt" id="bNo">Send a query</button></div>' +
+      '<div class="card"><h2>The hours are not right</h2><p class="hint" style="margin:0 0 12px">Enter the hours ' + (cl ? esc(firstName(D.worker)) + ' actually worked' : 'you actually worked') + ' that week, not including breaks.</p>' +
+      '<div class="row2"><label class="f"><span>Hours worked</span><input class="in" id="aStd" inputmode="decimal" placeholder="' + n(D.std_hours) + '"></label><label class="f"><span>Overtime hours</span><input class="in" id="aOt" inputmode="decimal" value="' + n(D.ot_hours) + '"></label></div>' +
+      '<label class="f"><span>Anything we should know (optional)</span><textarea class="in" id="note" maxlength="600" placeholder="For example: left early on Friday"></textarea></label><div class="err" id="e2"></div><button class="btn alt" id="bNo">Send the correct hours</button></div>' +
       '<p class="foot">Live 2 Help Recruitment Ltd. Questions? Call 01902 945444.</p>';
     $('bYes').onclick = function(){
       if(busy) return; $('e1').textContent = '';
@@ -110,10 +115,11 @@ textarea.in{min-height:96px;resize:vertical}
     };
     $('bNo').onclick = function(){
       if(busy) return; $('e2').textContent = '';
-      var note = $('note').value.trim();
-      if(!note){ $('e2').textContent = 'Please tell us what is wrong.'; return; }
+      var note = $('note').value.trim(), as = $('aStd').value.trim(), ao = $('aOt').value.trim() || '0';
+      if(as === '' || !isFinite(parseFloat(as)) || parseFloat(as) < 0 || parseFloat(as) > 80){ $('e2').textContent = 'Please enter the hours actually worked.'; return; }
+      if(!isFinite(parseFloat(ao)) || parseFloat(ao) < 0 || parseFloat(ao) > 40){ $('e2').textContent = 'Overtime hours must be between 0 and 40.'; return; }
       busy = true; $('bNo').disabled = true;
-      call('/query', {note: note}).then(function(){ done('queried', note); }).catch(function(e){ busy = false; $('bNo').disabled = false; if(e.code === 'DONE'){ load(); return; } $('e2').textContent = e.message; });
+      call('/query', {note: note, actual_std: parseFloat(as), actual_ot: parseFloat(ao)}).then(function(){ D.actual_std = as; D.actual_ot = ao; done('queried', note); }).catch(function(e){ busy = false; $('bNo').disabled = false; if(e.code === 'DONE'){ load(); return; } $('e2').textContent = e.message; });
     };
   }
   load();

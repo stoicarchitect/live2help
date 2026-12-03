@@ -211,12 +211,12 @@ export function payrollEmailWeek(run, { signer, accountantName } = {}) {
 // ---- the hours confirmation email (to the site manager and to the worker) ----
 export function confirmEmail({ who, name, worker, company, role, weekStart, std, ot, hol, link, deadlineHour, sender }) {
   const first = String(name || '').trim().split(/\s+/)[0] || '';
-  const hrs = [`Standard hours: ${num(std)}`, num(ot) ? `Overtime hours: ${num(ot)}` : '', num(hol) ? `Holiday taken: ${num(hol)} hours` : ''].filter(Boolean).join('\n');
+  const hrs = [`Hours worked: ${num(std)}${num(ot) ? '' : ' (not including breaks, which are unpaid)'}`, num(ot) ? `Overtime hours: ${num(ot)}` : '', num(ot) ? `Total: ${round2(num(std) + num(ot))} hours worked, not including breaks, which are unpaid` : '', num(hol) ? `Holiday taken: ${num(hol)} hours` : ''].filter(Boolean).join('\n');
   const tue = ukDate(confirmDeadlineDate(weekStart));
   const h = String(deadlineHour == null ? WEEK_DEFAULTS.auto_confirm_hour : deadlineHour).padStart(2, '0') + ':00';
   const text = who === 'client'
-    ? `Hi ${first || 'there'},\n\nPlease confirm the hours ${worker}${role ? ' (' + role + ')' : ''} worked at ${company} for the week ${weekLabel(weekStart)}:\n\n${hrs}\n\nConfirm or query them here, it takes a few seconds:\n${link}\n\nIf we have not heard from you by ${h} on ${tue}, the hours are taken as confirmed, as set out in the placement confirmation, and the invoice follows.\n\nKind regards,\n${sender}\nManaging Director, Live 2 Help Recruitment`
-    : `Hi ${first || 'there'},\n\nThese are the hours we have for you at ${company} for the week ${weekLabel(weekStart)}:\n\n${hrs}\n\nPlease check them and confirm, or tell us if anything is wrong:\n${link}\n\nIf we have not heard from you by ${h} on ${tue}, we will take them as right and they will be paid on ${ukDate(addDays(weekStart, 11))}.\n\nKind regards,\n${sender}\nManaging Director, Live 2 Help Recruitment`;
+    ? `Hi ${first || 'there'},\n\nPlease confirm the hours ${worker}${role ? ' (' + role + ')' : ''} worked at ${company} for the week ${weekLabel(weekStart)}:\n\n${hrs}\n\nConfirm them here, or if they are not right, enter the hours actually worked:\n${link}\n\nIf we have not heard from you by ${h} on ${tue}, the hours are taken as confirmed, as set out in the placement confirmation, and the invoice follows.\n\nKind regards,\n${sender}\nManaging Director, Live 2 Help Recruitment`
+    : `Hi ${first || 'there'},\n\nThese are the hours we have for you at ${company} for the week ${weekLabel(weekStart)}:\n\n${hrs}\n\nPlease check them and confirm, or if they are not right, enter the hours you actually worked:\n${link}\n\nIf we have not heard from you by ${h} on ${tue}, we will take them as right and they will be paid on ${ukDate(addDays(weekStart, 11))}.\n\nKind regards,\n${sender}\nManaging Director, Live 2 Help Recruitment`;
   return { subject: `${who === 'client' ? 'Please confirm hours' : 'Your hours'} - ${worker} - week ${weekLabel(weekStart)}`, text };
 }
 

@@ -179,7 +179,11 @@ try {
   const tk = J(await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pk.id, week_start: '2026-11-30', std_hours: 37.5 })).data;
   for (const o of (await pending()).filter(o => /Kim Query/.test(o.subject))) await sendOutbox(o.id);
   const ck = J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === tk.id);
-  ok((await pub('POST', '/api/bridge-hours/' + tokenOf(ck.find(c => c.who === 'client').link) + '/query', { note: 'He left at 2pm on Friday' })).status === 200, 'site manager queries Kim\'s hours');
+  const kc = tokenOf(ck.find(c => c.who === 'client').link);
+  ok((await pub('POST', '/api/bridge-hours/' + kc + '/query', { note: 'x' })).status === 400, 'a query needs the hours actually worked');
+  ok((await pub('POST', '/api/bridge-hours/' + kc + '/query', { actual_std: 37.5, actual_ot: 0 })).status === 400, 'the same hours are not a query');
+  ok((await pub('POST', '/api/bridge-hours/' + kc + '/query', { actual_std: 35, actual_ot: 0, note: 'He left at 2pm on Friday' })).status === 200, 'site manager gives the hours actually worked for Kim');
+  ok(J(await pub('GET', '/api/bridge-hours/' + kc)).actual_std === '35', 'the page shows the hours they gave');
   ok((await pub('POST', '/api/bridge-hours/' + tokenOf(ck.find(c => c.who === 'worker').link) + '/confirm', { agree: true })).status === 200, 'Kim confirms (runs the sweep)');
   await settle(2000);
   const tj2 = J(await call('GET', '/api/bridge/timesheets')).data.find(t => t.id === tj.id);
@@ -193,9 +197,11 @@ try {
   ok(kq0.warnings.some(w => w.level === 'red' && /Kim Query: hours queried by the site manager/.test(w.text)), 'payroll shows the query in red');
   const qc = ck.find(c => c.who === 'client');
   ok((await call('POST', '/api/bridge/confirmations/' + qc.id + '/resolve', 'dan', {})).status === 400, 'sorting a query needs a note');
-  ok((await call('POST', '/api/bridge/confirmations/' + qc.id + '/resolve', 'dan', { note: 'Agreed 35 hours with Shaun' })).status === 200, 'query sorted');
-  r = await call('POST', '/api/bridge/timesheets/' + tk.id + '/approve', 'dan', { approved_by: 'Shaun (phone)', std_hours: 35 });
-  ok(r.status === 200 && J(r).after.invoice, 'approved by hand with the agreed hours, invoice raised');
+  ok(J(await call('GET', '/api/bridge/confirmations')).data.find(c => c.id === qc.id).actual_std === '35', 'Dan sees the corrected hours');
+  ok((await call('POST', '/api/bridge/confirmations/' + qc.id + '/accept', 'ella', {})).status === 403, 'ella cannot accept hours');
+  r = await call('POST', '/api/bridge/confirmations/' + qc.id + '/accept', 'dan', {});
+  ok(r.status === 200 && J(r).after.invoice && J(r).data.std_hours === '35' && /hours corrected online to 35/.test(J(r).data.approved_by), 'Accept their hours approves with 35 hours and raises the invoice ' + r.text.slice(0, 300));
+  ok((await call('POST', '/api/bridge/confirmations/' + qc.id + '/accept', 'dan', {})).status === 409, 'cannot accept twice');
   ok(J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === tk.id).every(c => c.status !== 'pending'), 'nothing left pending after approval by hand');
 
   // the Today banner data comes with the payroll status
