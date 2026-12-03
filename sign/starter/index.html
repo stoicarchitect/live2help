@@ -77,6 +77,18 @@ label.f>span{display:block;margin-bottom:5px;font-weight:500;color:var(--ink)}
     call('').then(function(d){ D = d; render(); }).catch(function(e){ fail(e.message); });
   }
   function render(){
+    if(D.submitted && D.needs_bank && !D.preview){
+      app.innerHTML = '<span class="eyebrow">One more thing</span><h1>Your bank details</h1><p class="lead">Thank you for your starter details. We just need your bank details so we can pay you.</p>' + '<div class="card"><h2>Your bank details</h2><p class="hint" style="margin-top:0">This is where we will pay you. Please use an account in your own name. We only share these with our accountant to set up your pay.</p>' +
+        '<label class="f"><span>Name on the account</span><input class="in" name="bank_name" autocomplete="off" value="' + esc(D.bank_name || '') + '"></label>' +
+        '<div class="row2"><label class="f"><span>Sort code</span><input class="in" name="bank_sort" inputmode="numeric" autocomplete="off" placeholder="12-34-56" maxlength="8"></label><label class="f"><span>Account number</span><input class="in" name="bank_account" inputmode="numeric" autocomplete="off" placeholder="8 digits" maxlength="8"></label></div></div>' +
+      '<div class="card"><label class="consent"><input type="checkbox" id="agree"><span>I confirm these bank details are correct and are in my own name.</span></label><div class="err" id="err"></div><button class="btn" id="go">Send my bank details</button></div><div class="foot">Live 2 Help Recruitment Ltd<br><i>Anyone. Anywhere. Anytime.</i></div>';
+      $('go').onclick = function(){
+        var err = $('err'); err.textContent = ''; var btn = $('go'); btn.disabled = true; btn.textContent = 'Sending...';
+        call('/bank', {method: 'POST', body: {bank_name: val('bank_name'), bank_sort: val('bank_sort'), bank_account: val('bank_account'), agree: !!$('agree').checked}}).then(function(){ window.scrollTo(0, 0); load(); }).catch(function(e){
+          if(e.code === 'ALREADY_SENT'){ load(); return; } err.textContent = e.message; btn.disabled = false; btn.textContent = 'Send my bank details'; });
+      };
+      return;
+    }
     if(D.submitted){ app.innerHTML = '<div class="center"><div class="big">Thank you</div><p class="lead">We have your starter details. You do not need to do anything else.</p></div><div class="foot">Live 2 Help Recruitment Ltd<br><i>Anyone. Anywhere. Anytime.</i></div>'; return; }
     app.innerHTML = (D.preview ? '<div class="prev">Preview: nothing can be sent here.</div>' : '') +
       '<span class="eyebrow">Before your first pay</span><h1>Your starter details</h1><p class="lead">For your work as ' + esc(D.role) + ' at ' + esc(D.company) + '. These are the details we need to pay you and tax you correctly. It takes about five minutes.</p>' +
@@ -96,6 +108,9 @@ label.f>span{display:block;margin-bottom:5px;font-weight:500;color:var(--ink)}
         '<div id="q12" class="hide">' + yn('loan_q12', 'Does any of these apply to you?', 'You are still studying the course your loan is for. You finished or left your course after the start of this tax year (6 April). You have already repaid your loan in full. You pay the Student Loans Company by Direct Debit.') + '</div>' +
         '<div id="q13" class="hide"><p class="q">Which loan do you repay?</p><p class="hint">Choose one of Plan 1, 2, 4 or 5, and Postgraduate loan as well if it applies. England: Plan 5 if your course started on or after 1 August 2023, Plan 2 if between 1 September 2012 and 31 July 2023, Plan 1 if before. Wales: Plan 2 from 1 September 2012, otherwise Plan 1. Scotland: Plan 4. Northern Ireland: Plan 1. You can check at gov.uk/sign-in-to-manage-your-student-loan-balance.</p>' +
           D.plans.map(function(p){ return '<div class="choice" style="margin:0 0 8px"><label><input type="checkbox" name="plan" value="' + esc(p) + '"> ' + esc(p) + '</label></div>'; }).join('') + '</div></div>' +
+      '<div class="card"><h2>Your bank details</h2><p class="hint" style="margin-top:0">This is where we will pay you. Please use an account in your own name. We only share these with our accountant to set up your pay.</p>' +
+        '<label class="f"><span>Name on the account</span><input class="in" name="bank_name" autocomplete="off" value="' + esc(D.bank_name || '') + '"></label>' +
+        '<div class="row2"><label class="f"><span>Sort code</span><input class="in" name="bank_sort" inputmode="numeric" autocomplete="off" placeholder="12-34-56" maxlength="8"></label><label class="f"><span>Account number</span><input class="in" name="bank_account" inputmode="numeric" autocomplete="off" placeholder="8 digits" maxlength="8"></label></div></div>' +
       '<div class="card"><h2>Declaration</h2><label class="f"><span>Type your full name to sign</span><input class="in" name="declaration_name" autocomplete="name"></label>' +
         '<label class="consent"><input type="checkbox" id="agree"><span>' + esc(D.consent) + '</span></label><div class="err" id="err"></div><button class="btn" id="go"' + (D.preview ? ' disabled' : '') + '>Send my details</button></div>' +
       '<div class="foot">Live 2 Help Recruitment Ltd<br><i>Anyone. Anywhere. Anytime.</i></div>';
@@ -127,7 +142,7 @@ label.f>span{display:block;margin-bottom:5px;font-weight:500;color:var(--ink)}
     var err = $('err'); err.textContent = '';
     var route = radio('route'); if(!route){ err.textContent = 'Please say whether you have a P45'; window.scrollTo(0, 0); return; }
     var plans = Array.prototype.map.call(document.querySelectorAll('[name="plan"]:checked'), function(e){ return e.value; });
-    var b = { route: route, first_names: val('first_names'), last_name: val('last_name'), sex: radio('sex'), dob: val('dob'), addr1: val('addr1'), addr2: val('addr2'), addr3: val('addr3'), postcode: val('postcode'), country: val('country'), ni: val('ni'),
+    var b = { route: route, first_names: val('first_names'), last_name: val('last_name'), sex: radio('sex'), dob: val('dob'), addr1: val('addr1'), addr2: val('addr2'), addr3: val('addr3'), postcode: val('postcode'), country: val('country'), ni: val('ni'), bank_name: val('bank_name'), bank_sort: val('bank_sort'), bank_account: val('bank_account'),
       other_job: radio('other_job'), pension: radio('pension'), since_april: radio('since_april'), student_loan: radio('student_loan'), loan_q12: radio('loan_q12'), plans: plans, declaration_name: val('declaration_name'), agree: !!$('agree').checked };
     if(route === 'p45'){ if(!fileData){ err.textContent = 'Please choose a photo or PDF of your P45'; return; } b.file = fileData; b.file_name = fileName; }
     var btn = $('go'); btn.disabled = true; btn.textContent = 'Sending...';

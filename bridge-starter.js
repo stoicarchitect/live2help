@@ -60,6 +60,7 @@ export function cleanStarter(input, { hasFile } = {}) {
   if (!isoOk(d.dob)) errors.push('Enter your date of birth');
   else { const age = (Date.now() - new Date(d.dob + 'T00:00:00Z')) / 31557600000; if (age < 16 || age > 100) errors.push('Check your date of birth'); }
   if (d.address.length < 1 || !d.postcode) errors.push('Enter your home address and postcode');
+  { const bk = cleanBank(b); Object.assign(d, bk.data); errors.push(...bk.errors); }
   if (d.ni && !niValid(d.ni)) errors.push('That National Insurance number does not look right. Leave it blank if you do not know it');
   if (d.route === 'p45') { if (!hasFile) errors.push('Choose a photo or PDF of your P45'); }
   else {
@@ -86,6 +87,19 @@ export function fullName(d) { return `${d.first_names} ${d.last_name}`.trim(); }
 export const sameName = (a, b) => String(a || '').toLowerCase().replace(/[^a-z]/g, '') === String(b || '').toLowerCase().replace(/[^a-z]/g, '');
 const dmy = iso => { const m = String(iso || '').match(/^(\d{4})-(\d{2})-(\d{2})/); return m ? `${m[3]}/${m[2]}/${m[1]}` : ''; };
 
+// bank details: where the pay goes. Sort code is 6 digits, account number 8 (older accounts can be 6 or 7).
+export const sortPretty = s => { const n = String(s || '').replace(/\D/g, ''); return n.length === 6 ? `${n.slice(0, 2)}-${n.slice(2, 4)}-${n.slice(4)}` : n; };
+export function cleanBank(input) {
+  const b = input || {}, errors = [];
+  const d = { bank_name: clean(b.bank_name, 80), bank_sort: String(b.bank_sort || '').replace(/\D/g, ''), bank_account: String(b.bank_account || '').replace(/\D/g, '') };
+  if (!d.bank_name) errors.push('Enter the name on your bank account');
+  if (d.bank_sort.length !== 6) errors.push('Your sort code should be 6 digits, for example 12-34-56');
+  if (d.bank_account.length < 6 || d.bank_account.length > 8) errors.push('Your account number should be 8 digits');
+  return { errors, data: d };
+}
+export const hasBank = d => !!(d && d.bank_sort && d.bank_account);
+export const bankLast4 = d => (hasBank(d) ? d.bank_account.slice(-4) : '');
+
 // the facts the accountant needs, as plain rows
 export function accountantRows({ placement: p, rec: d, plans }) {
   return [
@@ -94,6 +108,7 @@ export function accountantRows({ placement: p, rec: d, plans }) {
     ['Hourly pay rate', p.pay_rate ? '£' + Number(p.pay_rate).toFixed(2) : ''], ['Basic hours a week', p.hours_per_week || ''],
     ['Pension', p.pension_on === 'Yes' ? 'Yes, in the pension scheme' : 'No'],
     d.route === 'p45' ? ['Tax details', 'P45 attached'] : ['Tax statement', STATEMENT_TEXT[d.statement]],
+    ['Bank account', hasBank(d) ? `${d.bank_name}, sort code ${sortPretty(d.bank_sort)}, account number ${d.bank_account}` : 'Not received yet. We will send it as soon as we have it.'],
     ['Student loan', d.student_loan !== 'yes' ? 'No' : d.loan_q12 === 'yes' ? 'Yes, but no deduction needed (still studying, left this tax year, repaid, or paying by Direct Debit)' : d.plans.join(' and ')],
   ];
 }
@@ -131,6 +146,7 @@ export function buildPdf({ PDFDocument, logo, placement: p, rec: d, record }) {
   sec('Employee personal details');
   line('1  Last name', d.last_name); line('2  First names', d.first_names); line('3  Sex', d.sex === 'male' ? 'Male' : 'Female'); line('4  Date of birth', dmy(d.dob));
   line('5  Home address', [...d.address, d.postcode, d.country].filter(Boolean).join('\n')); line('6  National Insurance number', d.ni ? niPretty(d.ni) : 'Not known'); line('7  Employment start date', dmy(d.start_date || p.start_date));
+  if (hasBank(d)) { sec('Payment details'); line('Name on account', d.bank_name); line('Sort code', sortPretty(d.bank_sort)); line('Account number', d.bank_account); }
   if (d.route === 'p45') { sec('Tax details'); line('P45', 'The employee has uploaded their P45. It is sent with this form.'); }
   else {
     sec('Employee statement');
