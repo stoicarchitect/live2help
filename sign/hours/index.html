@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0B0B18">
+<title>Confirm hours - Live 2 Help</title>
+<link rel="icon" href="/assets/logo.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#0B0B18;--gold:#C9A84C;--bg:#F5F3EE;--ink:#1F2130;--grey:#4A4D5C;--muted:#6B6F80;--rule:#E3E1DA;--ok-bg:#E6F4EC;--bad:#B4382B;--bad-bg:#FBE9E6;--warn-bg:#FBF0DC;--f-display:'Poppins',system-ui,sans-serif;--f-body:'DM Sans',system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--f-body);-webkit-text-size-adjust:100%}
+button,input,select{font:inherit;color:inherit}
+.top{background:var(--navy);border-bottom:3px solid var(--gold);padding:18px 16px}
+.top-in{max-width:760px;margin:0 auto}.top img{height:44px;display:block}
+main{max-width:760px;margin:0 auto;padding:22px 16px 80px}
+h1{font-family:var(--f-display);font-weight:600;font-size:clamp(22px,5vw,30px);line-height:1.2;margin:4px 0 6px;color:var(--navy)}
+.eyebrow{font-family:var(--f-display);font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
+.lead{color:var(--grey);margin:0 0 18px}
+.card{background:#fff;border:1px solid var(--rule);border-radius:14px;padding:20px;margin-bottom:16px}
+.card h2{font-family:var(--f-display);font-weight:600;font-size:18px;color:var(--navy);margin:0 0 12px;padding-bottom:6px;border-bottom:1.5px solid var(--gold)}
+label.f{display:block;font-size:14px;color:var(--grey);margin-bottom:12px}
+label.f>span{display:block;margin-bottom:5px;font-weight:500;color:var(--ink)}
+.hint{font-size:13px;color:var(--muted);margin:-6px 0 12px}
+.in{width:100%;border:1px solid #D6D3C9;border-radius:10px;padding:11px 12px;background:#fff;min-height:44px}
+.in:focus{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px rgba(201,168,76,.35)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:520px){.row2{grid-template-columns:1fr}}
+.dob{display:grid;grid-template-columns:70px 70px 100px;gap:8px}
+.choice{display:flex;flex-wrap:wrap;gap:10px;margin:2px 0 14px}
+.choice label{flex:1 1 140px;display:flex;align-items:center;gap:10px;border:1px solid #D6D3C9;border-radius:10px;padding:11px 12px;cursor:pointer;min-height:46px;background:#fff}
+.choice input{width:20px;height:20px;accent-color:var(--navy);flex:none}
+.choice label:has(input:checked){border-color:var(--navy);background:#FAF8F2;box-shadow:inset 0 0 0 1px var(--navy)}
+.q{font-weight:500;color:var(--ink);margin:0 0 6px}
+.err{color:var(--bad);background:var(--bad-bg);border-radius:10px;padding:10px 12px;font-size:14px;margin:0 0 12px}.err:empty{display:none}
+.consent{display:flex;gap:10px;align-items:flex-start;background:#FAF8F2;border-radius:10px;padding:12px;margin:6px 0 14px;font-size:14.5px;color:var(--grey);cursor:pointer}
+.consent input{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--navy)}
+.btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--gold);background:var(--gold);color:var(--navy);border-radius:10px;padding:12px 22px;font-weight:600;cursor:pointer;min-height:46px}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.center{text-align:center;padding:48px 8px}.center .big{font-family:var(--f-display);font-weight:600;color:var(--navy);font-size:22px;margin:12px 0 6px}
+.ok-box{background:var(--ok-bg);color:#1F5E3D;border-radius:12px;padding:16px}
+.prev{background:var(--warn-bg);color:#A86B12;border-radius:10px;padding:10px 14px;font-size:14px;margin-bottom:16px}
+.file{font-size:14px;color:var(--grey);margin-top:6px}
+.foot{color:var(--muted);font-size:13px;text-align:center;margin-top:30px}
+.spin{width:28px;height:28px;border:3px solid #E5E1D6;border-top-color:var(--gold);border-radius:50%;animation:sp .9s linear infinite;margin:0 auto}@keyframes sp{to{transform:rotate(360deg)}}
+.hide{display:none}
+.hrs{width:100%;border-collapse:collapse;margin:4px 0 6px}.hrs td{padding:10px 4px;border-bottom:1px solid var(--rule)}.hrs td:last-child{text-align:right;font-weight:600;color:var(--navy)}
+.btns{display:flex;gap:10px;flex-wrap:wrap}.btn.alt{background:#fff;color:var(--navy);border-color:#D6D3C9}
+textarea.in{min-height:96px;resize:vertical}
+.bad-box{background:var(--warn-bg);color:#7A4E0C;border-radius:12px;padding:16px}
+</style>
+</head>
+<body>
+<header class="top"><div class="top-in"><img src="/assets/logo3-transparent.png" alt="Live 2 Help Recruitment"></div></header>
+<main id="app"><div class="center"><div class="spin"></div></div></main>
+<script>
+(function(){
+  'use strict';
+  var API = 'https://api.live2helprecruitment.co.uk';
+  var qs = new URLSearchParams(location.search), T = qs.get('t') || '';
+  if(/^(localhost|127\.)/.test(location.hostname) && qs.get('api')) API = qs.get('api');
+  var app = document.getElementById('app'), D = null, busy = false;
+  function $(id){ return document.getElementById(id); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function call(path, body){
+    return fetch(API + '/api/bridge-hours/' + encodeURIComponent(T) + path, {method: body ? 'POST' : 'GET', headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', referrerPolicy: 'no-referrer'})
+      .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok){ var e = new Error(j.error || 'Something went wrong'); e.code = j.code; throw e; } return j; }); });
+  }
+  function day(iso){ if(!iso) return ''; var d = new Date(iso + 'T00:00:00Z'); return d.toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'}); }
+  function n(v){ var x = parseFloat(v); return isFinite(x) ? x : 0; }
+  function fail(msg){ app.innerHTML = '<div class="center"><div class="big">This link is not working</div><p class="lead">' + esc(msg) + '</p><p>Please call us on 01902 945444 and we will sort it out.</p></div>'; }
+  function load(){
+    if(!/^[a-f0-9]{48}$/.test(T)){ fail('The link is incomplete.'); return; }
+    call('').then(function(d){ D = d; render(); }).catch(function(e){ fail(e.message); });
+  }
+  function hoursTable(){
+    var rows = '<tr><td>Standard hours</td><td>' + n(D.std_hours) + '</td></tr>';
+    if(n(D.ot_hours)) rows += '<tr><td>Overtime hours</td><td>' + n(D.ot_hours) + '</td></tr>';
+    if(n(D.hol_hours)) rows += '<tr><td>Holiday taken</td><td>' + n(D.hol_hours) + ' hours</td></tr>';
+    return '<table class="hrs">' + rows + '</table>';
+  }
+  function done(status, note){
+    var cl = D.who === 'client';
+    var msg = status === 'confirmed' ? (cl ? 'Thank you. The hours are confirmed and the invoice will follow.' : 'Thank you. Your hours are confirmed' + (D.pay_date ? ' and will be paid on ' + esc(day(D.pay_date)) : '') + '.')
+      : status === 'queried' ? 'Thank you. We have your query and will be in touch before anything is ' + (cl ? 'invoiced' : 'paid') + '.' + (note ? '<br><br>What you told us: "' + esc(note) + '"' : '')
+      : status === 'auto' ? 'These hours were taken as confirmed at the cut-off. If something is wrong, please call us on 01902 945444.'
+      : 'This has been dealt with. If something is wrong, please call us on 01902 945444.';
+    app.innerHTML = '<p class="eyebrow">Week ' + esc(D.week_label) + '</p><h1>' + esc(D.worker) + '</h1><div class="' + (status === 'queried' ? 'bad-box' : 'ok-box') + '">' + msg + '</div><p class="foot">Live 2 Help Recruitment Ltd</p>';
+  }
+  function render(){
+    if(D.status !== 'pending'){ done(D.status, D.note); return; }
+    var cl = D.who === 'client', first = String(D.name || '').split(/\s+/)[0];
+    var cut = String(D.cutoff.hour).padStart(2, '0') + ':00 on ' + day(D.cutoff.date);
+    app.innerHTML = (D.preview ? '<div class="prev">Preview: nothing can be confirmed here.</div>' : '') +
+      '<p class="eyebrow">Week ' + esc(D.week_label) + '</p><h1>' + (cl ? 'Please confirm the hours for ' + esc(D.worker) : 'Your hours at ' + esc(D.company)) + '</h1>' +
+      '<p class="lead">' + (first ? 'Hi ' + esc(first) + '. ' : '') + (cl ? esc(D.worker) + (D.role ? ' (' + esc(D.role) + ')' : '') + ' worked at ' + esc(D.company) + ' that week. ' : '') + 'If we have not heard from you by ' + esc(cut) + ', the hours are taken as confirmed' + (cl ? ' and invoiced.' : (D.pay_date ? ' and paid on ' + esc(day(D.pay_date)) + '.' : '.')) + '</p>' +
+      '<div class="card"><h2>Hours</h2>' + hoursTable() + '</div>' +
+      '<div class="card" id="yes"><h2>' + (cl ? 'Confirm' : 'They are right') + '</h2><label class="consent"><input type="checkbox" id="agree"> ' + (cl ? 'I confirm, for ' + esc(D.company) + ', that these are the hours worked.' : 'I confirm these are the hours I worked.') + '</label><div class="err" id="e1"></div><button class="btn" id="bYes">Confirm the hours</button></div>' +
+      '<div class="card"><h2>Something is wrong</h2><label class="f"><span>What should they be, and why?</span><textarea class="in" id="note" maxlength="600"></textarea></label><div class="err" id="e2"></div><button class="btn alt" id="bNo">Send a query</button></div>' +
+      '<p class="foot">Live 2 Help Recruitment Ltd. Questions? Call 01902 945444.</p>';
+    $('bYes').onclick = function(){
+      if(busy) return; $('e1').textContent = '';
+      if(!$('agree').checked){ $('e1').textContent = 'Please tick the box to confirm.'; return; }
+      busy = true; $('bYes').disabled = true;
+      call('/confirm', {agree: true}).then(function(){ done('confirmed'); }).catch(function(e){ busy = false; $('bYes').disabled = false; if(e.code === 'DONE'){ load(); return; } $('e1').textContent = e.message; });
+    };
+    $('bNo').onclick = function(){
+      if(busy) return; $('e2').textContent = '';
+      var note = $('note').value.trim();
+      if(!note){ $('e2').textContent = 'Please tell us what is wrong.'; return; }
+      busy = true; $('bNo').disabled = true;
+      call('/query', {note: note}).then(function(){ done('queried', note); }).catch(function(e){ busy = false; $('bNo').disabled = false; if(e.code === 'DONE'){ load(); return; } $('e2').textContent = e.message; });
+    };
+  }
+  load();
+})();
+</script>
+</body>
+</html>

@@ -5,7 +5,7 @@
 // No em dashes anywhere in the documents.
 import crypto from 'crypto';
 
-export const DOC_VERSION = { contract: '1.0 (December 2026)', adf: '1.0 (December 2026)' };
+export const DOC_VERSION = { contract: '1.1 (December 2026)', adf: '1.1 (December 2026)' }; // 1.1: weekly pay on Fridays and weekly hours confirmation (build 78)
 export const DOC_TITLES = { contract: 'Temporary Worker Agreement', adf: 'Assignment Details and Confirmation of Placement' };
 export const CONSENT = {
   contract: 'I have read this agreement and I agree to it. I understand that it applies from the first day I started work on this assignment, and that the date I sign is shown in the signature record.',
@@ -30,13 +30,14 @@ export function docVars({ placement: p, billing, settings: st, fee, today }) {
     guaranteeStart: p.guarantee_start || p.start_date || '', guaranteeWeeks: num(p.guarantee_weeks) || st.guarantee_weeks,
     plannedTransfer: p.planned_transfer_date || '', chargeRate: num(p.charge_rate), otChargeMult: num(p.ot_charge_mult) || st.ot_charge_mult,
     termsDays: p.terms_days === '' || p.terms_days == null ? st.terms_days : num(p.terms_days), vatPct: p.vat_pct === '' || p.vat_pct == null ? st.vat_pct : num(p.vat_pct),
-    po: p.po_number || '', contactName: p.billing_name || '', contactEmail: p.billing_email || '', hoursName: p.hours_confirm_name || '', hoursEmail: p.hours_confirm_email || '',
+    po: p.po_number || '', contactName: p.billing_name || '', contactEmail: p.billing_email || '', hoursName: p.hours_confirm_name || '', hoursEmail: p.hours_confirm_email || '', cutoffHour: num(st.auto_confirm_hour) || 17,
     fee: fee || null, feeTermsDays: num(b.payment_terms_days) || 30, ref: String(p.id || '').toUpperCase(), prepared: today || '',
   };
 }
 
 const row = (k, v) => [k, v];
 function contractBlocks(v) {
+  const hh = String(v.cutoffHour || 17).padStart(2, '0') + ':00';
   const hrs = `${v.hours} hours a week, as set by ${v.company}'s rota`;
   return {
     title: DOC_TITLES.contract, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: DOC_VERSION.contract,
@@ -50,8 +51,8 @@ function contractBlocks(v) {
         row('Expected length', v.plannedTransfer ? `Until you move to the client's own payroll, planned for ${longDate(v.plannedTransfer)}, or until the assignment ends sooner under section 9` : 'Until the assignment ends under section 9'), row('Day to day direction', `The client tells you what work to do and how. We remain your employer.`)] },
       { h: '3. Pay' },
       { table: [row('Hourly rate', `${gbp(v.payRate)} an hour, before tax and National Insurance`), row('Overtime', `Hours worked beyond ${v.hours} in a week, when the client has agreed them in advance, are paid at ${v.otPayMult} times your hourly rate`),
-        row('Paid', 'Through our payroll, in arrears, once a month on the last working day of the month, for the hours confirmed for weeks ending in that month'), row('Payslip', 'You will get a payslip for every payment')] },
-      { p: ['We deduct income tax and National Insurance as the law requires. We will pay you for the hours you have worked whether or not the client has paid us. We may ask the client to confirm your hours each week, and we will not hold your pay back because of a delay on their side without good reason. If you think a payment is wrong, tell us and we will check it promptly.'] },
+        row('Paid', 'Weekly through our payroll, in arrears. Each week runs Monday to Sunday and is paid on the Friday after (the working day before if that Friday is a bank holiday)'), row('Payslip', 'You will get a payslip for every payment')] },
+      { p: [`We deduct income tax and National Insurance as the law requires. We will pay you for the hours you have worked whether or not the client has paid us. Each Monday we email you, and the client, the hours we have for the week before. Please check them and confirm, or tell us if anything is wrong, using the link in the email. If we have not heard from you by ${hh} on the Tuesday, we take the hours as right. We will not hold your pay back because of a delay on the client's side without good reason. If you think a payment is wrong, tell us and we will check it promptly.`] },
       { h: '4. Holiday' },
       { p: v.holidayMode === 'rolled'
         ? [`You are entitled to 5.6 weeks paid holiday each year, which includes bank holidays, in proportion to the time you work. Because your hours vary from week to week, your holiday pay is paid as you go: ${v.holidayPct}% of your pay for the hours you work is added to each week and shown separately on your payslip. Because it is paid as you go, you are not paid again when you take time off. Tell us and the client as early as you can before you want to take time off. Time off is agreed with the client.`]
@@ -84,6 +85,7 @@ function contractBlocks(v) {
 }
 
 function adfBlocks(v) {
+  const hh = String(v.cutoffHour || 17).padStart(2, '0') + ':00';
   const f = v.fee;
   return {
     title: DOC_TITLES.adf, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: DOC_VERSION.adf,
@@ -97,7 +99,8 @@ function adfBlocks(v) {
         row('VAT', v.vatPct > 0 ? `${v.vatPct}% is added to each invoice` : 'Not charged on these invoices unless the law changes'), row('Invoices', 'One invoice each week, for the hours confirmed for that week'),
         row('Payment terms', `${v.termsDays} days from the invoice date, by bank transfer to the account on the invoice`), row('Hours confirmed by', v.hoursName ? v.hoursName + (v.hoursEmail ? ', ' + v.hoursEmail : '') : 'The site manager, to be named by the client'), row('Invoices go to', v.contactName ? v.contactName + (v.contactEmail ? ', ' + v.contactEmail : '') : 'The client contact named on the invoice'), row('Purchase order', v.po || 'None required unless the client tells us')] },
       { h: '3. Weekly hours' },
-      { p: [`${v.hoursName ? v.hoursName + (v.hoursEmail ? ' (' + v.hoursEmail + ')' : '') : 'The site manager named by the client'} confirms the worker's hours each week by email, by midday on the following Monday. We invoice from those confirmed hours. If the client does not respond, we invoice the hours the worker reports and the client can query them within 7 days.`] },
+      { p: [`Each Monday we email ${v.hoursName ? v.hoursName + (v.hoursEmail ? ' (' + v.hoursEmail + ')' : '') : 'the site manager named by the client'} the hours for the week before (Monday to Sunday), with a link to confirm them or raise a query. We invoice from the confirmed hours.`,
+        `Hours that have not been confirmed or queried by ${hh} on the Tuesday after the week are taken as confirmed by the client, and we invoice them. If the client raises a query by then, we do not invoice that week until it is agreed. If the email reaches the client late, the client has at least 24 hours from receiving it to confirm or query.`] },
       { h: '4. Moving the worker onto the client payroll' },
       { p: [`The client intends to take the worker on as their own permanent employee${v.plannedTransfer ? ' from ' + longDate(v.plannedTransfer) : ''}. The client will tell us the start date in writing at least one week before it.`,
         f ? `On that date a placement fee of **${gbp(f.fee)}** is payable to us. It is ${f.rate < 1 ? Math.round(f.rate * 10000) / 100 : f.rate}% of an annual salary of ${gbp(f.salary)}, worked out from the hourly rate of ${gbp(v.payRate)} for ${v.hours} hours a week over 52 weeks. If the agreed salary is different, the fee is worked out on that salary using the same bands in the Terms of Engagement 2026. The fee is invoiced when the worker starts on the client payroll, and is due ${v.feeTermsDays} days after the invoice date.`

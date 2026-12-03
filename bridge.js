@@ -17,6 +17,8 @@ export const DEFAULTS = {
   guarantee_weeks: 12,
   default_margin: 3,           // GBP per hour on top of full cost, offered by default
   ni_covered: false,           // Employment Allowance covers employer NI, so it is not a cash cost
+  accountant_fee_run: 20,      // build 78: GBP the accountant charges per weekly payroll run, whoever is in it
+  auto_confirm_hour: 17,       // build 78: hours not confirmed or queried by this hour (London) on the Tuesday are taken as confirmed
 };
 
 export const CHARGE_MODES = {

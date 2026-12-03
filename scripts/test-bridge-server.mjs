@@ -54,9 +54,9 @@ try {
   ok((await call('DELETE', '/api/bridge/timesheets/' + ts.id, 'dan')).status === 409, 'an approved week cannot be deleted');
 
   // invoices: numbering and double invoicing
-  r = await call('POST', '/api/bridge/timesheets/' + ts.id + '/invoice', 'dan', {});
-  ok(r.status === 200, 'invoice raised ' + r.text.slice(0, 200));
-  const inv = J(r).data;
+  // build 78: approving a week raises its invoice straight away
+  ok(/^L2H-/.test(J(r).after.invoice || ''), 'approving raised the invoice ' + r.text.slice(0, 300));
+  const inv = J(await call('GET', '/api/bridge/invoices', 'dan')).data.find(i => i.number === J(r).after.invoice);
   ok(/^L2H-\d{4}-\d{3}$/.test(inv.number), 'number format ' + inv.number);
   ok(inv.status === 'draft' && parseFloat(inv.total) === parseFloat(ts.net), 'invoice total matches week ' + inv.total);
   ok((await call('POST', '/api/bridge/timesheets/' + ts.id + '/invoice', 'dan', {})).status === 409, 'second invoice for the same week refused');
@@ -67,9 +67,9 @@ try {
   // a second week gets the next number
   await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-12-07', std_hours: 40, ot_hours: 2 });
   const ts2 = J(await call('GET', '/api/bridge/timesheets', 'dan')).data.find(t => t.week_start === '2026-12-07');
-  await call('POST', '/api/bridge/timesheets/' + ts2.id + '/approve', 'dan', { approved_by: 'Shaun' });
-  r = await call('POST', '/api/bridge/invoices/generate', 'dan', {});
-  ok(J(r).data.length === 1 && J(r).data[0].number !== inv.number, 'generate raises the second invoice with a new number');
+  r = await call('POST', '/api/bridge/timesheets/' + ts2.id + '/approve', 'dan', { approved_by: 'Shaun' });
+  ok(J(r).after.invoice && J(r).after.invoice !== inv.number, 'the second week gets its own invoice number');
+  ok(J(await call('POST', '/api/bridge/invoices/generate', 'dan', {})).data.length === 0, 'nothing left to generate');
 
   // pay file
   r = await call('GET', '/api/bridge/payfile', 'dan');
@@ -130,7 +130,7 @@ try {
   const atok = J(r).data.link.split('t=')[1];
   await call('POST', '/api/bridge/documents/' + J(r).data.id + '/link', 'dan', {});
   r = await pub('GET', '/api/bridge-sign/' + atok);
-  ok(J(r).ask.title && !J(r).ask.address && J(r).html.includes('Pat Site') && J(r).html.includes('confirms the worker'), 'ADF asks for job title and names the site manager as hours confirmer');
+  ok(J(r).ask.title && !J(r).ask.address && J(r).html.includes('Pat Site') && J(r).html.includes('taken as confirmed by the client'), 'ADF asks for job title and names the site manager as hours confirmer');
   r = await pub('POST', '/api/bridge-sign/' + atok + '/sign', { method: 'typed', typed: 'Pat Site', agree: true, hash: J(r).hash, title: 'Site Manager' });
   ok(r.status === 200, 'ADF signed ' + r.text.slice(0, 160));
   ok(J(await call('GET', '/api/bridge/documents?placement=' + pl.id, 'dan')).data.length === 2, 'both documents listed');
