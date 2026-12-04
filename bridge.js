@@ -114,6 +114,8 @@ export function ratePreview(p, st = DEFAULTS) {
 // ---- one week: timesheet figures and the invoice that goes with them ----
 // holiday: accrued is the default (hours build up at holiday_pct of hours worked, and are paid when taken or at the end).
 // rolled up is only for irregular hours or part-year workers, and pays the percentage on every payslip.
+// build 78.2: how a bridge worker is paid. Weekly (default): the Perm Bridge Payroll tab, each Friday. Monthly: the monthly team payroll
+export const payFrequency = p => (p && p.pay_frequency === 'monthly' ? 'monthly' : 'weekly');
 export const holidayMode = p => (p && p.holiday_mode === 'rolled' ? 'rolled' : 'accrued');
 export function holPctOf(p, st = DEFAULTS) { return p.holiday_pct === '' || p.holiday_pct == null ? st.holiday_pct : num(p.holiday_pct, st.holiday_pct); }
 // hours accrued for the hours worked in a week (overtime hours count too)

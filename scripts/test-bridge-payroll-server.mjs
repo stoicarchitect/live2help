@@ -204,6 +204,16 @@ try {
   ok((await call('POST', '/api/bridge/confirmations/' + qc.id + '/accept', 'dan', {})).status === 409, 'cannot accept twice');
   ok(J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === tk.id).every(c => c.status !== 'pending'), 'nothing left pending after approval by hand');
 
+  // build 78.2: a monthly-paid worker is not in the weekly run
+  r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Mo Monthly', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30', pay_frequency: 'monthly',
+    worker_email: 'mo@worker.test', hours_confirm_name: 'Shaun Site', hours_confirm_email: 'shaun@msf.test', billing_email: 'accounts@msf.test' });
+  const pm = J(r).data;
+  ok(pm.pay_frequency === 'monthly', 'pay frequency saved as monthly');
+  ok(J(await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Wes Weekly', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30' })).data.pay_frequency === 'weekly', 'weekly by default');
+  const tm = J(await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pm.id, week_start: '2026-12-07', std_hours: 37.5, ask: false })).data;
+  ok(J(await call('POST', '/api/bridge/timesheets/' + tm.id + '/approve', 'dan', { approved_by: 'Shaun' })).after.invoice, 'monthly worker still invoiced weekly');
+  const wr = J(await call('GET', '/api/bridge/payroll?week=2026-12-07')).run;
+  ok(!wr.workers.some(x => x.name === 'Mo Monthly') && !wr.warnings.some(x => /Mo Monthly/.test(x.text)), 'monthly worker left out of the weekly run');
   // the Today banner data comes with the payroll status
   r = await call('GET', '/api/payroll/status');
   ok(r.status === 200 && Array.isArray(J(r).bridge), 'payroll status carries the Perm Bridge banner list ' + r.text.slice(0, 200));

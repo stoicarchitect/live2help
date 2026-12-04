@@ -31,6 +31,9 @@ ok(s.fileFromDataUrl('data:text/html;base64,PGI+') === null && s.fileFromDataUrl
 const p = { role: 'Polisher', company: 'MSF', start_date: '2026-11-30', pay_rate: '16', hours_per_week: '37.5', pension_on: 'No' };
 const em = s.accountantEmail({ placement: p, rec: s.cleanStarter(base).data, sender: 'Daniel Brown' });
 ok(/paid for the hours they complete/.test(em.text) && /Thomas James Smith/.test(em.subject) && /AB 12 34 56 C/.test(em.text) && /Statement A/.test(em.text) && !/—/.test(em.text), 'accountant email wording');
+ok(/WEEKLY payroll, separate from our monthly payroll/.test(em.text) && /New starter for weekly payroll/.test(em.subject), 'weekly pay is stated to the accountant');
+{ const mm = s.accountantEmail({ placement: { ...p, pay_frequency: 'monthly' }, rec: s.cleanStarter(base).data, sender: 'Daniel Brown' });
+  ok(/paid monthly, on the last working day/.test(mm.text) && !/WEEKLY/.test(mm.text) && /New starter for monthly payroll/.test(mm.subject), 'monthly pay is stated to the accountant'); }
 ok(/P45 is attached/.test(s.accountantEmail({ placement: p, rec: s.cleanStarter({ ...base, route: 'p45' }, { hasFile: true }).data }).text), 'p45 wording');
 const buf = await s.buildPdf({ PDFDocument, placement: p, rec: s.cleanStarter(base).data, record: { submitted_at: '2026-12-02T17:00:00Z', ip: '1.2.3.4' } });
 ok(buf.subarray(0, 4).toString() === '%PDF' && buf.length > 2000, 'checklist pdf builds');

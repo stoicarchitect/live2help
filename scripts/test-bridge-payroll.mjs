@@ -138,6 +138,16 @@ ok(/taken as confirmed, as set out in the placement confirmation/.test(ce.text),
 const we = w.confirmEmail({ who: 'worker', name: 'Thomas Polisher', worker: 'Thomas Polisher', company: 'MSF', weekStart: wk, std: 37.5, ot: 0, hol: 7.5, link: 'https://x/z', sender: 'Daniel Brown' });
 ok(/Holiday taken: 7.5 hours/.test(we.text) && /paid on Fri 11 Dec 2026/.test(we.text) && /Hours worked: 37.5 \(not including breaks, which are unpaid\)/.test(we.text), 'worker email lists hours without breaks, holiday and pay day');
 ok(!/—|–/.test(ce.text + we.text + ce.subject + we.subject), 'no em or en dashes in the confirmation emails');
+const wm = w.confirmEmail({ payFrequency: 'monthly', who: 'worker', name: 'Thomas Polisher', worker: 'Thomas Polisher', company: 'MSF', weekStart: wk, std: 37.5, ot: 0, hol: 0, link: 'https://x/z', sender: 'Daniel Brown' });
+ok(/paid in the monthly payroll on the last working day of the month/.test(wm.text) && !/Fri 11 Dec/.test(wm.text), 'monthly worker email says monthly pay');
+import('../bridge-docs.js').then(d => {
+  const base = { company: 'MSF', candidate_name: 'T', role: 'P', hours_per_week: 37.5, pay_rate: 16, charge_rate: 23 };
+  const st = { ot_pay_mult: 1.5, holiday_pct: 12.07, guarantee_weeks: 12, ot_charge_mult: 1.5, terms_days: 7, vat_pct: 0 };
+  const txt = f => JSON.stringify(d.buildDoc('contract', d.docVars({ placement: { ...base, pay_frequency: f }, settings: st, today: '2026-12-04' })));
+  assert.ok(/weekly in arrears \(each Friday\)/.test(txt('weekly')) && !/monthly in arrears/.test(txt('weekly')), 'weekly contract says weekly');
+  assert.ok(/monthly in arrears/.test(txt('monthly')) && /Monthly through our payroll/.test(txt('monthly')), 'monthly contract says monthly');
+  console.log('contract pay frequency wording: 2 checks passed');
+});
 const ps = w.payslipEmail({ name: 'Thomas Polisher', weekLabel: w.weekLabel(wk), payDate: '2026-12-11', sender: 'Daniel Brown' });
 ok(/^Hi Thomas,/.test(ps.text) && /Fri 11 Dec 2026/.test(ps.subject), 'payslip email');
 
