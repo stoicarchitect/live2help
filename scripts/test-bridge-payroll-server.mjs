@@ -214,6 +214,34 @@ try {
   ok(J(await call('POST', '/api/bridge/timesheets/' + tm.id + '/approve', 'dan', { approved_by: 'Shaun' })).after.invoice, 'monthly worker still invoiced weekly');
   const wr = J(await call('GET', '/api/bridge/payroll?week=2026-12-07')).run;
   ok(!wr.workers.some(x => x.name === 'Mo Monthly') && !wr.warnings.some(x => /Mo Monthly/.test(x.text)), 'monthly worker left out of the weekly run');
+  // build 78.3: edit a week before and after the confirmation emails go
+  const pe = J(await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Eddie Edit', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30',
+    worker_email: 'eddie@worker.test', hours_confirm_name: 'Shaun Site', hours_confirm_email: 'shaun@msf.test', billing_email: 'accounts@msf.test' })).data;
+  const te = J(await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pe.id, week_start: '2026-12-14', std_hours: 37.5 })).data;
+  let ce = J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === te.id);
+  ok(ce.length === 2 && ce.every(c => c.outbox_id), 'confirmations list which emails are waiting');
+  r = await call('PUT', '/api/bridge/timesheets/' + te.id, 'dan', { std_hours: 30, ot_hours: 1 });
+  ok(r.status === 200 && J(r).data.std_hours === '30' && !J(r).restarted, 'edited before sending: hours changed, nothing restarted ' + r.text.slice(0, 200));
+  const waitingE = (await pending()).filter(o => /Eddie Edit/.test(o.subject));
+  ok(waitingE.length === 2, 'still two emails waiting');
+  const v1 = J(await call('GET', '/api/outbox/' + waitingE[0].id));
+  ok(/Hours worked: 30/.test(v1.item.text) && /Overtime hours: 1/.test(v1.item.text), 'the waiting email shows the edited hours');
+  ok((await call('PUT', '/api/bridge/timesheets/' + te.id, 'dan', { std_hours: 500 })).status === 400, 'silly hours refused');
+  ok((await call('PUT', '/api/bridge/timesheets/' + te.id, 'ella', { std_hours: 20 })).status === 403, 'ella cannot edit');
+  for (const o of waitingE) await sendOutbox(o.id);
+  ce = J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === te.id);
+  const oldLink = ce.find(c => c.who === 'worker').link;
+  ok((await pub('POST', '/api/bridge-hours/' + tokenOf(oldLink) + '/confirm', { agree: true })).status === 200, 'worker confirms the old hours');
+  r = await call('PUT', '/api/bridge/timesheets/' + te.id, 'dan', { std_hours: 32, ot_hours: 0 });
+  ok(r.status === 200 && J(r).restarted && J(r).ask.queued.length === 2, 'edited after sending: confirmations start again with two fresh emails');
+  ce = J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === te.id);
+  ok(ce.every(c => c.status === 'pending' && !c.sent_at), 'everyone back to waiting');
+  ok((await pub('GET', '/api/bridge-hours/' + tokenOf(oldLink))).status === 404, 'the old link no longer works');
+  ok((await pending()).filter(o => /Eddie Edit/.test(o.subject)).length === 2, 'two fresh emails waiting (no leftovers)');
+  ok((await call('DELETE', '/api/bridge/timesheets/' + te.id, 'dan')).status === 200, 'week deleted');
+  ok((await pending()).filter(o => /Eddie Edit/.test(o.subject)).length === 0, 'its waiting emails are skipped');
+  ok(J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === te.id).length === 0, 'its confirmations are gone');
+  ok((await call('PUT', '/api/bridge/timesheets/' + ts.id, 'dan', { std_hours: 20 })).status === 409, 'an invoiced week cannot be edited');
   // the Today banner data comes with the payroll status
   r = await call('GET', '/api/payroll/status');
   ok(r.status === 200 && Array.isArray(J(r).bridge), 'payroll status carries the Perm Bridge banner list ' + r.text.slice(0, 200));
