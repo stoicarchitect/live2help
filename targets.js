@@ -8,6 +8,7 @@ export const SERVICE_LINES = [
   { key: 'partnership', label: 'Talent Partnership' },
   { key: 'suite', label: 'Talent Suite' },
   { key: 'youth', label: 'Funded Youth Hire' },
+  { key: 'bridge', label: 'Perm Bridge (temp to perm)' }, // build 78.4: weekly Perm Bridge invoices
 ];
 const LINE_KEYS = SERVICE_LINES.map(l => l.key);
 const DAY = 86400000;
@@ -33,7 +34,7 @@ export function salesByLine(input, fromD, toD) {
   const sales = [];
   (input.invoices || []).forEach(i => {
     const d = parseDate(i.date); if (!within(d, fromD, toD)) return;
-    sales.push({ line: cleanLine(tags[i.number]) || 'perm', amount: num(i.amount), kind: 'invoice', ref: i.number, company: i.company });
+    sales.push({ line: cleanLine(tags[i.number]) || cleanLine(i.serviceLine) || 'perm', amount: num(i.amount), kind: 'invoice', ref: i.number, company: i.company });
   });
   (input.otherSales || []).forEach(s => {
     const d = parseDate(s.date); if (!within(d, fromD, toD)) return;
@@ -51,7 +52,7 @@ export function historicalRatios(input, today) {
   const from = new Date(today.getTime() - 365 * DAY), to = new Date(today.getTime() + DAY);
   const invs = (input.invoices || []).filter(i => within(parseDate(i.date), from, to) && num(i.amount) > 0);
   const tags = input.serviceTags || {};
-  const perm = invs.filter(i => (cleanLine(tags[i.number]) || 'perm') === 'perm');
+  const perm = invs.filter(i => (cleanLine(tags[i.number]) || cleanLine(i.serviceLine) || 'perm') === 'perm');
   const placements = perm.length;
   const avgFeeSeen = placements ? perm.reduce((a, i) => a + num(i.amount), 0) / placements : 0;
   const act = (input.activity || []).filter(a => within(parseDate(a.timestamp), from, to));

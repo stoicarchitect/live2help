@@ -425,7 +425,10 @@ export function computeOwnerKpi(input) {
   const manualAd = num(input.fin && input.fin.manualAd);
   const adLogged = adIn(yS, today);
   const adTotal = adLogged + manualAd;
-  const profit = ytdRevenue - teamYtd - adTotal; // same sum as the old Business Health "profit"
+  // build 78.4: what the Perm Bridge weeks cost (pay, holiday, employer NI, pension) comes off, because their invoices are in revenue
+  const bridgeCostIn = (a, b) => sum((input.bridgeCosts || []).filter(c => within(parseDate(c.date), a, b)), c => num(c.amount));
+  const bridgeYtd = bridgeCostIn(yS, tomorrow);
+  const profit = ytdRevenue - teamYtd - adTotal - bridgeYtd; // the old Business Health "profit", less Perm Bridge worker cost
   const hiresYtd = filled(yS, tomorrow);
   // advertising by role: an entry for one role goes to that role, "all open roles" is split across the roles open that day
   const openOn = date => roles.filter(r => { const from = dateOnly(r.date_opened) || '0000-00-00'; const to = dateOnly(r.date_closed) || (['open', 'hold'].includes(lc(r.status)) ? '9999-12-31' : from); return from <= date && date <= to; });
@@ -462,8 +465,9 @@ export function computeOwnerKpi(input) {
     adSpendMonth: trend(adIn(mS, today), adIn(lmS, lastMonthEnd), 'down'),
     adSpendByRole: [...perRole.values()].map(g => ({ ...g, spend: round2(g.spend) })).sort((a, b) => b.spend - a.spend), adSpendGeneral: round2(generalSpend),
     hiresYtd, costPerHire: hiresYtd ? round2((teamYtd + adTotal) / hiresYtd) : null, adSpendPerHire: hiresYtd ? round2(adTotal / hiresYtd) : null,
+    bridgeWorkerCostYtd: round2(bridgeYtd),
     profitYtd: round2(profit), marginPct: ytdRevenue > 0 ? round1((profit / ytdRevenue) * 100) : null,
-    marginNote: 'Revenue invoiced this year less salary, employer pension, commission and advertising. Other overheads and tax are not taken off.',
+    marginNote: 'Revenue invoiced this year less salary, employer pension, commission, advertising and the cost of Perm Bridge workers. Other overheads and tax are not taken off.',
     recurring: { payroll: round2(monthlyPayroll), advertising: recurringAds, overheads: round2(overheads), totalPerMonth: round2(recurringTotal) },
     bank: { connected: false, note: 'Connect bank in build 63' },
   };

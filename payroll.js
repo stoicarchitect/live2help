@@ -190,7 +190,7 @@ export function payrollPack({ month, payDate, employees, invoices, ledger, cutof
     const monthly = num(e.salary) / 12;
     const salary = round2(activeDays >= days ? monthly : monthly * activeDays / days);
     const rate = num(e.commissionPct);
-    const mine = (invoices || []).filter(i => i && i.number && num(i.commissionAmount) > 0 && empMatches(e, i.consultant));
+    const mine = (invoices || []).filter(i => i && i.number && num(i.commissionAmount) > 0 && lc(i.status) !== 'void' && empMatches(e, i.consultant)); // build 78.4: a credited invoice earns no commission
     const unpaidCommission = mine.filter(i => lc(i.status) === 'paid' && !i.commissionPaidDate && !counted.has(String(i.number)));
     const lines = unpaidCommission.filter(i => paidOn(i) && paidOn(i) <= cutoff).map(i => {
       const amount = round2(num(i.commissionAmount));
