@@ -3683,7 +3683,7 @@ app.get('/api/invoices', async (req, res) => {
           const orig = isCn ? (fee.get(b.credits_number) || bAll.find(x => x.id === b.credits_number)) : null;
           invoices.push({ ...bridgeAsInvoice(b), source: 'bridge', kind: isCn ? 'credit_note' : 'invoice', bridgeStatus: b.status, amount: isCn ? -Math.abs(parseFloat(b.total) || 0) : (parseFloat(b.total) || 0),
             net: parseFloat(b.net) || 0, creditsNumber: b.credits_number || '', creditsKind: orig ? (orig.kind ? 'bridge' : 'fee') : '', reason: b.reason || '', sentAt: b.sent_at || '', sentTo: b.sent_to || '',
-            outboxId: b.outbox_id, defaultTo: b.default_to || '', toSource: b.to_source || '', creditedBy: b.credited_by || '', creditedAt: b.credited_at || '', creditReason: b.credit_reason || '', placementId: b.placement_id || '' });
+            outboxId: b.outbox_id, payUrl: b.pay_url || '', defaultTo: b.default_to || '', toSource: b.to_source || '', creditedBy: b.credited_by || '', creditedAt: b.credited_at || '', creditReason: b.credit_reason || '', placementId: b.placement_id || '' });
         });
         invoices.sort((a, b) => String(a.date).localeCompare(String(b.date)) || String(a.number).localeCompare(String(b.number)));
       }
@@ -4173,7 +4173,7 @@ function invPayPage(inv, opts = {}) {
     ${note}
     <p class="eyebrow">INVOICE ${flEsc(inv.number)}</p>
     <h1>${flEsc(inv.company)}</h1>
-    <p class="sub">Permanent placement fee${inv.candidateName ? ' - ' + flEsc(inv.candidateName) : ''}${inv.role ? ', ' + flEsc(inv.role) : ''}</p>
+    <p class="sub">${inv.bridge ? `Temporary worker supply${inv.candidateName ? ' - ' + flEsc(inv.candidateName) : ''}${inv.role ? ', ' + flEsc(inv.role) : ''}${inv.weekStart ? ', week commencing ' + flEsc(formatDateUK(inv.weekStart)) : ''}` : `Permanent placement fee${inv.candidateName ? ' - ' + flEsc(inv.candidateName) : ''}${inv.role ? ', ' + flEsc(inv.role) : ''}`}</p>
     <div class="amount">${amount}</div>
     <table>
       <tr><td>Invoice date</td><td>${flEsc(formatDateUK(inv.date))}</td></tr>
@@ -4202,11 +4202,31 @@ async function invPayLookup(req, res) {
   }
   const found = await findInvoice(number);
   if (!found) {
+    // build 79.2: a weekly Perm Bridge invoice
+    const b = await bridgePayFind(number);
+    if (b && b.status === 'void') { res.status(410).send(invPaySimplePage('Invoice cancelled', `Invoice ${number} has been cancelled by a credit note, so nothing is due on it.`)); return null; }
+    if (b) return { bridge: b, inv: bridgePayInv(b) };
     res.status(404).send(invPaySimplePage('Invoice not found', 'We could not find this invoice.'));
     return null;
   }
+  if (lc(found.inv.status) === 'void') { res.status(410).send(invPaySimplePage('Invoice cancelled', `Invoice ${number} has been cancelled by a credit note, so nothing is due on it.`)); return null; }
   found.inv = (await withLateCharges([found.inv]))[0]; // build 49.6: the amount due includes any late payment charge
   return found;
+}
+// build 79.2: weekly Perm Bridge invoices take Pay by Bank too, through the same page, checkout and webhook
+async function bridgePayFind(number) {
+  try { return (await bridgeInvoicesTable.list()).find(i => i.id === number && i.kind !== 'credit_note') || null; } catch (e) { return null; }
+}
+function bridgePayInv(r) {
+  const total = Math.round((parseFloat(r.total) || 0) * 100) / 100;
+  return { number: r.id, company: r.company || '', candidateName: r.candidate_name || '', role: r.role || '', date: r.date || '', dueDate: r.due_date || '', amount: total, amountDue: total,
+    status: r.status === 'paid' ? 'paid' : r.status === 'void' ? 'void' : 'sent', paymentDate: r.paid_at || '', paymentMethod: r.payment_method || '', stripePaymentIntent: r.stripe_payment || '',
+    bridge: true, weekStart: r.week_start || '' };
+}
+function bridgePayUrlFor(r) {
+  if (!r || r.kind === 'credit_note' || r.status === 'void' || r.status === 'paid') return '';
+  const inv = bridgePayInv(r);
+  return invoicePayByBankEligible(inv) ? invoicePayUrl(inv) : '';
 }
 
 app.get('/pay/invoice/:number', async (req, res) => {
@@ -4245,12 +4265,13 @@ app.get('/pay/invoice/:number/go', async (req, res) => {
       'line_items[0][quantity]': '1',
       'line_items[0][price_data][currency]': 'gbp',
       'line_items[0][price_data][unit_amount]': String(Math.round(Number(inv.amountDue || inv.amount) * 100)),
-      'line_items[0][price_data][product_data][name]': `Invoice ${inv.number} - permanent placement fee`,
+      'line_items[0][price_data][product_data][name]': `Invoice ${inv.number} - ${inv.bridge ? 'temporary worker supply' : 'permanent placement fee'}`,
       'line_items[0][price_data][product_data][description]': `${inv.company}${inv.candidateName ? ': ' + inv.candidateName : ''}${inv.role ? ', ' + inv.role : ''}`.slice(0, 300),
       client_reference_id: inv.number,
       'metadata[type]': 'client_invoice',
       'metadata[invoice_number]': inv.number,
       'metadata[company]': String(inv.company || '').slice(0, 100),
+      'metadata[source]': inv.bridge ? 'perm_bridge' : 'placement_fee',
       'payment_intent_data[metadata][type]': 'client_invoice',
       'payment_intent_data[metadata][invoice_number]': inv.number,
       'payment_intent_data[description]': `Invoice ${inv.number} - ${inv.company}`.slice(0, 200),
@@ -4298,6 +4319,28 @@ async function invMarkPaidFromStripe(session) {
     const pi = typeof session.payment_intent === 'string' ? session.payment_intent : ((session.payment_intent || {}).id || '');
     const paidGbp = (Number(session.amount_total) || 0) / 100;
     const found = await findInvoice(number);
+    const bRec = found ? null : await bridgePayFind(number);
+    if (bRec) {
+      // build 79.2: a weekly Perm Bridge invoice
+      invOpenSessions.delete(number);
+      if (bRec.status === 'paid') {
+        if (pi && bRec.stripe_payment !== pi) await mailDan(`Check invoice ${number}: paid twice?`, `Perm Bridge invoice ${number} (${bRec.company}) was already marked paid${bRec.payment_method ? ' by ' + bRec.payment_method.replace(/_/g, ' ') : ''}, and Stripe has just received a further ${formatCurrency(paidGbp)} by Pay by Bank (payment ${pi}). If both are real, refund one in Stripe.`);
+        return;
+      }
+      if (bRec.status === 'void') {
+        await mailDan(`Check invoice ${number}: paid after it was credited`, `Stripe received ${formatCurrency(paidGbp)} by Pay by Bank for Perm Bridge invoice ${number} (${bRec.company}), but that invoice was cancelled by a credit note. It has been left as credited. Refund the client in Stripe (payment ${pi}) or keep it against a replacement invoice.`);
+        auditLog('stripe', 'invoice_paid_after_credit', 'bridge_invoice', number, `${formatCurrency(paidGbp)} ${pi}`);
+        return;
+      }
+      await bridgeInvoicesTable.upsert({ ...bRec, status: 'paid', paid_at: todayISO(), payment_method: 'pay_by_bank', stripe_payment: pi });
+      const due = Math.round((parseFloat(bRec.total) || 0) * 100) / 100;
+      const short = Math.abs(paidGbp - due) > 0.01 ? `\n\nNote: Stripe received ${formatCurrency(paidGbp)} but the invoice is for ${formatCurrency(due)}.` : '';
+      const fee = Math.min(5, Math.round((paidGbp * 0.005 + 0.2) * 100) / 100);
+      mailDan(`Invoice ${number} paid: ${formatCurrency(paidGbp)} from ${bRec.company}`,
+        `${bRec.company} paid Perm Bridge invoice ${number} (${bRec.candidate_name}, week commencing ${formatDateUK(bRec.week_start)}) by Pay by Bank.\n\nAmount: ${formatCurrency(paidGbp)}\nStripe fee: about ${formatCurrency(fee)}\nStripe payment: ${pi}\n\nThe invoice is now marked Paid in Perm Bridge and on the Invoices tab. Stripe pays the money out to your bank on its normal payout schedule.${short}\n\nLive 2 Help dashboard`).catch(() => {});
+      auditLog('stripe', 'invoice_paid_pay_by_bank', 'bridge_invoice', number, `${bRec.company} ${formatCurrency(paidGbp)} ${pi}`);
+      return;
+    }
     if (!found) {
       await mailDan(`Pay by Bank: payment for unknown invoice ${number}`, `Stripe received ${formatCurrency(paidGbp)} for invoice ${number}, but it is not in the Invoices sheet (it may have been deleted). Check Stripe payment ${pi}.`);
       return;
@@ -4333,7 +4376,15 @@ async function invRefundFromStripe(pi) {
   if (!pi) return false;
   const rows = await readInvoiceRows();
   const i = rows.findIndex(r => r && r[0] && r[16] === pi);
-  if (i === -1) return false;
+  if (i === -1) {
+    // build 79.2: a Perm Bridge invoice refunded in Stripe goes back to unpaid and Dan is told
+    const b = (await bridgeInvoicesTable.list().catch(() => [])).find(r => r.stripe_payment === pi);
+    if (!b) return false;
+    await bridgeInvoicesTable.upsert({ ...b, status: b.sent_at ? 'sent' : 'draft', paid_at: '', payment_method: '', refunded_at: new Date().toISOString() });
+    mailDan(`Invoice ${b.id} refunded`, `The Pay by Bank payment for Perm Bridge invoice ${b.id} (${b.company}) was refunded in Stripe, so the invoice is back to unpaid. Credit it in Perm Bridge if the client is no longer due to pay.`).catch(() => {});
+    auditLog('stripe', 'invoice_refunded', 'bridge_invoice', b.id, pi);
+    return true;
+  }
   const updated = [...rows[i]];
   while (updated.length < 17) updated.push('');
   updated[9] = 'refunded';
@@ -18025,7 +18076,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '7 Dec 2026 - build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))))';
+const SERVER_BUILD = '7 Dec 2026 - build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -25972,7 +26023,8 @@ const bridgeTimesheetsTable = makeSimpleTable({
 const bridgeInvoicesTable = makeSimpleTable({
   tab: 'Bridge Invoices',
   header: ['id', 'kind', 'placement_id', 'timesheet_id', 'company', 'candidate_name', 'role', 'week_start', 'date', 'due_date', 'terms_days', 'std_hours', 'ot_hours', 'charge_rate', 'ot_charge_mult',
-    'net', 'vat_pct', 'vat', 'total', 'status', 'credits_number', 'reason', 'description', 'sent_at', 'sent_to', 'paid_at', 'payment_method', 'created_by', 'created_at'],
+    'net', 'vat_pct', 'vat', 'total', 'status', 'credits_number', 'reason', 'description', 'sent_at', 'sent_to', 'paid_at', 'payment_method', 'created_by', 'created_at',
+    'stripe_payment', 'refunded_at'], // build 79.2: Pay by Bank
   path: null,
   label: 'Bridge invoice',
 });
@@ -26048,6 +26100,7 @@ async function bridgeInvoicesOut(rows) {
     if (cn) { x.credited_by = cn.id; x.credited_at = cn.date; x.credit_reason = cn.reason || ''; }
     x.outbox_id = bridgeWaitingInvoiceMail(outbox, r.id);
     x.sent = !!r.sent_at;
+    x.pay_url = bridgePayUrlFor(r); // build 79.2
     if (r.status !== 'void' && r.status !== 'paid') { const d = await bridgeRecipientFor(r, { all: rows, placements, mailLog, billing }); x.default_to = d.to; x.default_cc = d.cc; x.to_source = d.source; }
     out.push(x);
   }
@@ -26534,6 +26587,17 @@ async function bridgePdfBuffer(rec) {
     [['Account Name:', 'Live 2 Help Recruitment Ltd'], ['Account Number:', '12847344'], ['Sort Code:', '60-83-71'], ['Reference:', rec.id]].forEach(([l, v]) => {
       doc.font('Helvetica').fontSize(9).fillColor(GREY).text(l, 130, dy); doc.font('Helvetica-Bold').fontSize(9).fillColor(DARK).text(v, 260, dy); dy += 16;
     });
+    // build 79.2: Pay by Bank, the same as the placement fee invoices
+    const payUrl = bridgePayUrlFor(rec);
+    if (payUrl) {
+      const payY = dy + 18;
+      doc.font('Helvetica-Bold').fontSize(9).fillColor(GOLD).text('OR PAY ONLINE BY BANK', 50, payY);
+      doc.font('Helvetica').fontSize(9).fillColor(GREY).text('Approve the payment in your banking app in a few taps. Secure, instant, no card needed.', 50, payY + 16, { width: 300 });
+      doc.roundedRect(370, payY + 4, 175, 30, 4).fill(DARK);
+      doc.font('Helvetica-Bold').fontSize(10).fillColor(GOLD).text('Pay by Bank', 370, payY + 14, { width: 175, align: 'center' });
+      doc.link(370, payY + 4, 175, 30, payUrl);
+      doc.font('Helvetica').fontSize(7).fillColor(LIGHT_GREY).text(payUrl, 50, payY + 44, { width: 495, link: payUrl });
+    }
   }
   doc.moveTo(50, 760).lineTo(545, 760).strokeColor(BORDER).lineWidth(1).stroke();
   doc.font('Helvetica-Oblique').fontSize(8).fillColor(LIGHT_GREY).text('Live 2 Help Recruitment Ltd  •  Anyone · Anywhere · Anytime', 50, 772, { align: 'center', width: 495 });
@@ -26743,7 +26807,7 @@ async function bridgeMailPlan(pl) {
     const subject = isCn ? `Credit note ${rec.id} for invoice ${rec.credits_number}` : `Invoice ${rec.id} - ${rec.candidate_name}, week commencing ${formatDateUK(rec.week_start)}`;
     const text = isCn
       ? `Hi,\n\nPlease find attached credit note ${rec.id}, which cancels invoice ${rec.credits_number}${rec.reason ? ` (${rec.reason})` : ''}.\n\nNothing is due on it. If a replacement invoice is needed, it will follow separately.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`
-      : `Hi,\n\nPlease find attached invoice ${rec.id} for ${rec.candidate_name}, week commencing ${formatDateUK(rec.week_start)}.\n\nAmount due: ${bridge.money(rec.total)}\nDue: ${formatDateUK(rec.due_date)} (${rec.terms_days} days)\n\nBank details are on the invoice. Please use ${rec.id} as the payment reference.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
+      : `Hi,\n\nPlease find attached invoice ${rec.id} for ${rec.candidate_name}, week commencing ${formatDateUK(rec.week_start)}.\n\nAmount due: ${bridge.money(rec.total)}\nDue: ${formatDateUK(rec.due_date)} (${rec.terms_days} days)\n\n${bridgePayUrlFor(rec) ? `You can pay it in a few taps from your banking app here (Pay by Bank, secure and no card needed):\n${bridgePayUrlFor(rec)}\n\nOr pay by bank transfer using the details on the invoice, with ${rec.id} as the payment reference.` : `Bank details are on the invoice. Please use ${rec.id} as the payment reference.`}\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
     const buf = await bridgePdfBuffer(rec);
     return { ...base, label: isCn ? 'Credit note' : 'Weekly invoice', to: pl.to, cc: pl.cc || '', subject, text, name: rec.candidate_name, company: rec.company, attachments: [{ filename: `${rec.id}.pdf`, content: buf, contentType: 'application/pdf' }],
       after: async actor => { const cur = (await bridgeInvoicesTable.list()).find(i => i.id === rec.id) || rec; await bridgeInvoicesTable.upsert({ ...cur, status: ['draft', 'issued'].includes(cur.status) ? 'sent' : cur.status, sent_at: new Date().toISOString(), sent_to: pl.to }); auditLog(actor, 'emailed', 'bridge_invoice', rec.id, `to ${pl.to}`); } };
