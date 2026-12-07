@@ -16589,7 +16589,7 @@ function rfxOpenSettings(){
       <div class="rfx-confirm" style="margin-top:16px;"><input type="checkbox" id="rfxSwOn" ${sw.enabled ? 'checked' : ''}><span><b>Automatic daily search</b><br><span class="rfx-sub">Searches the job boards every morning, finished by 7am UK time. The job board searches are free.</span></span></div>
       <div class="rfx-confirm"><input type="checkbox" id="rfxSwDive" ${sw.autoDive ? 'checked' : ''}><span><b>Automatic deep dives</b> on the top
         <select id="rfxSwDiveN" style="width:auto;padding:3px 6px;display:inline-block;">${[1,2,3,4,5,8,10].map(n => `<option ${Number(sw.diveCount) === n ? 'selected' : ''}>${n}</option>`).join('')}</select> companies each morning<br>
-        <span class="rfx-sub">This is the only part that uses AI credit: roughly 15p to 30p per deep dive. Automatic and manual deep dives share the monthly limit below. Deep dives this month so far: ${dives}, resetting on ${rfxRenewDate()} (about £${(dives * 0.15).toFixed(2)} to £${(dives * 0.3).toFixed(2)}).</span></span></div>
+        <span class="rfx-sub">This is the only part that uses AI credit: roughly 5p per deep dive (from build 79). A company with a deep dive in the last 30 days reuses it for free. Automatic and manual deep dives share the monthly limit below. Deep dives run this month so far: ${dives}, resetting on ${rfxRenewDate()}. The exact cost per deep dive is under Usage, AI spend.</span></span></div>
       <label>Monthly deep dive limit (automatic and manual together, no daily limit)</label>
       <div style="display:flex;align-items:center;gap:10px;"><input type="number" id="rfxSwCap" min="1" max="1000" value="${esc(sw.monthlyCap || c.diveMonthlyCap || 100)}" style="width:120px;" oninput="document.getElementById('rfxSwCapCost').textContent='Most it can cost: about £' + ((parseInt(this.value,10)||0) * 0.3).toFixed(0) + ' a month'"><span class="rfx-sub" id="rfxSwCapCost">Most it can cost: about £${((sw.monthlyCap || c.diveMonthlyCap || 100) * 0.3).toFixed(0)} a month</span></div>
       <label>Salary bands</label>
@@ -16791,16 +16791,16 @@ async function rfxConfirmDive(){
       - Save it all to this company so anyone can view it again for free
     </div>
     <div class="rfx-sec">Cost and allowance</div>
-    <div class="rfx-list">Uses AI credit, roughly 15p to 30p, and takes one to two minutes.<br>
+    <div class="rfx-list">Uses AI credit, roughly 5p, and takes one to two minutes. A company with a deep dive in the last 30 days opens its saved one for free instead.<br>
       <b>${used} of ${cap}</b> AI searches used this month (deep dives and competitor client finds share the limit)${left ? ', ' + left + ' left. Resets on ' + rfxRenewDate() + '.' : '. This month\'s limit has been reached, so this cannot run until ' + rfxRenewDate() + ' unless Dan raises the limit.'}
-      ${again ? '<br>This company already has a deep dive. Running it again replaces it and counts towards this month\'s limit.' : ''}</div>
+      ${again ? '<br>This company already has a deep dive. Refreshing it runs a new one, replaces the saved one and counts towards this month\'s limit.' : ''}</div>
     <div class="simple-form"><div class="actions">
       <button class="cancel" onclick="${again ? 'rfxRenderDive()' : "closeModal('rfxDiveModal')"}">Cancel</button>
-      <button class="save" ${left ? '' : 'disabled style="opacity:.5;cursor:not-allowed;"'} onclick="rfxRunDive()">Yes, run the deep dive</button>
+      <button class="save" ${left ? '' : 'disabled style="opacity:.5;cursor:not-allowed;"'} onclick="rfxRunDive(${again ? 'true' : 'false'})">${again ? 'Yes, refresh the deep dive' : 'Yes, run the deep dive'}</button>
     </div></div>`;
 }
 
-async function rfxRunDive(){
+async function rfxRunDive(refresh){
   const r = RFX.current;
   const body = document.getElementById('rfxDiveBody');
   body.innerHTML = `<h2>${esc(r.company)}</h2><div class="role-sub">${esc(r.role)} - ${esc(r.location)}</div>
@@ -16808,12 +16808,12 @@ async function rfxRunDive(){
     Checking Companies House, searching the web for the hiring team, scanning the company website for published contact details and writing the gatekeeper brief.</div>`;
   rfxLocal(r.id, {dive_status:'running'}); rfxRender();
   try{
-    const j = await b2Post('/api/role-finder/results/' + encodeURIComponent(r.id) + '/deep-dive', {});
+    const j = await b2Post('/api/role-finder/results/' + encodeURIComponent(r.id) + '/deep-dive', refresh ? {refresh: true} : {});
     rfxLocal(r.id, {...j.result});
     RFX.current = RFX.results.find(x => x.id === r.id) || r;
     RFX.dive = j.dive; rfxRender();
     if(document.getElementById('rfxDiveModal').classList.contains('visible') && RFX.current.id === r.id) rfxRenderDive();
-    else showToast('Deep dive ready for ' + r.company);
+    else showToast((j.reused ? 'Saved deep dive opened for ' : 'Deep dive ready for ') + r.company);
   }catch(e){
     rfxLocal(r.id, {dive_status:'failed'}); rfxRender();
     body.innerHTML += `<div class="rfx-check bad">The deep dive did not finish: ${esc(e.message)}</div><div class="actions" style="margin-top:12px;"><button class="gold-btn" onclick="rfxConfirmDive()">Try again</button></div>`;
@@ -16879,9 +16879,9 @@ function rfxRenderDive(){
     ${d.pattern ? `<div class="rfx-sub" style="margin-top:8px;">Email format: ${esc(d.pattern.pattern)} (${esc(d.pattern.evidence)})</div>` : ''}
     ${d.sources && d.sources.length ? `<div class="rfx-sec">Sources</div><div class="rfx-list">${d.sources.slice(0, 12).map(s => /^https?:/i.test(s) ? rfxLink(s) : esc(s)).join('<br>')}</div>` : ''}
     ${d.notes && d.notes.length ? `<div class="rfx-check bad" style="margin-top:10px;">${d.notes.map(esc).join('<br>')}</div>` : ''}
-    <div class="rfx-sub" style="margin-top:12px;">Deep dive ${esc(rfxAgo(d.at))}${d.by ? ' by ' + esc(d.by === 'system' ? 'the morning search' : userLabel(d.by)) : ''}.</div>
+    <div class="rfx-sub" style="margin-top:12px;">Deep dive ${esc(rfxAgo(d.at))}${d.by ? ' by ' + esc(d.by === 'system' ? 'the morning search' : userLabel(d.by)) : ''}.${d.reused ? ' Saved deep dive' + (d.reused.from_role && d.reused.from_role !== r.role ? ' from the ' + esc(d.reused.from_role) + ' advert' : '') + ', reused for free. The gatekeeper opener may mention that advert, so adjust it for this role or press Refresh.' : ''}</div>
     <div class="simple-form"><div class="actions">
-      <button class="cancel" onclick="rfxConfirmDive()">Run the deep dive again</button>
+      <button class="cancel" onclick="rfxConfirmDive()">Refresh (runs a new deep dive)</button>
       ${r.status !== 'added' ? `<button class="save" onclick="rfxOpenAdd('${esc(r.id)}')">Add to Lead Clients</button>` : '<button class="save" onclick="closeModal(\'rfxDiveModal\');switchTab(\'leadPipeline\')">Open Lead Pipeline</button>'}
     </div></div>`;
 }
@@ -21191,6 +21191,14 @@ function useAiHtml(){
     '<div class="b46-tile"><div class="n">' + gbp(a.week) + '</div><div class="l">Last 7 days</div></div>' +
     '<div class="b46-tile"><div class="n">' + gbp(a.monthTotal) + '</div><div class="l">This month' + (cap ? ' (' + pct + '% of budget)' : '') + '</div></div>' +
     '<div class="b46-tile"><div class="n">' + (cap ? gbp(cap) : 'Off') + '</div><div class="l">Monthly budget</div></div></div>';
+  const dv = a.dives || {};
+  if(dv.ran || dv.reused){
+    h += '<div class="b46-tiles">' +
+      '<div class="b46-tile"><div class="n">' + (dv.perDive != null ? gbp(dv.perDive) : '-') + '</div><div class="l">Cost per deep dive this month</div></div>' +
+      '<div class="b46-tile"><div class="n">' + (dv.ran || 0) + '</div><div class="l">Deep dives run (paid)</div></div>' +
+      '<div class="b46-tile"><div class="n">' + (dv.reused || 0) + '</div><div class="l">Saved deep dives reused (free)</div></div>' +
+      '<div class="b46-tile"><div class="n">' + gbp(dv.gbp || 0) + '</div><div class="l">Deep dives total</div></div></div>';
+  }
   h += '<div class="b46-note">Costs are estimates from Anthropic list prices, converted at ' + esc(st.fx || 0.79) + ' pounds per dollar. Logging started with build 46, so earlier spend is not included. At the budget, AI features pause with a message until the 1st of the month. Set the budget to 0 to turn the stop off.</div>';
   h += '<div class="b46-row"><div style="flex:1;min-width:140px;"><label>Monthly AI budget (£)</label><input type="number" id="aiCap" min="0" step="1" value="' + esc(cap || '') + '" placeholder="e.g. 25"></div>' +
     '<div style="flex:1;min-width:140px;"><label>Pounds per dollar</label><input type="number" id="aiFx" min="0.3" max="2" step="0.01" value="' + esc(st.fx || 0.79) + '"></div>' +

@@ -9972,17 +9972,36 @@ async function loadScreening(name, role) {
 
 // ---- Calling the model ---------------------------------------------------
 
-async function callClaudeTool({ system, content, tool, maxTokens, model }) {
+async function callClaudeTool({ system, content, tool, maxTokens, model, fallbackModel }) {
+  const use = model || SUBMISSION_MODEL;
+  // Build 79: newer models (Haiku 5.5, Sonnet 5.5) think first, so they take tool_choice auto and no temperature.
+  // If the chosen model is refused or returns nothing, try the fallback model once.
+  if (fallbackModel && fallbackModel !== use) {
+    try { return await callClaudeTool({ system, content, tool, maxTokens, model: use }); }
+    catch (e) {
+      if (e && e.aiBudget) throw e;
+      console.error(`AI ${use} failed, falling back to ${fallbackModel}:`, e.message);
+      return callClaudeTool({ system, content, tool, maxTokens, model: fallbackModel });
+    }
+  }
+  const forced = /sonnet-4|haiku-4|opus-4|claude-3/i.test(use);
   const resp = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json', 'x-api-key': API_KEY, 'anthropic-version': '2023-06-01' },
-    body: JSON.stringify({
-      model: model || SUBMISSION_MODEL,
+    body: JSON.stringify(forced ? {
+      model: use,
       max_tokens: maxTokens,
       temperature: 0.2,
       system,
       tools: [tool],
       tool_choice: { type: 'tool', name: tool.name },
+      messages: [{ role: 'user', content }],
+    } : {
+      model: use,
+      max_tokens: Math.max(4000, maxTokens * 4),
+      system: system + `\n\nWhen ready, call ${tool.name} once with the result.`,
+      tools: [tool],
+      tool_choice: { type: 'auto' },
       messages: [{ role: 'user', content }],
     }),
   });
@@ -15763,9 +15782,48 @@ async function rfxAnthropic(body) {
   return data;
 }
 
-async function rfxResearch(ctx) {
-  if (!API_KEY) throw new Error('The AI key is not set on the server');
-  const prompt = `Company: ${ctx.company}
+/* Build 79: deep dives are two steps so the expensive part is cheap.
+   1. A low cost model (Haiku 5.5) does the web searching and reading and writes short notes with sources.
+   2. A quality model (Sonnet 5.5) writes the people list and gatekeeper brief from those notes only.
+   The web pages are only ever read by the low cost model, which is where most of the tokens go.
+   If either new model is refused, it falls back to Sonnet 4.6 so a deep dive never fails because of the change. */
+const RFX_NOTES_MODEL = process.env.ROLE_FINDER_SEARCH_MODEL || 'claude-haiku-5-5';
+const RFX_WRITE_MODEL = process.env.ROLE_FINDER_WRITE_MODEL || 'claude-sonnet-5-5';
+const RFX_FALLBACK_MODEL = process.env.ROLE_FINDER_FALLBACK_MODEL || 'claude-sonnet-4-6';
+const RFX_MAX_SEARCHES = Math.max(1, parseInt(process.env.ROLE_FINDER_MAX_SEARCHES || '3', 10) || 3);
+const RFX_MAX_FETCHES = Math.max(0, parseInt(process.env.ROLE_FINDER_MAX_FETCHES || '3', 10) || 3);
+const RFX_CACHE_DAYS = Math.max(0, parseInt(process.env.ROLE_FINDER_CACHE_DAYS || '30', 10) || 0);
+
+const RFX_NOTES_SYSTEM = `You research UK companies for Live 2 Help Recruitment, a UK recruitment agency that contacts employers who are advertising vacancies directly.
+
+Your job: gather the facts a business development consultant needs to reach the person responsible for the hire, and write them up as short research notes. Another writer will turn your notes into the final brief, so accuracy and sources matter more than style.
+
+RULES
+- You have at most ${RFX_MAX_SEARCHES} web searches and ${RFX_MAX_FETCHES} page fetches, so plan them. Good order: one search for the company's own website and contact or team page, one for the HR, People or Talent lead or the hiring manager (LinkedIn results often show here), one for anything left. Fetch the company's contact, about or team page if you find it.
+- Only record facts you found. Never invent names, titles, emails or phone numbers. If something is not published, say "not found".
+- Business contact information only. No home addresses, personal mobiles from personal sources or anything about private lives.
+- After every fact give the URL it came from in brackets.
+- British English. Never use em dashes or en dashes; use a plain hyphen.
+
+WRITE THE NOTES UNDER THESE HEADINGS (plain text, under 700 words)
+WEBSITE:
+SWITCHBOARD:
+HEAD OFFICE AND SITES:
+SIZE AND INDUSTRY:
+WHAT THEY DO (2 or 3 sentences):
+HIRING SIGNALS:
+PEOPLE (name - title - email - phone - LinkedIn URL only if it appeared in results - source URL - why they may own this hire):
+GENERAL OR HR INBOXES:
+EMAIL FORMAT EVIDENCE:
+GATEKEEPER POINTERS (reception routes, extensions, anything that helps get put through):`;
+
+const RFX_WRITE_SYSTEM = RFX_RESEARCH_SYSTEM.replace(
+  /- Use web search and fetch\.[^\n]*\n/,
+  '- Use ONLY the research notes and Companies House details supplied. You cannot search. Anything not in them is not known.\n',
+);
+
+function rfxPromptFor(ctx) {
+  return `Company: ${ctx.company}
 Vacancy advertised: ${ctx.role}
 Location in the advert: ${ctx.location || 'not given'}
 Days advertised: ${ctx.days == null ? 'unknown' : ctx.days}
@@ -15773,19 +15831,72 @@ Advert link: ${ctx.url || 'none'}
 Advert extract: ${String(ctx.description || '').slice(0, 900)}
 
 Companies House: ${ctx.ch ? `${ctx.ch.name} (${ctx.ch.number}), ${ctx.ch.status}, incorporated ${ctx.ch.created}, SIC ${ctx.ch.sic}, registered office ${ctx.ch.address}` : 'not matched'}
-Active officers: ${(ctx.officers || []).map(o => `${o.name} (${o.role}${o.occupation ? ', ' + o.occupation : ''})`).join('; ') || 'none found'}
+Active officers: ${(ctx.officers || []).map(o => `${o.name} (${o.role}${o.occupation ? ', ' + o.occupation : ''})`).join('; ') || 'none found'}`;
+}
 
-Find the company website, switchboard, sites, size, what they do, the people most likely responsible for this hire with any published business contact details, and write the gatekeeper brief.`;
+// Models that accept a forced tool call. Newer models think first and only take tool_choice auto.
+function rfxCanForceTool(model) { return /sonnet-4|haiku-4|opus-4/i.test(String(model || '')); }
+
+// A budget stop or a time out is never retried on another model
+function rfxRetryable(e) { return !(e && (e.aiBudget || e.limit || e.name === 'AbortError')); }
+
+// Step 1: the low cost model searches and writes notes. Returns { notes, model }.
+async function rfxGatherNotes(ctx) {
+  const tools = [
+    { type: 'web_search_20250305', name: 'web_search', max_uses: RFX_MAX_SEARCHES, user_location: { type: 'approximate', country: 'GB', timezone: 'Europe/London' } },
+  ];
+  if (RFX_MAX_FETCHES) tools.push({ type: 'web_fetch_20250910', name: 'web_fetch', max_uses: RFX_MAX_FETCHES, max_content_tokens: 5000 });
+  const messages = [{ role: 'user', content: rfxPromptFor(ctx) + '\n\nResearch this company and write the notes.' }];
+  const texts = [], seen = [];
+  for (let i = 0; i < 4; i++) {
+    const data = await rfxAnthropic({ model: RFX_NOTES_MODEL, max_tokens: 3000, system: RFX_NOTES_SYSTEM, tools, messages });
+    (data.content || []).forEach(b => {
+      if (b.type === 'text' && b.text) texts.push(b.text);
+      if (b.type === 'web_search_tool_result' && Array.isArray(b.content)) b.content.forEach(x => { if (x && x.url && seen.length < 25 && !seen.some(y => y.url === x.url)) seen.push({ url: x.url, title: x.title || '' }); });
+    });
+    if (data.stop_reason !== 'pause_turn') break;
+    messages.push({ role: 'assistant', content: data.content || [] });
+  }
+  const notes = texts.join('\n').trim();
+  if (notes.length < 80) throw new Error('The search step returned no notes');
+  const list = seen.map(x => `- ${x.title ? x.title.slice(0, 100) + ' ' : ''}${x.url}`).join('\n');
+  return { notes: notes.slice(0, 12000) + (list ? `\n\nSEARCH RESULTS SEEN (LinkedIn URLs may only be used if listed here or in the notes):\n${list}` : ''), model: RFX_NOTES_MODEL };
+}
+
+// Step 2: the quality model writes the brief from the notes, with no web access
+async function rfxWriteUp(ctx, notes, model) {
+  const force = rfxCanForceTool(model);
+  const messages = [{ role: 'user', content: `${rfxPromptFor(ctx)}
+
+RESEARCH NOTES (gathered from the web just now):
+${notes}
+
+Using only the notes and Companies House details above, record the company research. Write the gatekeeper brief for this vacancy.` }];
+  for (let i = 0; i < 3; i++) {
+    const data = await rfxAnthropic({
+      model, max_tokens: force ? 4000 : 12000, system: RFX_WRITE_SYSTEM, tools: [RFX_RESEARCH_TOOL], messages,
+      tool_choice: force ? { type: 'tool', name: RFX_RESEARCH_TOOL.name } : { type: 'auto' },
+    });
+    const rec = (data.content || []).find(b => b.type === 'tool_use' && b.name === RFX_RESEARCH_TOOL.name);
+    if (rec && rec.input) return rfxClean(rec.input);
+    messages.push({ role: 'assistant', content: data.content || [] });
+    messages.push({ role: 'user', content: 'Now call record_company_research with everything in the notes.' });
+  }
+  throw new Error('The write up did not finish');
+}
+
+// The old one step deep dive (one model searches and writes). Used only if the two step route is refused.
+async function rfxResearchSingle(ctx, model) {
   const tools = [
     RFX_RESEARCH_TOOL,
-    { type: 'web_search_20250305', name: 'web_search', max_uses: 6, user_location: { type: 'approximate', country: 'GB', timezone: 'Europe/London' } },
-    { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: 6, max_content_tokens: 6000 },
+    { type: 'web_search_20250305', name: 'web_search', max_uses: RFX_MAX_SEARCHES, user_location: { type: 'approximate', country: 'GB', timezone: 'Europe/London' } },
+    { type: 'web_fetch_20250910', name: 'web_fetch', max_uses: Math.max(1, RFX_MAX_FETCHES), max_content_tokens: 5000 },
   ];
-  const messages = [{ role: 'user', content: prompt }];
+  const messages = [{ role: 'user', content: rfxPromptFor(ctx) + '\n\nFind the company website, switchboard, sites, size, what they do, the people most likely responsible for this hire with any published business contact details, and write the gatekeeper brief.' }];
   let force = false;
   for (let i = 0; i < 6; i++) {
     const data = await rfxAnthropic({
-      model: RFX_MODEL, max_tokens: 4000, system: RFX_RESEARCH_SYSTEM, tools, messages,
+      model, max_tokens: 4000, system: RFX_RESEARCH_SYSTEM, tools, messages,
       tool_choice: force ? { type: 'tool', name: RFX_RESEARCH_TOOL.name } : { type: 'auto' },
     });
     const rec = (data.content || []).find(b => b.type === 'tool_use' && b.name === RFX_RESEARCH_TOOL.name);
@@ -15793,9 +15904,27 @@ Find the company website, switchboard, sites, size, what they do, the people mos
     messages.push({ role: 'assistant', content: data.content || [] });
     if (data.stop_reason === 'pause_turn') continue;
     messages.push({ role: 'user', content: 'Now call record_company_research with everything you found.' });
-    force = true;
+    force = rfxCanForceTool(model);
   }
   throw new Error('The research did not finish. Try the deep dive again.');
+}
+
+// Returns { ai, method } where method says which route produced it (kept on the dive for checking)
+async function rfxResearch(ctx) {
+  if (!API_KEY) throw new Error('The AI key is not set on the server');
+  const problems = [];
+  let gathered = null;
+  try { gathered = await rfxGatherNotes(ctx); }
+  catch (e) { if (!rfxRetryable(e)) throw e; problems.push(`search step (${RFX_NOTES_MODEL}): ${e.message}`); }
+  if (gathered) {
+    for (const model of [...new Set([RFX_WRITE_MODEL, RFX_FALLBACK_MODEL])]) {
+      try { return { ai: await rfxWriteUp(ctx, gathered.notes, model), method: `${gathered.model} search, ${model} write up` }; }
+      catch (e) { if (!rfxRetryable(e)) throw e; problems.push(`write up (${model}): ${e.message}`); }
+    }
+  }
+  console.error('Deep dive two step route failed, using the one step fallback:', problems.join(' | '));
+  const ai = await rfxResearchSingle(ctx, RFX_FALLBACK_MODEL);
+  return { ai, method: `${RFX_FALLBACK_MODEL} one step (fallback)`, problems };
 }
 
 /* ---------- the deep dive ---------- */
@@ -15813,8 +15942,52 @@ async function rfxDiveAllowance() {
   return { used, cap, left: Math.max(0, cap - used) };
 }
 
-async function rfxDeepDive(resultId, actor) {
+// Build 79: the newest deep dive for the same company in the last RFX_CACHE_DAYS days, if there is one.
+// Pure, so the tests can check it without a database.
+function rfxSavedDiveFor(all, r, nowMs, days) {
+  if (!r || !(days > 0)) return null;
+  const key = rfxNormCompany(r.company);
+  if (!key) return null;
+  const since = (nowMs || Date.now()) - days * 86400000;
+  return (all || [])
+    .filter(x => x && x.dive_status === 'done' && x.dive_json && rfxNormCompany(x.company) === key)
+    .filter(x => { const t = Date.parse(x.dive_at || ''); return t && t >= since; })
+    .sort((a, b) => Date.parse(b.dive_at) - Date.parse(a.dive_at))[0] || null;
+}
+
+async function rfxCountMonth(prefix, actor) {
+  try {
+    const rows = await settingsTable.list();
+    const mk = prefix + rfxToday().slice(0, 7);
+    const mrow = rows.find(o => o.id === mk);
+    await settingsTable.upsert({ id: mk, value: String((parseInt((mrow && mrow.value) || '0', 10) || 0) + 1), updated_by: actor || 'system' });
+  } catch (e) { /* the count is only for the cost figures */ }
+}
+
+async function rfxDeepDive(resultId, actor, opts) {
+  const o = opts || {};
   if (rfxDiving.has(resultId)) throw new Error('A deep dive for this company is already running');
+  if (!o.refresh && RFX_CACHE_DAYS > 0) {
+    const all0 = await rfxResultsTable.list();
+    const r0 = all0.find(x => x.id === resultId);
+    if (!r0) throw new Error('Result not found');
+    const src = rfxSavedDiveFor(all0, r0, Date.now(), RFX_CACHE_DAYS);
+    let dive = null;
+    try { dive = src ? JSON.parse(src.dive_json) : null; } catch (e) { dive = null; }
+    if (dive) {
+      const today = rfxToday();
+      dive.other_roles = all0.filter(x => x.id !== r0.id && rfxNormCompany(x.company) === rfxNormCompany(r0.company))
+        .map(x => ({ role: x.role, location: x.location, days: rfxDaysBetween(x.posted_date, today), url: x.url }));
+      dive.reused = { from_id: src.id, from_role: src.role || '', at: dive.at || src.dive_at, by: actor || 'system', reused_at: rfxNow() };
+      const saved = src.id === r0.id ? r0 : await rfxResultsTable.upsert({
+        ...r0, dive_status: 'done', dive_at: src.dive_at, dive_json: JSON.stringify(dive).slice(0, 48000),
+        company_number: r0.company_number || src.company_number || '', sic: r0.sic || src.sic || '',
+        agency_flag: src.agency_flag === 'yes' ? 'yes' : r0.agency_flag, agency_reason: src.agency_flag === 'yes' ? src.agency_reason : r0.agency_reason,
+      });
+      await rfxCountMonth('rfx_dive_reuse_', actor);
+      return { result: rfxPublicResult(saved), dive, reused: true };
+    }
+  }
   const allow = await rfxDiveAllowance();
   if (rfxDiving.size + allow.used >= allow.cap) {
     const e = new Error(`This month's limit of ${allow.cap} deep dives has been reached. It resets on the 1st, or Dan can raise it in Sweep settings.`);
@@ -15834,10 +16007,10 @@ async function rfxDeepDive(resultId, actor) {
     catch (e) { notes.push('Companies House: ' + e.message); }
     const officers = ch ? await rfxChOfficers(ch.number) : [];
 
-    let ai = null;
+    let ai = null, method = '';
     try {
-      ai = await rfxResearch({ company: r.company, role: r.role, location: r.location, days: rfxDaysBetween(r.posted_date, today), url: r.url, description: r.description, ch, officers });
-    } catch (e) { notes.push('Web research: ' + e.message); }
+      ({ ai, method } = await rfxResearch({ company: r.company, role: r.role, location: r.location, days: rfxDaysBetween(r.posted_date, today), url: r.url, description: r.description, ch, officers }));
+    } catch (e) { if (e.aiBudget) throw e; notes.push('Web research: ' + e.message); }
 
     const website = (ai && ai.website) || '';
     const site = website ? await rfxScanSite(website) : { domain: '', emails: [], phones: [], pages: [] };
@@ -15882,7 +16055,7 @@ async function rfxDeepDive(resultId, actor) {
       officers, people, emails: foundEmails, phones, pattern,
       gatekeeper: (ai && ai.gatekeeper) || null,
       other_roles: otherRoles, pages_scanned: site.pages,
-      sources: (ai && ai.sources) || [], notes,
+      sources: (ai && ai.sources) || [], notes, method,
     };
     const agencyBySic = ch && ch.sic && ch.sic.split(',').some(s => RFX_AGENCY_SIC.includes(s));
     const saved = await rfxResultsTable.upsert({
@@ -15890,12 +16063,7 @@ async function rfxDeepDive(resultId, actor) {
       company_number: ch ? ch.number : r.company_number, sic: ch ? ch.sic : r.sic,
       agency_flag: agencyBySic ? 'yes' : r.agency_flag, agency_reason: agencyBySic ? 'Registered as an employment agency (Companies House)' : r.agency_reason,
     });
-    try {
-      const rows = await settingsTable.list();
-      const mk = 'rfx_dives_' + rfxToday().slice(0, 7);
-      const mrow = rows.find(o => o.id === mk);
-      await settingsTable.upsert({ id: mk, value: String((parseInt((mrow && mrow.value) || '0', 10) || 0) + 1), updated_by: actor || 'system' });
-    } catch (e) { /* the count is only for the cost estimate */ }
+    await rfxCountMonth('rfx_dives_', actor);
     return { result: rfxPublicResult(saved), dive };
   } catch (e) {
     try {
@@ -16695,7 +16863,7 @@ app.post('/api/role-finder/results/:id/agency', async (req, res) => {
 });
 
 app.post('/api/role-finder/results/:id/deep-dive', async (req, res) => {
-  try { res.json({ ok: true, ...(await rfxDeepDive(req.params.id, actorOf(req))) }); }
+  try { res.json({ ok: true, ...(await rfxDeepDive(req.params.id, actorOf(req), { refresh: !!(req.body && req.body.refresh) })) }); }
   catch (e) { if (!e.limit) console.error('Deep dive failed:', e.message); res.status(e.limit ? 429 : 500).json({ error: e.message }); }
 });
 
@@ -17857,7 +18025,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '7 Dec 2026 - build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))';
+const SERVER_BUILD = '7 Dec 2026 - build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -20641,16 +20809,32 @@ async function tsOrdersDigest() {
 
 /* ---------------- Phase 0: AI spend ---------------- */
 
-// US dollars per million tokens. Cache writes cost 1.25x input, cache reads 0.1x.
+// US dollars per million tokens (Anthropic list prices, checked 3 Dec 2026). Cache writes cost 1.25x input,
+// cache reads cacheRead x input (0.1x unless stated). Haiku 5.5 costs more when one request's prompt is over 100K tokens.
 const AI_PRICES = [
+  { re: /haiku-5/i, input: 0.10, output: 0.50, cacheRead: 0.1, long: { over: 100000, input: 0.50, output: 2.50 } },
   { re: /haiku/i, input: 1, output: 5 },
+  { re: /sonnet-5-5/i, input: 2, output: 10, cacheRead: 0.05 },
+  { re: /sonnet-5/i, input: 2, output: 10 },
   { re: /sonnet/i, input: 3, output: 15 },
   { re: /opus-4-[5-9]|opus-[5-9]/i, input: 5, output: 25 },
   { re: /opus/i, input: 15, output: 75 },
 ];
 const AI_SEARCH_USD = 0.01; // per web search
 
-function aiPriceFor(model) { return AI_PRICES.find(p => p.re.test(String(model || ''))) || AI_PRICES[1]; }
+function aiPriceFor(model) { return AI_PRICES.find(p => p.re.test(String(model || ''))) || AI_PRICES.find(p => p.re.source === 'sonnet'); }
+
+// Pure cost sum in US dollars for one response's usage block (used by aiRecord and the tests)
+function aiUsd(model, u) {
+  u = u || {};
+  let pr = aiPriceFor(model);
+  const input = Number(u.input_tokens) || 0, output = Number(u.output_tokens) || 0;
+  const cw = Number(u.cache_creation_input_tokens) || 0, cr = Number(u.cache_read_input_tokens) || 0;
+  const searches = Number(u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
+  if (pr.long && input + cw + cr > pr.long.over) pr = { ...pr, input: pr.long.input, output: pr.long.output };
+  const crx = pr.cacheRead == null ? 0.1 : pr.cacheRead;
+  return { usd: (input * pr.input + cw * pr.input * 1.25 + cr * pr.input * crx + output * pr.output) / 1e6 + searches * AI_SEARCH_USD, input, output, cw, cr, searches };
+}
 
 const aiUsageTable = makeSimpleTable({
   tab: 'AI Usage',
@@ -20717,12 +20901,7 @@ async function aiBudgetCheck() {
 
 async function aiRecord(model, usage, ctx) {
   try {
-    const u = usage || {};
-    const pr = aiPriceFor(model);
-    const input = Number(u.input_tokens) || 0, output = Number(u.output_tokens) || 0;
-    const cw = Number(u.cache_creation_input_tokens) || 0, cr = Number(u.cache_read_input_tokens) || 0;
-    const searches = Number(u.server_tool_use && u.server_tool_use.web_search_requests) || 0;
-    const usd = (input * pr.input + cw * pr.input * 1.25 + cr * pr.input * 0.1 + output * pr.output) / 1e6 + searches * AI_SEARCH_USD;
+    const { usd, input, output, cw, cr, searches } = aiUsd(model, usage);
     const st = await aiSettings();
     const gbp = usd * (parseFloat(st.fx) || AI_DEFAULTS.fx);
     if (aiSpendCache && aiSpendCache.month === aiMonth()) aiSpendCache.extra += gbp;
@@ -20743,6 +20922,8 @@ async function aiTrackedFetch(url, opts) {
   if (!isAi) return nodeFetch(url, opts);
   await aiBudgetCheck();
   const ctx = aiCtx.getStore() || {};
+  // Build 79: tests only - send AI calls to a local fake so the deep dive and draft routes can be checked without a key
+  if (process.env.NODE_ENV === 'test' && process.env.AI_TEST_URL) url = process.env.AI_TEST_URL;
   // a large buffer so the copy read for costing can never hold up the caller's own read
   const resp = await nodeFetch(url, { ...(opts || {}), highWaterMark: 16 * 1024 * 1024 });
   if (resp.ok) {
@@ -20781,6 +20962,14 @@ app.get('/api/ai-spend', requireAdmin, async (req, res) => {
       byDay: [...days.entries()].sort().map(([d, g]) => ({ day: d, gbp: Math.round(g * 100) / 100 })),
       recent: inMonth.slice(-40).reverse().map(o => ({ at: o.at, user: o.user, feature: o.feature, model: o.model, searches: o.searches, gbp: o.gbp })),
       months: [...new Set(rows.map(o => o.month))].sort().reverse(),
+      dives: await (async () => {
+        // Build 79: cost per deep dive (all AI calls for deep dives this month divided by deep dives actually run)
+        const srows = await settingsTable.list().catch(() => []);
+        const ran = parseInt((srows.find(o => o.id === 'rfx_dives_' + month) || {}).value || '0', 10) || 0;
+        const reused = parseInt((srows.find(o => o.id === 'rfx_dive_reuse_' + month) || {}).value || '0', 10) || 0;
+        const spent = sum(inMonth.filter(o => o.feature === 'Deep dives'));
+        return { ran, reused, gbp: Math.round(spent * 100) / 100, perDive: ran ? Math.round(spent / ran * 100) / 100 : null };
+      })(),
     });
   } catch (e) { console.error('GET /api/ai-spend:', e.message); res.status(500).json({ error: e.message }); }
 });
@@ -22323,6 +22512,9 @@ app.post('/api/spec/sends/:id', async (req, res) => {
 
 /* ---------------- Phase 4: AI outreach drafts ---------------- */
 
+// Build 79: short first-contact drafts run on the low cost model, falling back to the submission model if refused
+const OUTREACH_MODEL = process.env.OUTREACH_MODEL || 'claude-haiku-5-5';
+
 app.post('/api/outreach/draft', async (req, res) => {
   try {
     const b = req.body || {};
@@ -22332,7 +22524,7 @@ app.post('/api/outreach/draft', async (req, res) => {
     const others = all.filter(x => x.id !== r.id && rfxNormCompany(x.company) === rfxNormCompany(r.company) && x.status !== 'dismissed').slice(0, 4).map(x => x.role);
     const days = rfxDaysBetween(r.posted_date, rfxToday());
     const content = `COMPANY: ${r.company}\nCONTACT: ${b.contactName || 'not known (use "Hello")'}${b.contactTitle ? ', ' + b.contactTitle : ''}\nADVERT: ${r.role}, ${r.location || ''}${r.salary ? ', ' + r.salary : ''}${days != null ? `, advertised ${days} days` : ''}\nOTHER LIVE ROLES AT THIS COMPANY: ${others.join('; ') || 'none known'}\nADVERT EXTRACT: ${String(r.description || '').slice(0, 1200)}\n\nCOMPANY FACTS:\n${companyFacts(r)}\n\nAGENCY FACTS:\n${AGENCY_FACTS}\n\nSENDER: ${profileOf(actorOf(req)).fullName}, ${profileOf(actorOf(req)).title}`;
-    const out = await callClaudeTool({ system: OUTREACH_SYSTEM, content: [{ type: 'text', text: content }], tool: SPEC_EMAIL_TOOL, maxTokens: 700 });
+    const out = await callClaudeTool({ system: OUTREACH_SYSTEM, content: [{ type: 'text', text: content }], tool: SPEC_EMAIL_TOOL, maxTokens: 700, model: OUTREACH_MODEL, fallbackModel: SUBMISSION_MODEL });
     res.json({ subject: String(out.subject || '').replace(/[–—]/g, '-'), body: String(out.body || '').replace(/[–—]/g, '-') });
   } catch (e) { console.error('POST /api/outreach/draft:', e.message); res.status(500).json({ error: e.message }); }
 });
