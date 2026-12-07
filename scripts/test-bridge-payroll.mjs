@@ -130,6 +130,7 @@ ok(/holiday taken 7.5 hours paid £112.50/.test(em.text), 'holiday taken in the 
 ok(/Total gross pay this week: £1,875.00/.test(em.text), 'total gross');
 ok(/Pay date Fri 11 Dec 2026/i.test(em.subject) || /pay date Fri 11 Dec 2026/.test(em.subject), 'pay date in the subject');
 ok(!/—|–/.test(em.text + em.subject), 'no em or en dashes in the payroll email');
+ok(!/Employer National Insurance: £/.test(em.text) && /covered by our Employment Allowance, so no employer NI is due/.test(em.text), 'no employer NI amount in the accountant email, Employment Allowance noted (build 79.1)');
 const ce = w.confirmEmail({ who: 'client', name: 'Shaun Site', worker: 'Thomas Polisher', company: 'MSF', role: 'Polisher', weekStart: wk, std: 37.5, ot: 2, hol: 0, link: 'https://x/y', deadlineHour: 17, sender: 'Daniel Brown' });
 ok(/^Hi Shaun,/.test(ce.text) && /Hours worked: 37.5/.test(ce.text) && /Overtime hours: 2/.test(ce.text) && /Total: 39.5 hours worked, not including breaks, which are unpaid/.test(ce.text) && !/Holiday taken/.test(ce.text), 'client email lists the hours and says breaks are unpaid');
 ok(/enter the hours actually worked/.test(ce.text), 'client email says they can enter the actual hours');

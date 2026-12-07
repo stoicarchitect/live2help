@@ -197,11 +197,12 @@ export function payrollEmailWeek(run, { signer, accountantName } = {}) {
     });
     if (w.payout) lines.push(`- Holiday payout on leaving (${w.payout.hours} untaken accrued hours): ${gbp(w.payout.pay)}`);
     lines.push(`- Total gross pay: ${gbp(w.gross)}${w.holiday ? ' (includes ' + gbp(w.holiday) + ' holiday pay)' : ''}`);
-    lines.push(`- Employer National Insurance: ${gbp(w.employerNi)}`);
     if (w.pension) lines.push(`- Employer pension: ${gbp(w.pension)}`);
     lines.push('');
   });
   lines.push(`Total gross pay this week: ${gbp(run.totals.gross)}`);
+  // build 79.1: no employer NI is paid on these workers (covered by the Employment Allowance, confirmed by the accountant 7 Dec 2026)
+  lines.push('', 'Employer National Insurance is covered by our Employment Allowance, so no employer NI is due for these workers.');
   lines.push('', 'The pay file is attached. They are paid for the hours worked. Holiday accrues as hours and is only paid when taken, or as a payout of any untaken balance when they leave.');
   lines.push('', 'Please send the payslips back to me once the run is done and I will pass them on.');
   lines.push('', 'Thank you,', signer || 'Daniel Brown', 'Live 2 Help Recruitment');

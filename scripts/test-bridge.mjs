@@ -118,6 +118,7 @@ const csv = b.payFileCsv([{ candidate_name: 'Smith, A', company: 'X', week_start
 ok(csv.startsWith('Worker,Client,Week commencing'), 'csv header');
 ok(csv.includes('"Smith, A"'), 'commas are quoted');
 ok(csv.endsWith('\r\n'), 'csv ends with a new line');
+ok(!/Employer NI|86\.46|758\.88/.test(csv), 'pay file has no employer NI or internal cost (build 79.1)');
 
 
 // ---- accrued holiday (the default) ----

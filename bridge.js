@@ -208,8 +208,8 @@ export function summarise({ placements, timesheets, invoices, today, st = DEFAUL
 
 // CSV for the accountant: one row per approved week
 export function payFileCsv(rows) {
-  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer NI', 'Employer pension', 'Total cost'];
+  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer pension']; // build 79.1: no employer NI column (Employment Allowance covers it) and no internal cost column
   const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.emp_ni, r.pension, r.cost])]
+  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.pension])]
     .map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
 }
