@@ -13945,7 +13945,7 @@ const MATCH_TOOL = {
   },
 };
 
-async function scoreBatch(roleCtx, items) {
+async function scoreBatch(roleCtx, items, model) {
   const cands = items.map(it => [
     `ID: ${it.p.id}`,
     `Previously applied for: ${it.p.role}${it.p.company ? ` at ${it.p.company}` : ''}; furthest stage reached: ${String(it.p.furthestStage).replace(/_/g, ' ')}`,
@@ -13956,7 +13956,7 @@ async function scoreBatch(roleCtx, items) {
     `Recruiter notes: ${String(it.p.notes || '').trim().slice(0, 1500) || 'None'}`,
   ].filter(Boolean).join('\n')).join('\n\n----\n\n');
   const content = `ROLE: ${roleCtx.title}${roleCtx.location ? ` (location: ${roleCtx.location})` : ''}\n\nREQUIREMENTS:\n${roleCtx.requirements || 'None supplied'}\n\nJOB DESCRIPTION:\n${roleCtx.jobDescription || 'None supplied'}\n\nCANDIDATES TO RANK:\n\n${cands}`;
-  const out = await callClaudeTool({ system: MATCH_SYSTEM, content, tool: MATCH_TOOL, maxTokens: 3500, model: MATCH_MODEL });
+  const out = await callClaudeTool({ system: MATCH_SYSTEM, content, tool: MATCH_TOOL, maxTokens: 3500, model: model || MATCH_MODEL, fallbackModel: model ? MATCH_MODEL : undefined });
   const map = new Map();
   (out.results || []).forEach(r => { if (r && r.id) map.set(String(r.id), r); });
   return map;
@@ -14069,24 +14069,11 @@ app.get('/api/pool-matches', async (req, res) => {
   }
 });
 
-// Does one batch of work (read some CVs, or score some people). The page calls it repeatedly until nothing is left.
-app.post('/api/pool-matches/process', async (req, res) => {
-  try {
-    const b = req.body || {};
-    const rctx = b.rfx ? await loadMatchContextRfx(String(b.rfx)) : null;
-    const company = rctx ? rctx.role.company : String(b.company || ''), roleName = rctx ? rctx.role.role : String(b.role || '');
-    if (!roleName) return res.status(400).json({ error: 'role is required' });
-    if (!API_KEY) return res.status(500).json({ error: 'The AI key is not set on the server' });
-    const key = matchRoleKey(company, roleName);
-    if (b.force && b.first) {
-      // Re-score: forget the saved scores for this role (shortlist ticks are kept)
-      await poolMatchTable.updateWhere(o => o.role_key === key, o => ({ ...o, input_hash: '' }));
-      // also give any CV that could not be read last time another go
-      await poolCvIndexTable.updateWhere(o => o.status && o.status !== 'ok', o => ({ ...o, cv_file_id: '' }));
-    }
-    const ctx = rctx || await loadMatchContext(company, roleName);
-    let v = buildMatchView(company, roleName, ctx);
-    const done = { indexed: 0, scored: 0 };
+// One batch of Pool matches work: read some CVs, or score some people. Used by the page (one batch per call)
+// and by the weekly run (build 79.4), which passes a cheaper model.
+async function poolMatchStep(company, roleName, ctx, key, opts = {}) {
+  let v = buildMatchView(company, roleName, ctx);
+  const done = { indexed: 0, scored: 0 };
 
     if (v.needsIndex.length) {
       const batch = v.needsIndex.slice(0, MATCH_INDEX_BATCH);
@@ -14097,7 +14084,7 @@ app.post('/api/pool-matches/process', async (req, res) => {
       v = buildMatchView(company, roleName, ctx);
     } else if (v.scorable.length) {
       const batch = v.scorable.slice(0, MATCH_SCORE_BATCH);
-      const map = await scoreBatch(ctx.roleCtx, batch.map(i => ({ p: i._p, idx: i._idx })));
+      const map = await scoreBatch(ctx.roleCtx, batch.map(i => ({ p: i._p, idx: i._idx })), opts.model);
       const now = new Date().toISOString();
       const existing = new Map(ctx.scoreRows.filter(r => r.role_key === key).map(r => [r.pool_id, r]));
       const rows = [];
@@ -14116,10 +14103,30 @@ app.post('/api/pool-matches/process', async (req, res) => {
       });
       await bulkUpsert(poolMatchTable, rows);
       done.scored = rows.length;
-      if (rows.length) auditLog(auditActorOf(req), 'pool_ai_ranked', 'pool', `${roleName}${company ? ` - ${company}` : ''}`, `${rows.length} ranked`);
+      if (rows.length) auditLog(opts.actor || 'system', 'pool_ai_ranked', 'pool', `${roleName}${company ? ` - ${company}` : ''}`, `${rows.length} ranked`);
       ctx.scoreRows = [...ctx.scoreRows.filter(r => !(r.role_key === key && rows.some(x => x.pool_id === r.pool_id))), ...rows];
       v = buildMatchView(company, roleName, ctx);
     }
+  return { done, v };
+}
+
+// Does one batch of work (read some CVs, or score some people). The page calls it repeatedly until nothing is left.
+app.post('/api/pool-matches/process', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const rctx = b.rfx ? await loadMatchContextRfx(String(b.rfx)) : null;
+    const company = rctx ? rctx.role.company : String(b.company || ''), roleName = rctx ? rctx.role.role : String(b.role || '');
+    if (!roleName) return res.status(400).json({ error: 'role is required' });
+    if (!API_KEY) return res.status(500).json({ error: 'The AI key is not set on the server' });
+    const key = matchRoleKey(company, roleName);
+    if (b.force && b.first) {
+      // Re-score: forget the saved scores for this role (shortlist ticks are kept)
+      await poolMatchTable.updateWhere(o => o.role_key === key, o => ({ ...o, input_hash: '' }));
+      // also give any CV that could not be read last time another go
+      await poolCvIndexTable.updateWhere(o => o.status && o.status !== 'ok', o => ({ ...o, cv_file_id: '' }));
+    }
+    const ctx = rctx || await loadMatchContext(company, roleName);
+    const { done, v } = await poolMatchStep(company, roleName, ctx, key, { actor: auditActorOf(req) });
     res.json({ ok: true, done, remaining: { needsIndex: v.needsIndex.length, needsScore: v.scorable.length } });
   } catch (e) {
     console.error('POST /api/pool-matches/process error:', e.message);
@@ -17263,6 +17270,7 @@ async function runMorningChain() {
   await step('reports', reportsMorningStep); // build 65
   await step('mailsync', mailsyncMorningStep); // build 66
   const dow = new Date().toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'Europe/London' });
+  if (dow === 'Mon') await step('weeklyAutoScore', growthAutoScore); // build 79.4: fresh Pool match scores before the digest
   if (dow === 'Mon') await step('weeklyDigest', async () => ({ sent: await mailDan('Your Live 2 Help week at a glance', await buildDigest()) }));
   if (dow === 'Mon') await step('weeklyMatches', growthMondayStep); // build 76.5
   out.finishedAt = new Date().toISOString();
@@ -18076,7 +18084,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '8 Dec 2026 - build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))))))';
+const SERVER_BUILD = '8 Dec 2026 - build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -20902,6 +20910,7 @@ const AI_FEATURES = [
   [/^\/api\/competitors\/adverts\/[^/]+\/find-client/, 'Find the client'],
   [/^\/api\/submissions/, 'Submissions'],
   [/^\/api\/interview-packs/, 'Interview packs'],
+  [/^\/api\/pool-matches\/weekly-auto/, 'Weekly match scoring'],
   [/^\/api\/pool-matches/, 'Talent pool matching'],
   [/^\/api\/client-sites/, 'Site info'],
   [/^\/api\/offer-docs/, 'Offer and rejection emails'],
@@ -25666,6 +25675,68 @@ async function growthClientCareStep() {
 }
 
 /* ---------- 76.5 weekly match report ---------- */
+// build 79.3 and 79.4: the Role Finder adverts the weekly report and the weekly scoring look at.
+// Worked adverts (status added, the company is a lead) first, then shortlisted, then new; newest first; one per company and role.
+function growthAdvertTargets(adverts, closedLeads, today) {
+  const rank = { added: 0, shortlisted: 1, new: 2 };
+  const seen = new Set();
+  return adverts.filter(a => {
+    if (!(lc(a.status) in rank)) return false;
+    if (closedLeads.has(rfxNormCompany(a.company))) return false;
+    const posted = String(a.posted_date || a.first_seen || '').slice(0, 10);
+    return !(growth.isISO(posted) && growth.daysBetween(posted, today) > 60);
+  }).sort((x, y) => rank[lc(x.status)] - rank[lc(y.status)] || String(y.posted_date || y.first_seen || '').localeCompare(String(x.posted_date || x.first_seen || '')))
+    .filter(a => { const k = matchRoleKey(a.company, a.role); if (seen.has(k)) return false; seen.add(k); return true; });
+}
+
+/* Build 79.4: weekly automatic Pool matches on Role Finder adverts and leads, before the Monday digest.
+   Haiku 5.5 to keep it cheap, only new or changed candidates are scored, and the week's spend is capped (default £2).
+   Spend is read from AI Usage rows tagged with the weekly path, so the cap holds across runs in the same week. */
+const AUTO_SCORE_PATH = '/api/pool-matches/weekly-auto';
+const AUTO_SCORE_MODEL = process.env.WEEKLY_MATCH_MODEL || 'claude-haiku-5-5';
+const AUTO_SCORE_CAP_GBP = parseFloat(process.env.WEEKLY_MATCH_CAP_GBP) || 2;
+const AUTO_SCORE_MAX_MINUTES = 25;
+function growthWeekStart(today) {
+  const d = new Date(today + 'T12:00:00Z');
+  const back = (d.getUTCDay() + 6) % 7; // Monday
+  return growth.addDaysISO(today, -back);
+}
+async function growthAutoScoreSpent(weekStart) {
+  const rows = await aiUsageTable.list().catch(() => []);
+  return rows.filter(r => r.path === AUTO_SCORE_PATH && String(r.at).slice(0, 10) >= weekStart).reduce((t, r) => t + (parseFloat(r.gbp) || 0), 0);
+}
+async function growthAutoScore() {
+  if (isPreview() || !API_KEY || !(await growthOn())) return { skipped: true };
+  return aiCtx.run({ path: AUTO_SCORE_PATH, user: 'system' }, async () => {
+    const today = todayISO(), weekStart = growthWeekStart(today), started = Date.now();
+    const [adverts, leads] = await Promise.all([rfxResultsTable.list().catch(() => []), lpxTable.list().catch(() => [])]);
+    const closedLeads = new Set(leads.filter(l => ['lost', 'archived'].includes(l.stage)).map(l => rfxNormCompany(l.company)));
+    const targets = growthAdvertTargets(adverts, closedLeads, today);
+    const out = { adverts: targets.length, done: 0, indexed: 0, scored: 0, spentGbp: 0, stopped: '' };
+    for (const a of targets) {
+      let ctx;
+      try { ctx = await loadMatchContextRfx(a.id); } catch (e) { continue; }
+      const key = matchRoleKey(a.company, a.role);
+      for (let guard = 0; guard < 40; guard++) {
+        out.spentGbp = await growthAutoScoreSpent(weekStart);
+        if (out.spentGbp >= AUTO_SCORE_CAP_GBP) { out.stopped = `weekly cap of £${AUTO_SCORE_CAP_GBP.toFixed(2)} reached`; break; }
+        if (Date.now() - started > AUTO_SCORE_MAX_MINUTES * 60000) { out.stopped = 'time limit reached'; break; }
+        let step;
+        try { step = await poolMatchStep(a.company, a.role, ctx, key, { model: AUTO_SCORE_MODEL, actor: 'system' }); }
+        catch (e) { if (e && e.aiBudget) out.stopped = 'monthly AI budget reached'; else console.error('weekly pool match failed for', a.company, a.role, e.message); break; }
+        out.indexed += step.done.indexed; out.scored += step.done.scored;
+        if (!step.done.indexed && !step.done.scored) break;
+        await new Promise(r => setTimeout(r, 1500)); // lets the usage row land before the next spend check
+      }
+      if (out.stopped) break;
+      out.done++;
+    }
+    out.spentGbp = Math.round((await growthAutoScoreSpent(weekStart)) * 100) / 100;
+    console.log('Weekly pool match scoring:', JSON.stringify(out));
+    return out;
+  });
+}
+
 async function growthWeeklyMatches() {
   const st = await growthStatus(true);
   const [poolRows, adverts, roles, scores, sends, works, owners, employers, leads] = await Promise.all([
@@ -25682,20 +25753,11 @@ async function growthWeeklyMatches() {
   const workBy = new Map(works.filter(w => w.status !== 'undone').map(w => [rfxNormCompany(w.company), w]));
   const today = todayISO();
   const targets = [];
-  for (const a of adverts) {
-    // build 79.3: worked adverts (status added) are where Pool matches and spec sends happen, so they count too
-    if (!['new', 'shortlisted', 'added'].includes(lc(a.status))) continue;
-    if (closedLeads.has(rfxNormCompany(a.company))) continue;
-    const posted = String(a.posted_date || a.first_seen || '').slice(0, 10);
-    if (growth.isISO(posted) && growth.daysBetween(posted, today) > 60) continue;
+  for (const a of growthAdvertTargets(adverts, closedLeads, today)) {
     const w = workBy.get(rfxNormCompany(a.company));
     targets.push({ key: matchRoleKey(a.company, a.role), kind: 'advert', company: a.company, role: a.role, rfxId: a.id, owner: (w && w.owner) || owners.ownerOf(a.company, w && w.sector) });
   }
-  for (const r of roles) {
-    if (lc(r.status) !== 'open' || owners.statusOf(r.company) === 'dormant') continue;
-    const inPipeline = new Set(pool.filter(p => lc(p.company) === lc(r.company) && lc(p.role) === lc(r.role) && p.inPipeline).map(p => p.id));
-    targets.push({ key: matchRoleKey(r.company, r.role), kind: 'client_role', company: r.company, role: r.role, owner: owners.ownerOf(r.company), inPipeline });
-  }
+  // build 79.4: open client roles are left out (Ella works those directly); the report is for Role Finder adverts and leads
   const wm = growth.weeklyMatches({ candidates, targets, scores, specSends: sends, today, norm: rfxNormCompany });
   // build 79.3: what was looked at, so an empty week can be explained
   const tKeys = new Set(targets.map(t => t.key));
@@ -25708,7 +25770,7 @@ async function growthWeeklyMatches() {
 function growthMatchesText(wm) {
   const lines = ['WEEKLY MATCHES'];
   const owners = Object.keys(wm.byOwner);
-  if (!owners.length) { const c = wm.checked || {}; lines.push(`- No new pairings this week. Checked ${c.adverts || 0} Role Finder adverts and ${c.roles || 0} open roles; ${c.withScores || 0} of them have Pool match scores, with ${c.strong || 0} scores of 65 or more. Run Pool matches on an advert or role to create scores.`); }
+  if (!owners.length) { const c = wm.checked || {}; lines.push(`- No new pairings this week. Checked ${c.adverts || 0} Role Finder adverts and leads; ${c.withScores || 0} of them have Pool match scores, with ${c.strong || 0} scores of 65 or more.`); }
   owners.forEach(o => {
     lines.push(`${profileOf(o).fullName || o}:`);
     wm.byOwner[o].forEach(p => lines.push(`  - ${p.name} (${p.score}) for ${p.role} at ${p.company}${p.kind === 'advert' ? ' - Role Finder advert, spec send' : ' - open client role, add to the pipeline'}`));
@@ -25941,7 +26003,20 @@ app.get('/api/growth/matches', async (req, res) => {
     const wm = await growthWeeklyMatches();
     const me = lc(actorOf(req));
     const byOwner = ownerOnly(req) ? wm.byOwner : { [me]: wm.byOwner[me] || [] };
-    res.json({ byOwner, names: Object.fromEntries(audOwners().map(o => [o.key, o.name])), skipped: wm.skipped, checked: wm.checked, results: wm.results, resultsMonth: wm.resultsMonth });
+    const today = todayISO(), ws = growthWeekStart(today);
+    res.json({ byOwner, names: Object.fromEntries(audOwners().map(o => [o.key, o.name])), skipped: wm.skipped, checked: wm.checked, results: wm.results, resultsMonth: wm.resultsMonth,
+      auto: { capGbp: AUTO_SCORE_CAP_GBP, spentGbp: Math.round((await growthAutoScoreSpent(ws)) * 100) / 100, weekStart: ws, running: !!growthAutoScore.running, canRun: ownerOnly(req) } });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// build 79.4: run the weekly scoring now (Daniel Brown only), and see this week's spend
+app.post('/api/growth/auto-score', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.status(403).json({ error: 'Only Daniel Brown can run the weekly scoring' });
+    if (isPreview()) return res.status(409).json({ error: 'Run it from the live workspace' });
+    if (growthAutoScore.running) return res.status(409).json({ error: 'It is already running' });
+    growthAutoScore.running = true;
+    growthAutoScore().catch(e => console.error('weekly scoring failed:', e.message)).finally(() => { growthAutoScore.running = false; });
+    res.json({ ok: true, started: true, capGbp: AUTO_SCORE_CAP_GBP, model: AUTO_SCORE_MODEL });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 76.3 KPI tiles: backfill pitches due vs done, prospects captured
