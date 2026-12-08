@@ -690,6 +690,24 @@
   }
   .invoice-card-actions button:hover{border-color:var(--gold);}
   .invoice-card-actions button.danger{color:var(--danger);}
+  /* build 78.4: credited invoices, credit notes and Perm Bridge invoices share this card */
+  .invoice-card.status-void{border-left-color:var(--danger);background:#fdf8f7;}
+  .invoice-card.status-credit{border-left-color:#B42318;}
+  .invoice-card.status-overdue{border-left-color:#B54708;}
+  .invoice-card .invoice-amount.neg{color:#B42318;}
+  .invoice-card .invoice-amount.void{color:#999;text-decoration:line-through;}
+  .invoice-card-actions{flex-wrap:wrap;}
+  .inv78-tags{display:flex;gap:5px;flex-wrap:wrap;align-items:center;justify-content:flex-end;}
+  .invoice-card-top{gap:8px;align-items:flex-start;}
+  .invoice-number{white-space:nowrap;}
+  .inv78-tag{display:inline-block;padding:2px 8px;border-radius:10px;font-size:10.5px;font-weight:600;letter-spacing:.2px;background:#eef0f4;color:var(--dark);white-space:nowrap;}
+  .inv78-tag.gold{background:#f1e9cf;color:#7a5f17;} .inv78-tag.ok{background:#e3f2ea;color:#1e6b43;} .inv78-tag.warn{background:#fdecea;color:#B42318;} .inv78-tag.blue{background:#e8f0f7;color:#3B7BC4;} .inv78-tag.amber{background:#fdf1e3;color:#B54708;}
+  .inv78-line{font-size:11.5px;color:#777;margin:-6px 0 10px;line-height:1.45;}
+  .inv78-line.warn{color:#B42318;}
+  .inv78-grid{display:grid;grid-template-columns:repeat(auto-fill, minmax(300px, 1fr));gap:18px;padding:4px 0;}
+  #invoicesFilter{display:flex;gap:6px;flex-wrap:wrap;align-items:center;padding:12px 24px 0;}
+  #invoicesFilter .task-view-btn{padding:6px 12px;font-size:12px;}
+  #invoicesTotals{font-size:12px;color:#777;margin-left:auto;}
   .task-view-btn{padding:8px 14px;background:none;border:1px solid var(--border);border-radius:2px;font-size:12.5px;color:var(--grey);cursor:pointer;font-family:inherit;transition:all .2s;}
   .task-view-btn.active{background:var(--dark);color:var(--white);border-color:var(--dark);}
   .task-view-btn:hover{border-color:var(--dark);}
@@ -1518,6 +1536,7 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
         <h2>Invoices</h2>
         <button id="addInvoiceBtn" onclick="openGenerateInvoiceModal()">+ Generate Invoice</button>
       </div>
+      <div id="invoicesFilter"></div>
       <div id="invoicesGrid"></div>
     </div>
 
@@ -4174,21 +4193,114 @@ async function loadInvoices(){
   const grid = document.getElementById('invoicesGrid');
   grid.innerHTML = '<div class="stage-empty">Loading invoices...</div>';
   try{
-    const res = await fetch(`${API_BASE}/api/invoices`);
+    const res = await fetch(`${API_BASE}/api/invoices?all=1`); // build 78.4: every invoice, Perm Bridge weeks and credit notes included
     if(!res.ok) throw new Error('Server returned ' + res.status);
     const json = await res.json();
     const invoices = json.data || [];
-    if(!invoices.length){
-      grid.innerHTML = '<div class="stage-empty">No invoices generated yet.</div>';
-      return;
-    }
+    INV78.all = invoices;
     INVOICE_PAY_URLS = {};
     invoices.forEach(inv => { if(inv.payUrl) INVOICE_PAY_URLS[inv.number] = inv.payUrl; });
-    grid.innerHTML = invoices.slice().reverse().map(renderInvoiceCard).join('');
+    inv78Render();
   }catch(e){
     grid.innerHTML = `<div class="stage-empty">Could not load invoices (${e.message}).</div>`;
   }
 }
+
+/* ---------- build 78.4: one Invoices screen for everything Live 2 Help raises ----------
+   Placement fee invoices, weekly Perm Bridge invoices and credit notes, filtered here. A credited invoice shows as Credited
+   with the credit note that cancelled it. Perm Bridge invoices are managed from Perm Bridge and open there. */
+const INV78 = {all: [], filter: 'all'};
+const INV78_FILTERS = [['all', 'All'], ['fee', 'Placement fees'], ['bridge', 'Perm Bridge'], ['open', 'Unpaid'], ['credited', 'Credited and credit notes']];
+function inv78Is(i, f){
+  const st = String(i.status || '').toLowerCase(), cn = i.kind === 'credit_note';
+  if(f === 'fee') return i.source !== 'bridge';
+  if(f === 'bridge') return i.source === 'bridge';
+  if(f === 'open') return !cn && !/^(paid|void|refunded|cancelled)$/.test(st);
+  if(f === 'credited') return cn || st === 'void';
+  return true;
+}
+function inv78Render(){
+  const grid = document.getElementById('invoicesGrid'), bar = document.getElementById('invoicesFilter');
+  const all = INV78.all || [];
+  const g = n => '£' + Number(n || 0).toLocaleString('en-GB', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const yr = String(new Date().getFullYear());
+  const live = all.filter(i => i.kind !== 'credit_note' && String(i.status).toLowerCase() !== 'void');
+  const invoiced = live.filter(i => String(i.date).slice(0, 4) === yr).reduce((a, i) => a + Number(i.amount || 0), 0);
+  const unpaid = live.filter(i => !/^(paid|refunded|cancelled)$/i.test(String(i.status))).reduce((a, i) => a + Number(i.amountDue != null ? i.amountDue : i.amount || 0), 0);
+  const credited = all.filter(i => String(i.status).toLowerCase() === 'void').length;
+  if(bar) bar.innerHTML = INV78_FILTERS.map(([k, l]) => '<button class="task-view-btn' + (INV78.filter === k ? ' active' : '') + '" onclick="INV78.filter=\'' + k + '\';inv78Render()">' + l + ' (' + all.filter(i => inv78Is(i, k)).length + ')</button>').join('') +
+    '<span id="invoicesTotals">Invoiced in ' + yr + ': <b>' + g(invoiced) + '</b> &middot; Unpaid: <b>' + g(unpaid) + '</b>' + (credited ? ' &middot; Credited: ' + credited : '') + '</span>';
+  const list = all.filter(i => inv78Is(i, INV78.filter));
+  if(!list.length){ grid.innerHTML = '<div class="stage-empty">' + (all.length ? 'No invoices in this view.' : 'No invoices generated yet.') + '</div>'; return; }
+  grid.innerHTML = list.slice().reverse().map(i => i.source === 'bridge' ? invBridgeCard(inv78FromAdmin(i), {admin: true}) : renderInvoiceCard(i)).join('');
+}
+function inv78Visible(){ const v = document.getElementById('invoicesView'); return !!(v && v.offsetParent !== null); }
+// a Perm Bridge entry from /api/invoices?all=1 in the shape invBridgeCard reads
+function inv78FromAdmin(i){
+  return {number: i.number, kind: i.kind, company: i.company, candidate: i.candidateName, role: i.role, week: i.weekStart, total: i.amount, date: i.date, due: i.dueDate,
+    status: i.bridgeStatus, sentAt: i.sentAt, sentTo: i.sentTo, outboxId: i.outboxId, defaultTo: i.defaultTo, toSource: i.toSource, creditsNumber: i.creditsNumber,
+    creditedBy: i.creditedBy, creditedAt: i.creditedAt, creditReason: i.creditReason, reason: i.reason, payUrl: i.payUrl, paidAt: i.paymentDate, payMethod: i.paymentMethod};
+}
+// a row from /api/bridge/invoices in the same shape
+function inv78FromBridge(i){
+  return {number: i.number, kind: i.kind, company: i.company, candidate: i.candidate_name, role: i.role, week: i.week_start, total: i.total, date: i.date, due: i.due_date,
+    status: i.status, sentAt: i.sent_at, sentTo: i.sent_to, outboxId: i.outbox_id, defaultTo: i.default_to, toSource: i.to_source, creditsNumber: i.credits_number,
+    creditedBy: i.credited_by, creditedAt: i.credited_at, creditReason: i.credit_reason, reason: i.reason, payUrl: i.pay_url, paidAt: i.paid_at, payMethod: i.payment_method};
+}
+// build 79.2: copy the client's Pay by Bank link for a weekly Perm Bridge invoice
+async function inv78CopyPay(url){ showToast((await copyToClipboard(url)) ? 'Pay by Bank link copied - paste it into your email to the client' : 'Could not copy: ' + url); }
+// the invoice card for a weekly Perm Bridge invoice or a credit note, laid out like every other invoice card.
+// opts.admin: on the Admin Invoices tab (view, PDF and open in Perm Bridge); otherwise the Perm Bridge Invoices tab with every action.
+function invBridgeCard(i, opts){
+  opts = opts || {};
+  const e = escHtml49, n = String(i.number).replace(/'/g, '');
+  const cn = i.kind === 'credit_note', st = String(i.status || '');
+  const g = v => '£' + Math.abs(Number(v || 0)).toLocaleString('en-GB', {minimumFractionDigits:2, maximumFractionDigits:2});
+  const sent = !!i.sentAt;
+  const today = new Date().toISOString().slice(0, 10);
+  const overdue = !cn && !/^(paid|void|draft)$/.test(st) && i.due && i.due < today;
+  const tags = ['<span class="inv78-tag gold">Perm Bridge</span>'];
+  let cls = '';
+  if(cn){
+    cls = 'status-credit';
+    tags.push('<span class="inv78-tag warn">Credit note</span>');
+    tags.push(sent ? '<span class="inv78-tag ok">Sent &middot; completed</span>' : i.outboxId ? '<span class="inv78-tag amber">Email waiting for review</span>' : '<span class="inv78-tag">Not sent yet</span>');
+  }else if(st === 'void'){ cls = 'status-void'; tags.push('<span class="inv78-tag warn">Credited</span>'); }
+  else if(st === 'paid'){ cls = 'status-paid'; tags.push('<span class="inv78-tag ok">Paid</span>'); }
+  else if(overdue){ cls = 'status-overdue'; tags.push('<span class="inv78-tag amber">Overdue</span>'); }
+  else if(sent || st === 'sent'){ cls = 'status-sent'; tags.push('<span class="inv78-tag blue">Sent</span>'); }
+  else tags.push(i.outboxId ? '<span class="inv78-tag amber">Email waiting for review</span>' : '<span class="inv78-tag">Not sent yet</span>');
+  const lines = [];
+  if(cn) lines.push('Cancels invoice <b>' + e(i.creditsNumber) + '</b>' + (i.reason ? ': ' + e(i.reason) : ''));
+  if(st === 'void' && i.creditedBy) lines.push('<span class="warn">Cancelled by credit note <b>' + e(i.creditedBy) + '</b>' + (i.creditedAt ? ' on ' + fmtDateShort(i.creditedAt) : '') + (i.creditReason ? ': ' + e(i.creditReason) : '') + '. Not owed and not counted.</span>');
+  if(st === 'paid') lines.push('<span style="color:#1e6b43">Paid' + (i.payMethod === 'pay_by_bank' ? ' by Pay by Bank' : i.payMethod ? ' by bank transfer' : '') + (i.paidAt ? ' on ' + fmtDateShort(i.paidAt) : '') + '</span>');
+  if(sent) lines.push('Emailed to ' + e(i.sentTo || '') + ' on ' + fmtDateShort(i.sentAt));
+  else if(!cn && st !== 'void' && st !== 'paid' && i.defaultTo) lines.push('Goes to ' + e(i.defaultTo) + (i.toSource ? ' (' + e(i.toSource) + ')' : ''));
+  else if(cn && !sent && i.defaultTo) lines.push('Goes to ' + e(i.defaultTo) + (i.toSource ? ' (' + e(i.toSource) + ')' : ''));
+  const canMail = st !== 'void' && st !== 'paid';
+  let acts = '<button onclick="pb77.pdf(\'' + n + '\')">PDF</button>';
+  if(!cn && i.payUrl && st !== 'paid' && st !== 'void') acts += '<button onclick="inv78CopyPay(\'' + e(i.payUrl).replace(/'/g, '') + '\')" title="Copy the client\'s Pay by Bank link">Copy pay link</button>';
+  if(opts.admin){
+    if(canMail && i.outboxId && !sent) acts += '<button onclick="pb77.review(\'' + e(i.outboxId) + '\')" style="border-color:var(--gold);font-weight:600;">Review and send</button>';
+    acts += '<button onclick="inv78OpenBridge()">Open in Perm Bridge</button>';
+  }else{
+    if(canMail){
+      if(i.outboxId && !sent) acts += '<button onclick="pb77.review(\'' + e(i.outboxId) + '\')" style="border-color:var(--gold);font-weight:600;">Review and send</button>';
+      else if(!sent) acts += '<button onclick="pb77.send(\'' + n + '\')" style="border-color:var(--gold);font-weight:600;">Prepare email</button>';
+      else acts += '<button onclick="pb77.send(\'' + n + '\')" title="Prepare the same email again, for example if the client asks for another copy">Send again</button>';
+    }
+    if(!cn && st !== 'paid' && st !== 'void') acts += '<button onclick="pb77.paid(\'' + n + '\')">Mark paid</button><button class="danger" onclick="pb77.credit(\'' + n + '\')">Credit</button>';
+  }
+  return '<div class="invoice-card ' + cls + '">' +
+    '<div class="invoice-card-top"><span class="invoice-number">' + e(i.number) + '</span><span class="inv78-tags">' + tags.join('') + '</span></div>' +
+    '<div class="invoice-company">' + e(i.company) + '</div>' +
+    '<div class="invoice-candidate">' + e(i.candidate) + (i.role ? ' &middot; ' + e(i.role) : '') + (i.week ? ' &middot; week of ' + fmtDateShort(i.week) : '') + '</div>' +
+    '<div class="invoice-amount' + (cn ? ' neg' : st === 'void' ? ' void' : '') + '">' + (cn ? '-' : '') + g(i.total) + '</div>' +
+    '<div class="invoice-dates">' + (cn ? 'Credit note dated ' + fmtDateShort(i.date) : fmtDateShort(i.date) + ' &rarr; ' + fmtDateShort(i.due)) + '</div>' +
+    (lines.length ? '<div class="inv78-line">' + lines.join('<br>') + '</div>' : '') +
+    '<div class="invoice-card-actions">' + acts + '</div></div>';
+}
+function inv78OpenBridge(){ switchTab('permBridge'); setTimeout(function(){ if(window.pb77 && pb77.tab) pb77.tab('invoices'); }, 400); }
 
 // build 49.6: late payment charge under Terms clause 6.3 (1% of the original value, plus 1% per further full month)
 function invLateLine(inv){
@@ -4212,6 +4324,16 @@ async function invLateWaive(number, waive){
   }catch(e){ alert(e.message); }
 }
 function renderInvoiceCard(inv){
+  // build 78.4: a credited (void) invoice is locked and says which credit note cancelled it
+  if(String(inv.status).toLowerCase() === 'void'){
+    const e = escHtml49, cnN = String(inv.creditedBy || '').replace(/'/g, '');
+    return '<div class="invoice-card status-void"><div class="invoice-card-top"><span class="invoice-number">' + e(inv.number) + '</span><span class="inv78-tags"><span class="inv78-tag warn">Credited</span></span></div>' +
+      '<div class="invoice-company">' + e(inv.company) + '</div><div class="invoice-candidate">' + e(inv.candidateName) + (inv.role ? ' &middot; ' + e(inv.role) : '') + '</div>' +
+      '<div class="invoice-amount void">£' + Number(inv.amount).toLocaleString('en-GB', {minimumFractionDigits:2}) + '</div>' +
+      '<div class="invoice-dates">' + fmtDateShort(inv.date) + ' &rarr; ' + fmtDateShort(inv.dueDate) + '</div>' +
+      '<div class="inv78-line warn">' + (inv.creditedBy ? 'Cancelled by credit note <b>' + e(inv.creditedBy) + '</b>' + (inv.creditedAt ? ' on ' + fmtDateShort(inv.creditedAt) : '') + (inv.creditReason ? ': ' + e(inv.creditReason) : '') : 'Cancelled (void)') + '.<br>Not owed, not chased, left out of revenue, and no commission is paid on it.' + (inv.creditedBy ? (inv.creditSentAt ? '<br>Credit note emailed on ' + fmtDateShort(inv.creditSentAt) + '.' : '<br>Credit note not emailed yet.') : '') + '</div>' +
+      '<div class="invoice-card-actions"><button onclick="downloadInvoicePDF(\'' + String(inv.number).replace(/'/g, '') + '\')">Invoice PDF</button>' + (cnN ? '<button onclick="pb77.pdf(\'' + cnN + '\')">Credit note PDF</button>' : '') + '</div></div>';
+  }
   const statusClass = inv.status === 'paid' ? 'status-paid' : inv.status === 'sent' ? 'status-sent' : '';
   const methodLabel = inv.status === 'paid' && inv.paymentMethod
     ? `<div class="invoice-dates" style="color:#C9A84C;">Paid ${inv.paymentMethod === 'pay_by_bank' ? 'by Pay by Bank' : 'by bank transfer'}${inv.paymentDate ? ' on ' + fmtDateShort(inv.paymentDate) : ''}</div>` : '';
@@ -15143,7 +15265,7 @@ async function createPayrollEmail(){
     const paidOn = i => String(i.paymentDate || i.date || '').slice(0, 10);
     const inc = mine.filter(i => paidOn(i) <= cutISO);
     const moved = mine.filter(i => paidOn(i) > cutISO);
-    const waiting = invoices.filter(i => i.commissionAmount > 0 && empMatches(e, i.consultant) && String(i.status) !== 'paid');
+    const waiting = invoices.filter(i => i.commissionAmount > 0 && empMatches(e, i.consultant) && !/^(paid|void)$/.test(String(i.status))); // build 78.4: a credited invoice earns no commission
     const comm = round2(inc.reduce((s, i) => s + i.commissionAmount, 0));
     const pension = !epPensionActive(e, monthEnd) ? 0 : round2(((parseFloat(e.pensionPct) || 0) / 100) * (salary + (e.pensionOnComm === false ? 0 : comm)));
     const gross = round2(salary + comm);
@@ -15213,7 +15335,7 @@ function showPayrollModal(subject, body, invoiceNumbers, to){
   const _ric = renderInvoiceCard;
   renderInvoiceCard = function(inv){
     let html = _ric(inv);
-    if(!(signedInUser && signedInUser.admin) || !(Number(inv.commissionAmount) > 0)) return html;
+    if(!(signedInUser && signedInUser.admin) || !(Number(inv.commissionAmount) > 0) || String(inv.status).toLowerCase() === 'void') return html; // build 78.4: no commission on a credited invoice
     const paidOut = !!inv.commissionPaidDate;
     const due = inv.status === 'paid' && !paidOut;
     const status = paidOut ? 'Paid on ' + ukDate(inv.commissionPaidDate) : due ? 'Due - client has paid' : 'Not yet due - client has not paid';
@@ -16255,7 +16377,16 @@ function wm76Render(){
   const rows = WM.open ? '<div style="margin-top:6px;">' + mk57Table(['Candidate', 'Score', 'Role', 'Owner', ''], list.map((p, i) => [esc(p.name), esc(p.score),
     esc(p.role) + ' at <b>' + esc(p.company) + '</b><div class="pool-muted">' + (p.kind === 'advert' ? 'Role Finder advert' : 'Open client role') + '</div>', esc(p.ownerName),
     '<button class="p41-btn sm pri" onclick="wm76Go(' + i + ')">' + (p.kind === 'advert' ? 'Spec send' : 'Open matches') + '</button>']), 'No pairings this week.') + '</div>' : '';
-  el.innerHTML = '<div class="p41-panel" style="padding:10px 12px;">' + head + rows + '</div>';
+  // page build 79.3: an empty week says what was checked and why nothing was paired
+  let why = '';
+  if(!list.length && d.checked){
+    const c = d.checked, k = d.skipped || {};
+    const left = [['placed', k.placed], ['in process', k.in_process], ['no consent to share', k.consent], ['their own employer', k.employer], ['company sent to in the last 60 days', k.recent]].filter(x => x[1]).map(x => x[1] + ' ' + x[0]);
+    why = '<div class="pool-muted" style="margin-top:6px;">Checked ' + c.adverts + ' Role Finder advert' + (c.adverts === 1 ? '' : 's') + ' and ' + c.roles + ' open role' + (c.roles === 1 ? '' : 's') + '. ' +
+      (c.withScores ? c.withScores + ' of them have Pool match scores, with ' + c.strong + ' score' + (c.strong === 1 ? '' : 's') + ' of 65 or more' + (left.length ? ' (left out: ' + left.join(', ') + ')' : '') + '.' : 'None of them have Pool match scores yet.') +
+      ' Pairings come from Pool matches, so run Pool matches on an advert or open role to fill this list.</div>';
+  }
+  el.innerHTML = '<div class="p41-panel" style="padding:10px 12px;">' + head + rows + why + '</div>';
 }
 async function wm76Go(i){
   const p = wm76List()[i]; if(!p) return;
@@ -16507,7 +16638,7 @@ function rfxOpenSettings(){
       <div class="rfx-confirm" style="margin-top:16px;"><input type="checkbox" id="rfxSwOn" ${sw.enabled ? 'checked' : ''}><span><b>Automatic daily search</b><br><span class="rfx-sub">Searches the job boards every morning, finished by 7am UK time. The job board searches are free.</span></span></div>
       <div class="rfx-confirm"><input type="checkbox" id="rfxSwDive" ${sw.autoDive ? 'checked' : ''}><span><b>Automatic deep dives</b> on the top
         <select id="rfxSwDiveN" style="width:auto;padding:3px 6px;display:inline-block;">${[1,2,3,4,5,8,10].map(n => `<option ${Number(sw.diveCount) === n ? 'selected' : ''}>${n}</option>`).join('')}</select> companies each morning<br>
-        <span class="rfx-sub">This is the only part that uses AI credit: roughly 15p to 30p per deep dive. Automatic and manual deep dives share the monthly limit below. Deep dives this month so far: ${dives}, resetting on ${rfxRenewDate()} (about £${(dives * 0.15).toFixed(2)} to £${(dives * 0.3).toFixed(2)}).</span></span></div>
+        <span class="rfx-sub">This is the only part that uses AI credit: roughly 5p per deep dive (from build 79). A company with a deep dive in the last 30 days reuses it for free. Automatic and manual deep dives share the monthly limit below. Deep dives run this month so far: ${dives}, resetting on ${rfxRenewDate()}. The exact cost per deep dive is under Usage, AI spend.</span></span></div>
       <label>Monthly deep dive limit (automatic and manual together, no daily limit)</label>
       <div style="display:flex;align-items:center;gap:10px;"><input type="number" id="rfxSwCap" min="1" max="1000" value="${esc(sw.monthlyCap || c.diveMonthlyCap || 100)}" style="width:120px;" oninput="document.getElementById('rfxSwCapCost').textContent='Most it can cost: about £' + ((parseInt(this.value,10)||0) * 0.3).toFixed(0) + ' a month'"><span class="rfx-sub" id="rfxSwCapCost">Most it can cost: about £${((sw.monthlyCap || c.diveMonthlyCap || 100) * 0.3).toFixed(0)} a month</span></div>
       <label>Salary bands</label>
@@ -16709,16 +16840,16 @@ async function rfxConfirmDive(){
       - Save it all to this company so anyone can view it again for free
     </div>
     <div class="rfx-sec">Cost and allowance</div>
-    <div class="rfx-list">Uses AI credit, roughly 15p to 30p, and takes one to two minutes.<br>
+    <div class="rfx-list">Uses AI credit, roughly 5p, and takes one to two minutes. A company with a deep dive in the last 30 days opens its saved one for free instead.<br>
       <b>${used} of ${cap}</b> AI searches used this month (deep dives and competitor client finds share the limit)${left ? ', ' + left + ' left. Resets on ' + rfxRenewDate() + '.' : '. This month\'s limit has been reached, so this cannot run until ' + rfxRenewDate() + ' unless Dan raises the limit.'}
-      ${again ? '<br>This company already has a deep dive. Running it again replaces it and counts towards this month\'s limit.' : ''}</div>
+      ${again ? '<br>This company already has a deep dive. Refreshing it runs a new one, replaces the saved one and counts towards this month\'s limit.' : ''}</div>
     <div class="simple-form"><div class="actions">
       <button class="cancel" onclick="${again ? 'rfxRenderDive()' : "closeModal('rfxDiveModal')"}">Cancel</button>
-      <button class="save" ${left ? '' : 'disabled style="opacity:.5;cursor:not-allowed;"'} onclick="rfxRunDive()">Yes, run the deep dive</button>
+      <button class="save" ${left ? '' : 'disabled style="opacity:.5;cursor:not-allowed;"'} onclick="rfxRunDive(${again ? 'true' : 'false'})">${again ? 'Yes, refresh the deep dive' : 'Yes, run the deep dive'}</button>
     </div></div>`;
 }
 
-async function rfxRunDive(){
+async function rfxRunDive(refresh){
   const r = RFX.current;
   const body = document.getElementById('rfxDiveBody');
   body.innerHTML = `<h2>${esc(r.company)}</h2><div class="role-sub">${esc(r.role)} - ${esc(r.location)}</div>
@@ -16726,12 +16857,12 @@ async function rfxRunDive(){
     Checking Companies House, searching the web for the hiring team, scanning the company website for published contact details and writing the gatekeeper brief.</div>`;
   rfxLocal(r.id, {dive_status:'running'}); rfxRender();
   try{
-    const j = await b2Post('/api/role-finder/results/' + encodeURIComponent(r.id) + '/deep-dive', {});
+    const j = await b2Post('/api/role-finder/results/' + encodeURIComponent(r.id) + '/deep-dive', refresh ? {refresh: true} : {});
     rfxLocal(r.id, {...j.result});
     RFX.current = RFX.results.find(x => x.id === r.id) || r;
     RFX.dive = j.dive; rfxRender();
     if(document.getElementById('rfxDiveModal').classList.contains('visible') && RFX.current.id === r.id) rfxRenderDive();
-    else showToast('Deep dive ready for ' + r.company);
+    else showToast((j.reused ? 'Saved deep dive opened for ' : 'Deep dive ready for ') + r.company);
   }catch(e){
     rfxLocal(r.id, {dive_status:'failed'}); rfxRender();
     body.innerHTML += `<div class="rfx-check bad">The deep dive did not finish: ${esc(e.message)}</div><div class="actions" style="margin-top:12px;"><button class="gold-btn" onclick="rfxConfirmDive()">Try again</button></div>`;
@@ -16797,9 +16928,9 @@ function rfxRenderDive(){
     ${d.pattern ? `<div class="rfx-sub" style="margin-top:8px;">Email format: ${esc(d.pattern.pattern)} (${esc(d.pattern.evidence)})</div>` : ''}
     ${d.sources && d.sources.length ? `<div class="rfx-sec">Sources</div><div class="rfx-list">${d.sources.slice(0, 12).map(s => /^https?:/i.test(s) ? rfxLink(s) : esc(s)).join('<br>')}</div>` : ''}
     ${d.notes && d.notes.length ? `<div class="rfx-check bad" style="margin-top:10px;">${d.notes.map(esc).join('<br>')}</div>` : ''}
-    <div class="rfx-sub" style="margin-top:12px;">Deep dive ${esc(rfxAgo(d.at))}${d.by ? ' by ' + esc(d.by === 'system' ? 'the morning search' : userLabel(d.by)) : ''}.</div>
+    <div class="rfx-sub" style="margin-top:12px;">Deep dive ${esc(rfxAgo(d.at))}${d.by ? ' by ' + esc(d.by === 'system' ? 'the morning search' : userLabel(d.by)) : ''}.${d.reused ? ' Saved deep dive' + (d.reused.from_role && d.reused.from_role !== r.role ? ' from the ' + esc(d.reused.from_role) + ' advert' : '') + ', reused for free. The gatekeeper opener may mention that advert, so adjust it for this role or press Refresh.' : ''}</div>
     <div class="simple-form"><div class="actions">
-      <button class="cancel" onclick="rfxConfirmDive()">Run the deep dive again</button>
+      <button class="cancel" onclick="rfxConfirmDive()">Refresh (runs a new deep dive)</button>
       ${r.status !== 'added' ? `<button class="save" onclick="rfxOpenAdd('${esc(r.id)}')">Add to Lead Clients</button>` : '<button class="save" onclick="closeModal(\'rfxDiveModal\');switchTab(\'leadPipeline\')">Open Lead Pipeline</button>'}
     </div></div>`;
 }
@@ -18304,7 +18435,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '4 Dec 2026 - build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))))))))))) preview';
+var PAGE_BUILD = '8 Dec 2026 - build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))))))))))))) preview';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -18772,16 +18903,11 @@ function buildTagApply(){
   function pbInvoices(){
     const ready = PB.ts.filter(t => t.status === 'approved' && !t.invoice_number).length;
     let o = '<div class="p41-bar">' + (ready ? '<button class="gold-btn" onclick="pb77.invoiceAll()">Raise ' + ready + ' invoice' + (ready === 1 ? '' : 's') + ' from approved weeks</button>' : '<span class="s" style="color:var(--muted)">No approved weeks waiting to be invoiced.</span>') + '</div>';
-    o += '<div class="p41-panel"><div class="p41-list">';
+    // build 78.4: the same invoice cards as the Admin Invoices tab, where every invoice also appears
+    o += '<div class="p41-panel"><div class="s" style="color:var(--muted);font-size:12.5px;margin-bottom:10px">Every invoice and credit note here is also on the Admin Invoices tab and counted in KPI Reporting. A credited invoice is not owed and is left out of revenue.</div>';
     if(!PB.inv.length) o += '<div class="p41-empty">No invoices yet.</div>';
-    PB.inv.forEach(i => {
-      const cn = i.kind === 'credit_note';
-      o += '<div class="p41-row"><div class="m"><b>' + h(i.number) + '</b> ' + (cn ? '(credit note for ' + h(i.credits_number) + ')' : '') + '<div class="s">' + h(i.candidate_name) + ', ' + h(i.company) + (i.week_start ? ', week of ' + pbDate(i.week_start) : '') + '. ' + pbMoney(i.total) + (cn ? '' : ', due ' + pbDate(i.due_date)) + '</div></div><div class="p41-bar">' + pbStatusPill(i) +
-        '<button class="p41-btn sm" onclick="pb77.pdf(\'' + i.number + '\')">PDF</button>' +
-        (i.status !== 'void' && i.status !== 'paid' ? '<button class="p41-btn sm" onclick="pb77.send(\'' + i.number + '\')" >Prepare email</button>' : '') +
-        (!cn && i.status !== 'paid' && i.status !== 'void' ? '<button class="p41-btn sm" onclick="pb77.paid(\'' + i.number + '\')">Mark paid</button><button class="p41-btn sm" onclick="pb77.credit(\'' + i.number + '\')">Credit</button>' : '') + '</div></div>';
-    });
-    return o + '</div></div>';
+    else o += '<div class="inv78-grid">' + PB.inv.map(i => invBridgeCard(inv78FromBridge(i))).join('') + '</div>';
+    return o + '</div>';
   }
   const PB_REASONS = ['Cancelled and replaced: temp to perm agreed with the client', 'Raised in error', 'Wrong amount', 'Wrong hours on the timesheet', 'Client cancelled the placement', 'Other (write it below)'];
   function pbTools(){
@@ -19009,10 +19135,18 @@ function buildTagApply(){
     invoiceSheet: id => pbDo(() => post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/invoice', {}), 'Invoice raised.'),
     invoiceAll: () => pbDo(() => post41('/api/bridge/invoices/generate', {}), 'Invoices raised.'),
     pdf: n => window.open(authUrl(API_BASE + '/api/bridge/invoices/' + encodeURIComponent(n) + '/pdf'), '_blank'),
+    // build 78.4: the address is already known (for a credit note, whoever had the original invoice), so it is only confirmed
     send: n => {
-      const inv = PB.inv.find(i => i.number === n); const pl = PB.pl.find(p => p.id === inv.placement_id) || {};
-      const to = prompt('Prepare ' + n + ' for review. Which email address will it go to?', pl.billing_email || ''); if(!to) return;
-      pbDo(async () => { const r = await post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/send', {to}); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else toast41(r.message); return r; }, '');
+      const inv = PB.inv.find(i => i.number === n) || {}; const pl = PB.pl.find(p => p.id === inv.placement_id) || {};
+      if(inv.outbox_id && !inv.sent_at){ pb77.review(inv.outbox_id); return; }
+      const what = inv.kind === 'credit_note' ? 'credit note ' + n : 'invoice ' + n;
+      let to = inv.default_to || pl.billing_email || '';
+      if(to){
+        if(!confirm('Prepare ' + what + ' to send to:\n\n' + to + (inv.to_source ? '\n(' + inv.to_source + ')' : '') + '\n\nOK to open the email for review. Cancel to use a different address.')){
+          to = prompt('Send ' + what + ' to which email address?', to); if(!to) return;
+        }
+      }else{ to = prompt('No email address is saved for ' + (inv.company || 'this client') + ' yet. Send ' + what + ' to which address?', ''); if(!to) return; }
+      pbDo(async () => { const r = await post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/send', {to: to.trim(), cc: to.trim() === inv.default_to ? (inv.default_cc || '') : ''}); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else toast41(r.message); return r; }, '');
     },
     paid: async n => { const d = await pbAskDate('Mark as paid', 'The date the payment arrived', pbToday()); if(d) pbDo(() => post41('/api/bridge/invoices/' + encodeURIComponent(n) + '/paid', {date:d}), 'Marked paid.'); },
     credit: async n => { PB.tab = 'tools'; await pbFeeLoad(); pbRender(); const e = $('pbCfN'); if(e){ e.value = 'bridge|' + n; pb77.feePick(); } },
@@ -19022,10 +19156,14 @@ function buildTagApply(){
       let r = pbVal('pbCfR'); const x = pbVal('pbCfX').trim(); if(/^Other/.test(r)){ if(!x){ toast41('Write the reason in the note.'); return; } r = x; } else if(x) r += ': ' + x;
       if(!confirm('Cancel ' + i.number + ' for ' + i.candidate + '? A credit note will be created and the invoice marked void.')) return;
       pbDo(async () => {
-        if(i.src === 'bridge') { const re = i.week ? confirm('Put that week back to approved so it can be invoiced again?\n\nOK = yes\nCancel = no') : false; await post41('/api/bridge/invoices/' + encodeURIComponent(i.number) + '/credit', {reason:r, reissue:re}); }
-        else await post41('/api/bridge/credit-fee-invoice', {number:i.number, reason:r});
+        let made;
+        if(i.src === 'bridge') { const re = i.week ? confirm('Put that week back to approved so it can be invoiced again?\n\nOK = yes\nCancel = no') : false; made = await post41('/api/bridge/invoices/' + encodeURIComponent(i.number) + '/credit', {reason:r, reissue:re}); }
+        else made = await post41('/api/bridge/credit-fee-invoice', {number:i.number, reason:r});
         PB.tab = 'invoices'; await pbFeeLoad();
-      }, 'Credit note created. The invoice is now void.');
+        // build 78.4: straight on to the credit note email, to whoever had the original invoice
+        const cnNo = made && made.data && made.data.number;
+        if(cnNo) setTimeout(() => pb77.send(cnNo), 300);
+      }, 'Credit note created. The invoice is now void and its commission removed.');
     },
     saveSettings: () => {
       const keys = ['holiday_pct','employer_ni_rate','ni_threshold_weekly','pension_pct','ot_pay_mult','ot_charge_mult','terms_days','vat_pct','guarantee_weeks','accountant_fee_run','auto_confirm_hour']; const b = {};
@@ -21102,6 +21240,14 @@ function useAiHtml(){
     '<div class="b46-tile"><div class="n">' + gbp(a.week) + '</div><div class="l">Last 7 days</div></div>' +
     '<div class="b46-tile"><div class="n">' + gbp(a.monthTotal) + '</div><div class="l">This month' + (cap ? ' (' + pct + '% of budget)' : '') + '</div></div>' +
     '<div class="b46-tile"><div class="n">' + (cap ? gbp(cap) : 'Off') + '</div><div class="l">Monthly budget</div></div></div>';
+  const dv = a.dives || {};
+  if(dv.ran || dv.reused){
+    h += '<div class="b46-tiles">' +
+      '<div class="b46-tile"><div class="n">' + (dv.perDive != null ? gbp(dv.perDive) : '-') + '</div><div class="l">Cost per deep dive this month</div></div>' +
+      '<div class="b46-tile"><div class="n">' + (dv.ran || 0) + '</div><div class="l">Deep dives run (paid)</div></div>' +
+      '<div class="b46-tile"><div class="n">' + (dv.reused || 0) + '</div><div class="l">Saved deep dives reused (free)</div></div>' +
+      '<div class="b46-tile"><div class="n">' + gbp(dv.gbp || 0) + '</div><div class="l">Deep dives total</div></div></div>';
+  }
   h += '<div class="b46-note">Costs are estimates from Anthropic list prices, converted at ' + esc(st.fx || 0.79) + ' pounds per dollar. Logging started with build 46, so earlier spend is not included. At the budget, AI features pause with a message until the 1st of the month. Set the budget to 0 to turn the stop off.</div>';
   h += '<div class="b46-row"><div style="flex:1;min-width:140px;"><label>Monthly AI budget (£)</label><input type="number" id="aiCap" min="0" step="1" value="' + esc(cap || '') + '" placeholder="e.g. 25"></div>' +
     '<div style="flex:1;min-width:140px;"><label>Pounds per dollar</label><input type="number" id="aiFx" min="0.3" max="2" step="0.01" value="' + esc(st.fx || 0.79) + '"></div>' +
@@ -23485,8 +23631,8 @@ async function outboxReview(id, inline){
     const j = await b2Api('/api/outbox/' + encodeURIComponent(id));
     b46Close('obOv');
     rvOpen({title: (j.item.label || 'Email') + ' to ' + j.item.to, intro: 'Read it exactly as they will get it.', items: [j.item], token: j.token, sendLabel: 'Send now', noteId: j.item.canNote ? id : '',
-      onSend: async tok => { await b2Post('/api/outbox/' + encodeURIComponent(id) + '/send', {reviewToken: tok}); showToast('Email sent'); await obxLoad(true); if(typeof renderHome === 'function') renderHome(); if(inline && window.pb77 && pb77.reload) pb77.reload(); else outboxOpen(); },
-      onSkip: async () => { await b2Post('/api/outbox/' + encodeURIComponent(id) + '/skip', {}); showToast('Skipped'); await obxLoad(true); if(typeof renderHome === 'function') renderHome(); if(inline && window.pb77 && pb77.reload) pb77.reload(); else outboxOpen(); }});
+      onSend: async tok => { await b2Post('/api/outbox/' + encodeURIComponent(id) + '/send', {reviewToken: tok}); showToast('Email sent'); await obxLoad(true); if(typeof renderHome === 'function') renderHome(); if(typeof inv78Visible === 'function' && inv78Visible()) loadInvoices(); else if(inline && window.pb77 && pb77.reload) pb77.reload(); else outboxOpen(); },
+      onSkip: async () => { await b2Post('/api/outbox/' + encodeURIComponent(id) + '/skip', {}); showToast('Skipped'); await obxLoad(true); if(typeof renderHome === 'function') renderHome(); if(typeof inv78Visible === 'function' && inv78Visible()) loadInvoices(); else if(inline && window.pb77 && pb77.reload) pb77.reload(); else outboxOpen(); }});
   }catch(e){ showToast(e.message); if(!inline) outboxOpen(); }
 }
 
@@ -24433,7 +24579,7 @@ function k62Render(k){
   /* Cost */
   var rc = co.recurring;
   h += k75To('finance') + '<div class="k62-h">Cost <small>year to date unless stated</small></div><div class="tile-grid">' +
-    k62Tile('Margin after team and advertising', k62Money(co.profitYtd), {cls: co.profitYtd < 0 ? 'warn' : 'gold', sub: (co.marginPct == null ? '' : co.marginPct + '% of revenue. ') + 'Salary, pension, commission and advertising taken off'}) +
+    k62Tile('Margin after team and advertising', k62Money(co.profitYtd), {cls: co.profitYtd < 0 ? 'warn' : 'gold', sub: (co.marginPct == null ? '' : co.marginPct + '% of revenue. ') + 'Salary, pension, commission and advertising taken off' + (co.bridgeWorkerCostYtd ? ', and Perm Bridge worker cost ' + k62Money(co.bridgeWorkerCostYtd) : '')}) +
     k62Tile('Team cost', k62Money(co.teamCostYtd), {sub: 'Salary ' + k62Money(co.salaryYtd) + ', pension ' + k62Money(co.pensionYtd) + ', commission ' + k62Money(co.commissionYtd)}) +
     k62Tile('Team cost this month', k62Money(co.teamCostMonth.now), {arrow: k62Arrow(co.teamCostMonth, true, vs)}) +
     k62Tile('Advertising', k62Money(co.adSpendYtd), {sub: 'This month: ' + k62Money(co.adSpendMonth.now) + k62Arrow(co.adSpendMonth, true, vs)}) +
@@ -24594,7 +24740,7 @@ function p67Render(){
 function p67Year(y){ if(P67.d) P67.d.year = parseInt(y, 10); p67LoadYear(parseInt(y, 10)); }
 async function p67LoadYear(y){ try{ P67.d = await b2Api('/api/targets?year=' + y); P67.err = ''; p67Render(); }catch(e){ P67.err = e.message; p67Render(); } }
 async function p67SaveGoal(){
-  var lines = {}; ['partnership','suite','youth'].forEach(function(k){ var el = document.getElementById('p67L_' + k); if(el && el.value.trim() !== '') lines[k] = el.value; });
+  var lines = {}; ['partnership','suite','youth','bridge'].forEach(function(k){ var el = document.getElementById('p67L_' + k); if(el && el.value.trim() !== '') lines[k] = el.value; });
   P67.busy = true; P67.err = '';
   try{ await b2Post('/api/targets/goal', {year: P67.d.year, total: document.getElementById('p67Total').value, lines: lines}); showToast('Goal saved'); P67.d = await b2Api('/api/targets?year=' + P67.d.year + '&fresh=1'); }
   catch(e){ P67.err = e.message || 'Could not save the goal'; }
