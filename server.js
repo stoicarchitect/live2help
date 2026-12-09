@@ -10572,6 +10572,23 @@ async function buildDocx(kind, data, meta) {
     const site = data.site || {};
     const f = site.fields || {};
     const firstName = data.first_name || String(data.candidate_ref || '').split(' ')[0] || 'there';
+    // build 80: the entrance photo saved on the site, printed under Getting There
+    let sitePhoto = null, photoShown = false;
+    try {
+      if (site.id) {
+        const rec = (await clientSitesTable.list()).find(o => o.id === site.id);
+        const buf = await loadSitePhoto(rec);
+        const info = buf && imageInfo(buf);
+        if (info) sitePhoto = { buf, info, caption: String((rec && rec.photo_caption) || '').trim() };
+      }
+    } catch (e) { console.error('Site Pack photo:', e.message); }
+    const photoBlock = () => {
+      photoShown = true;
+      const w = Math.min(420, sitePhoto.info.width), h = Math.round((w * sitePhoto.info.height) / sitePhoto.info.width);
+      body.push(heading('Finding the Entrance'));
+      body.push(new Paragraph({ spacing: { after: 80 }, keepNext: true, children: [new ImageRun({ type: sitePhoto.info.type, data: sitePhoto.buf, transformation: { width: w, height: h }, altText: { title: 'Site entrance', description: 'Photo of the entrance to the interview site', name: 'entrance' } })] }));
+      if (sitePhoto.caption) body.push(para(sitePhoto.caption));
+    };
     body.push(new Paragraph({ spacing: { before: 200, after: 40 }, children: [run('Interview Day Site Pack', { bold: true, size: 52, color: DX.dark })] }));
     body.push(new Paragraph({ spacing: { after: 160 }, children: [run([data.candidate_ref, data.role_title, data.company].filter(Boolean).join('  \u00b7  '), { size: 21, color: DX.gold })] }));
     body.push(para(`Hi ${firstName}, everything below is designed to take the guesswork out of the day, so that all your energy goes into the interview itself.`));
@@ -10591,7 +10608,9 @@ async function buildDocx(kind, data, meta) {
       if (!rows.length) return;
       body.push(heading(sec));
       body.push(table([2800, 6560], rows));
+      if (idx === 0 && sitePhoto) photoBlock();
     });
+    if (sitePhoto && !photoShown) photoBlock();
 
     const contacts = [];
     if (f.contact1_name || f.contact1_phone || f.contact1_email) contacts.push({ label: 'On the day', value: [f.contact1_name, f.contact1_phone, f.contact1_email].filter(Boolean).join('  |  ') });
@@ -10951,12 +10970,211 @@ const clientSitesTable = makeSimpleTable({
   header: [
     'id', 'company', 'site_name', 'address', 'postcode', 'pdf_file_id', 'pdf_link', 'pdf_name',
     'logistics_json', 'checked', 'updated_by', 'updated_at',
+    // build 80: a site can be linked to a client contact (the hiring manager who interviews there),
+    // and can carry an entrance photo that goes into the Site Pack
+    'contact', 'photo_file_id', 'photo_name', 'photo_asset', 'photo_caption',
   ],
   path: '/api/client-sites',
   label: 'Client site',
   auditType: 'client_site',
   auditName: o => `${o.company} - ${o.site_name}`,
 });
+
+/* ---------- Build 80: site entrance photos ----------
+   A photo of the entrance (with the door or buzzer marked) is kept in the client's Site Info
+   folder in Drive and printed in the Site Pack, so a candidate can find the way in. A photo can
+   also come from the repo (photo_asset) for sites set up by the server itself. */
+const SITE_PHOTO_MAX = 8 * 1024 * 1024;
+function sitePhotoMime(buf) {
+  const info = imageInfo(buf);
+  if (!info) return '';
+  return info.type === 'png' ? 'image/png' : info.type === 'jpg' || info.type === 'jpeg' ? 'image/jpeg' : '';
+}
+async function loadSitePhoto(site) {
+  if (!site) return null;
+  try {
+    if (site.photo_file_id) {
+      const r = await getUploadDriveClient().files.get({ fileId: site.photo_file_id, alt: 'media' }, { responseType: 'arraybuffer' });
+      const buf = Buffer.from(r.data);
+      if (imageInfo(buf)) return buf;
+    }
+    if (site.photo_asset) {
+      const rel = String(site.photo_asset).replace(/\\/g, '/');
+      if (/^assets\/sites\/[a-z0-9._-]+$/i.test(rel)) {
+        const buf = fs.readFileSync(path.join(__dirname, rel));
+        if (imageInfo(buf)) return buf;
+      }
+    }
+  } catch (e) { console.error('Site photo could not be loaded:', e.message); }
+  return null;
+}
+
+app.get('/api/client-sites/:id/photo', async (req, res) => {
+  try {
+    const site = (await clientSitesTable.list()).find(o => o.id === req.params.id);
+    const buf = await loadSitePhoto(site);
+    if (!buf) return res.status(404).json({ error: 'This site has no photo' });
+    res.set('Content-Type', sitePhotoMime(buf) || 'image/jpeg');
+    res.set('Cache-Control', 'private, max-age=300');
+    res.send(buf);
+  } catch (e) { console.error('GET /api/client-sites/:id/photo error:', e.message); res.status(500).json({ error: e.message }); }
+});
+
+app.post('/api/client-sites/:id/photo', async (req, res) => {
+  try {
+    const { company, fileName, fileData, caption } = req.body || {};
+    if (!company) return res.status(400).json({ error: 'The company is required' });
+    if (!fileData) return res.status(400).json({ error: 'Choose a photo to upload' });
+    if (String(fileData).length > Math.ceil(SITE_PHOTO_MAX * 4 / 3) + 16) return res.status(400).json({ error: 'That photo is larger than 8MB' });
+    const buf = Buffer.from(String(fileData), 'base64');
+    const mime = sitePhotoMime(buf);
+    if (!mime) return res.status(400).json({ error: 'Upload the photo as a JPG or PNG' });
+    const sites = await clientSitesTable.list();
+    const site = sites.find(o => o.id === req.params.id);
+    const siteName = (site && site.site_name) || String(req.body.siteName || '').trim() || 'Site';
+    const folders = await ensureClientFolders(company);
+    const drive = getUploadDriveClient();
+    const ext = mime === 'image/png' ? '.png' : '.jpg';
+    const driveName = safeFileName(`Site Entrance ${company} ${siteName}`) + ext;
+    const media = { mimeType: mime, body: Readable.from([buf]) };
+    let saved;
+    try {
+      if (site && site.photo_file_id) {
+        saved = await drive.files.update({ fileId: site.photo_file_id, media, requestBody: { name: driveName }, fields: 'id, name, webViewLink' });
+      } else {
+        saved = await drive.files.create({ resource: { name: driveName, parents: [folders.siteInfoId] }, media, fields: 'id, name, webViewLink' });
+      }
+    } catch (e) { throw new Error(friendlyDriveError(e)); }
+    const file = { id: saved.data.id, name: saved.data.name || driveName, link: saved.data.webViewLink || '' };
+    let data = null;
+    if (site) {
+      data = await clientSitesTable.upsert({ ...site, photo_file_id: file.id, photo_name: file.name, photo_asset: '',
+        photo_caption: caption !== undefined ? String(caption || '').trim().slice(0, 500) : (site.photo_caption || ''),
+        updated_by: actorOf(req), updated_at: new Date().toISOString() });
+    }
+    auditLog(auditActorOf(req), 'site_photo_uploaded', 'client_site', `${company} - ${siteName}`, fileName ? String(fileName).slice(0, 120) : '');
+    res.json({ ok: true, file, data });
+  } catch (e) {
+    console.error('POST /api/client-sites/:id/photo error:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.delete('/api/client-sites/:id/photo', async (req, res) => {
+  try {
+    const site = (await clientSitesTable.list()).find(o => o.id === req.params.id);
+    if (!site) return res.status(404).json({ error: 'That site was not found' });
+    let driveNote = '';
+    if (site.photo_file_id) {
+      try { await getUploadDriveClient().files.update({ fileId: site.photo_file_id, requestBody: { trashed: true }, fields: 'id' }); }
+      catch (e) { if (!/404|not found/i.test(String((e && (e.code || e.message)) || ''))) driveNote = friendlyDriveError(e); }
+    }
+    const data = await clientSitesTable.upsert({ ...site, photo_file_id: '', photo_name: '', photo_asset: '', updated_by: actorOf(req), updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'site_photo_removed', 'client_site', `${site.company} - ${site.site_name}`, driveNote);
+    res.json({ ok: true, driveNote, data });
+  } catch (e) { console.error('DELETE /api/client-sites/:id/photo error:', e.message); res.status(500).json({ error: e.message }); }
+});
+
+/* Build 80: Venesta's Gravesend office, linked to Gary Edkins, with the entrance photo he sent
+   (glass double doors next to Savers, buzzer on the left). Added once; a marker in Settings stops it
+   coming back if the site is later deleted or renamed. */
+const SITE_SEED_GRAVESEND = '__seed-site-venesta-gravesend-v1';
+async function seedGravesendSite() {
+  try {
+    const marks = await settingsTable.list();
+    if (marks.some(o => o.id === SITE_SEED_GRAVESEND)) return;
+    const clients = (await readClientRows()).map(rowToClient);
+    const gary = clients.find(c => /\bgary\b/i.test(c.contactName) && /edkins/i.test(c.contactName));
+    const company = (gary && gary.company) || (clients.find(c => /venesta/i.test(c.company)) || {}).company;
+    if (!company) { console.log('Gravesend site: Venesta is not on the Clients tab yet, will try again next start'); return; }
+    const sites = await clientSitesTable.list();
+    const already = sites.find(s => rfxNormCompany(s.company) === rfxNormCompany(company) && /gravesend|DA11\s*0TA/i.test(`${s.site_name} ${s.address} ${s.postcode}`));
+    const fields = {
+      transport: "Gravesend railway station is about a 5 minute walk away. St George's Shopping Centre car parks are next to the square.",
+      directions: "The office entrance is a set of glass double doors in St George's Square, right next to Savers. Press the buzzer on the left-hand side of the doors and you will be let in. The office is on the 1st floor.",
+      building_floor: '1st floor, Units 19-22',
+      contact1_name: (gary && gary.contactName) || 'Gary Edkins',
+    };
+    const base = already || { id: 'site-gravesend-' + Date.now().toString(36), company, site_name: 'Gravesend office',
+      address: "1st Floor, Units 19-22, St George's Square, St George's Shopping Centre, Gravesend, Kent", postcode: 'DA11 0TA',
+      pdf_file_id: '', pdf_link: '', pdf_name: '', checked: 'yes' };
+    let f = {};
+    try { f = JSON.parse(base.logistics_json || '{}') || {}; } catch (e) { f = {}; }
+    Object.keys(fields).forEach(k => { if (!String(f[k] || '').trim()) f[k] = fields[k]; });
+    await clientSitesTable.upsert({ ...base, logistics_json: JSON.stringify(f),
+      contact: base.contact || (gary && gary.contactName) || 'Gary Edkins',
+      photo_asset: base.photo_file_id ? (base.photo_asset || '') : 'assets/sites/venesta-gravesend-entrance.jpg',
+      photo_caption: base.photo_caption || 'The entrance: glass double doors next to Savers. The buzzer is on the left-hand side.',
+      updated_by: 'system', updated_at: new Date().toISOString() });
+    await settingsTable.upsert({ id: SITE_SEED_GRAVESEND, value: new Date().toISOString(), updated_by: 'system' });
+    console.log(`Gravesend site ${already ? 'updated' : 'added'} for ${company}`);
+  } catch (e) { console.error('Gravesend site seed:', e.message); }
+}
+setTimeout(seedGravesendSite, 25000);
+
+/* Build 80: Venesta Business Coordinator (Sales and Projects), R010, Gravesend office, contact Gary Edkins.
+   Added once with its reference fixed at R010 so the form at /apply/r010/ is tied to it. If R010 is
+   already used by another role nothing is added and the log says so. */
+const ROLE_SEED_R010 = '__seed-role-r010-v1';
+const R010_CONTENT = `Business Co-ordinator (Sales and Projects)
+
+A growing business is looking for a Business Co-ordinator to join its internal sales and project team. This is a fast-paced, commercial role combining sales support, project co-ordination, customer management and phone-based activity. It is not a junior admin position.
+
+Key responsibilities
+- Manage a high volume of live projects from enquiry to order
+- Work closely with the Specification Manager and internal teams
+- Make outbound project calls and handle inbound customer enquiries
+- Set quality appointments for the Specification Manager
+- Convert quotes into orders and support team order intake targets
+- Achieve agreed call activity and time-on-phone targets
+- Support new business development within a defined area
+- Keep accurate project notes on the internal CRM system
+
+What we are looking for
+- Previous experience in a sales support, internal sales, business co-ordinator or commercial office role
+- A confident communicator, comfortable using the phone
+- Highly organised with strong attention to detail
+- Able to manage multiple priorities in a busy environment
+- Resilient, proactive and target-focused
+
+This role is not suitable for candidates with no prior office or commercial experience.
+
+What is on offer
+- £30,000 - £35,000 salary depending on experience
+- Permanent, full-time position
+- A busy, varied role with genuine responsibility
+- A supportive internal team`;
+async function seedRoleR010() {
+  try {
+    const marks = await settingsTable.list();
+    if (marks.some(o => o.id === ROLE_SEED_R010)) return;
+    const clients = (await readClientRows()).map(rowToClient);
+    const gary = clients.find(c => /\bgary\b/i.test(c.contactName) && /edkins/i.test(c.contactName));
+    const company = (gary && gary.company) || (clients.find(c => /venesta/i.test(c.company)) || {}).company;
+    if (!company) { console.log('R010: Venesta is not on the Clients tab yet, will try again next start'); return; }
+    const all = await rolesTable.listAll();
+    const roleName = 'Business Coordinator (Sales and Projects)';
+    const id = 'role-' + (company + '|' + roleName).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const taken = all.find(r => String(r.ref || '').trim().toUpperCase() === 'R010' && r.id !== id);
+    if (taken) {
+      console.error(`R010 is already used by ${taken.company} - ${taken.role}. The Business Coordinator role was not added; add it on the Roles tab and rename forms/r010.json to its reference.`);
+      await settingsTable.upsert({ id: ROLE_SEED_R010, value: 'skipped: R010 taken by ' + taken.id, updated_by: 'system' });
+      return;
+    }
+    const existing = all.find(r => r.id === id);
+    await rolesTable.upsert({ ...(existing || {}), id, company, role: roleName,
+      contact: (existing && existing.contact) || (gary && gary.contactName) || 'Gary Edkins',
+      salary_band: '£30,000 - £35,000', fee_percent: '20', pay_basis: 'annual', hours_per_week: '',
+      status: (existing && existing.status) || 'open', date_opened: (existing && existing.date_opened) || todayISO(), date_closed: '',
+      notes: (existing && existing.notes) || 'Suits BDMs, KAMs, internal sales, sales support and business co-ordinators. Interviews at the Gravesend office (entrance photo on the site).',
+      positions: '1', public_title: 'Business Coordinator - Sales and Projects', form_slug: 'r010', show_on_careers: 'Yes',
+      location: 'Gravesend', public_content: (existing && existing.public_content) || R010_CONTENT, ref: 'R010' });
+    publicRolesCache = { at: 0, list: null };
+    await settingsTable.upsert({ id: ROLE_SEED_R010, value: new Date().toISOString(), updated_by: 'system' });
+    console.log(`R010 Business Coordinator added for ${company}`);
+  } catch (e) { console.error('R010 role seed:', e.message); }
+}
+setTimeout(seedRoleR010, 30000);
 
 const SITE_SYSTEM = `You read a completed Site Onboarding Information Form for Live 2 Help Recruitment, a UK recruitment agency. The form was filled in by a client (or by a recruiter on a call) and describes what a candidate needs to know to attend an interview at the client's site.
 
@@ -11520,7 +11738,7 @@ function packFileNames(pack) {
 function packHasSite(pack) {
   const s = pack && pack.site;
   if (!s) return false;
-  return !!(s.address || Object.values(s.fields || {}).some(v => String(v || '').trim()));
+  return !!(s.address || s.has_photo || Object.values(s.fields || {}).some(v => String(v || '').trim()));
 }
 
 app.post('/api/interview-packs/docx', async (req, res) => {
@@ -18129,7 +18347,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '9 Dec 2026 - build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))))))))';
+const SERVER_BUILD = '9 Dec 2026 - build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.

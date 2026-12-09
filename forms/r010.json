@@ -1,0 +1,219 @@
+{
+  "slug": "r010",
+  "ref": "R010",
+  "title": "Business Coordinator - Sales and Projects",
+  "location": "Gravesend",
+  "employment": "Permanent, full time",
+  "intro": "A growing business in Gravesend is looking for a Business Coordinator to join its internal sales and project team. This is a fast-paced, commercial role combining sales support, project coordination, customer management and phone-based activity. It is not a junior admin position.",
+  "bullets": [
+    "£30,000 to £35,000 salary depending on experience",
+    "Manage a high volume of live projects from enquiry to order",
+    "Outbound project calls, inbound enquiries and appointment setting for the Specification Manager",
+    "Convert quotes into orders and support team order intake targets",
+    "Support new business development within a defined area",
+    "Permanent, full time, with a supportive internal team"
+  ],
+  "also": "This role would also suit Business Development Managers, Account Managers and Key Account Managers, Internal Sales Executives, Sales Support or Sales Coordinators, and Project Coordinators from a commercial office. Previous office or commercial experience is essential.",
+  "outro": "This form takes around 8 minutes. The more detail you give, the easier it is for us to put you forward.",
+  "about": [
+    {
+      "key": "location",
+      "label": "Where do you live, and roughly how long would your journey to Gravesend town centre take?",
+      "sheet": "Home location and journey time to Gravesend",
+      "type": "text",
+      "hint": "For example: DA12, about 15 minutes by car"
+    },
+    {
+      "key": "commute",
+      "label": "How would you get to work each day?",
+      "sheet": "How they would commute",
+      "type": "radio",
+      "options": ["I drive", "Train", "Bus", "Walk or cycle", "Not sure yet"]
+    },
+    {
+      "key": "rightToWork",
+      "label": "Do you have the right to work in the UK?",
+      "sheet": "Right to work in the UK",
+      "type": "radio",
+      "options": ["Yes", "No"]
+    },
+    {
+      "key": "officeBased",
+      "label": "This is a full-time, office-based role. Is that right for you?",
+      "sheet": "Happy with full-time office based",
+      "type": "radio",
+      "options": ["Yes", "I would need some flexibility", "No"]
+    }
+  ],
+  "sections": [
+    {
+      "legend": "Your background",
+      "questions": [
+        {
+          "key": "currentTitleType",
+          "label": "Which best describes your current or most recent role?",
+          "sheet": "Current role type",
+          "type": "select",
+          "options": [
+            "Business Development Manager or Executive",
+            "Account Manager or Key Account Manager",
+            "Internal Sales Executive",
+            "Sales Support or Sales Coordinator",
+            "Business Coordinator",
+            "Project Coordinator or Project Administrator",
+            "Customer Service in a commercial office",
+            "Other commercial office role",
+            "None of these"
+          ]
+        },
+        {
+          "key": "currentRole",
+          "label": "What is your current or most recent job title and employer?",
+          "sheet": "Current or most recent job title and employer",
+          "type": "text"
+        },
+        {
+          "key": "commercialYears",
+          "label": "How many years have you worked in a sales, commercial or commercial office role?",
+          "sheet": "Years in sales or commercial office roles",
+          "type": "select",
+          "options": ["None", "Less than 1 year", "1 - 2 years", "2 - 5 years", "5 - 10 years", "10 years or more"]
+        },
+        {
+          "key": "functions",
+          "label": "Which of these have you done as a regular part of your job?",
+          "sheet": "Functions done regularly",
+          "type": "checkbox",
+          "hint": "Tick all that apply",
+          "options": [
+            "Outbound sales or project calls",
+            "Handling inbound customer enquiries",
+            "Setting appointments for a field sales, specification or account manager",
+            "Writing or chasing quotes",
+            "Converting quotes into orders",
+            "Managing existing customer accounts",
+            "Winning new business in a territory or area",
+            "Coordinating projects from enquiry to order or delivery",
+            "Working to call activity or time-on-phone targets",
+            "Working to order intake or revenue targets"
+          ]
+        },
+        {
+          "key": "sector",
+          "label": "Which sectors have you sold into or worked in?",
+          "sheet": "Sectors",
+          "type": "checkbox",
+          "hint": "Tick all that apply",
+          "options": [
+            "Construction, building products or specification sales",
+            "Architects, contractors or fit-out",
+            "Manufacturing",
+            "Facilities management",
+            "Wholesale or distribution",
+            "Technology or services",
+            "Other"
+          ]
+        }
+      ]
+    },
+    {
+      "legend": "Phone work, projects and targets",
+      "questions": [
+        {
+          "key": "phoneComfort",
+          "label": "How comfortable are you spending a large part of your day on the phone, making and taking calls?",
+          "sheet": "Comfort on the phone (1 to 10)",
+          "type": "scale",
+          "ends": ["Not comfortable", "Very comfortable"]
+        },
+        {
+          "key": "callVolume",
+          "label": "Roughly how many business calls do you make or take on a typical day?",
+          "sheet": "Calls per day",
+          "type": "select",
+          "options": ["Under 10", "10 - 25", "25 - 50", "50 - 80", "Over 80"]
+        },
+        {
+          "key": "liveProjects",
+          "label": "How many live projects, quotes or accounts do you usually manage at one time?",
+          "sheet": "Live projects or accounts at once",
+          "type": "select",
+          "options": ["Under 10", "10 - 30", "30 - 60", "60 - 100", "Over 100", "Not applicable"]
+        },
+        {
+          "key": "targets",
+          "label": "Which targets have you worked to?",
+          "sheet": "Targets worked to",
+          "type": "checkbox",
+          "hint": "Tick all that apply",
+          "options": [
+            "Call activity or time on the phone",
+            "Appointments booked",
+            "Quotes issued or converted",
+            "Order intake or revenue",
+            "New accounts won",
+            "Account growth or retention",
+            "No formal targets"
+          ]
+        },
+        {
+          "key": "targetResult",
+          "label": "How did you perform against your main target over the last 12 months?",
+          "sheet": "Performance against target",
+          "type": "radio",
+          "options": ["Consistently above target", "Usually on target", "Sometimes below target", "I have not had a target"]
+        },
+        {
+          "key": "crm",
+          "label": "Which CRM or sales systems have you used?",
+          "sheet": "CRM and sales systems",
+          "type": "text",
+          "hint": "For example: Salesforce, HubSpot, Dynamics, Pipedrive, Sage, an in-house system"
+        }
+      ]
+    },
+    {
+      "legend": "Business development and account management",
+      "questions": [
+        {
+          "key": "newBusiness",
+          "label": "Have you been responsible for winning new business in a defined territory or area?",
+          "sheet": "New business in a territory",
+          "type": "radio",
+          "options": ["Yes, as a main part of my role", "Yes, some of the time", "No"]
+        },
+        {
+          "key": "accounts",
+          "label": "Have you managed and grown a portfolio of existing customer accounts?",
+          "sheet": "Managed and grew existing accounts",
+          "type": "radio",
+          "options": ["Yes, as a main part of my role", "Yes, some of the time", "No"]
+        },
+        {
+          "key": "officeSales",
+          "label": "This role is office and phone based, supporting a field Specification Manager. If you have been field based, how do you feel about that?",
+          "sheet": "Feelings on an office-based sales role",
+          "type": "radio",
+          "options": [
+            "I have always been office based",
+            "I would welcome being office based",
+            "I am open to it",
+            "I would prefer a field role"
+          ]
+        },
+        {
+          "key": "quoteToOrder",
+          "label": "Give an example of a quote or project you turned into an order. What did you do, and what was the result?",
+          "sheet": "Quote to order example",
+          "type": "textarea"
+        },
+        {
+          "key": "priorities",
+          "label": "Tell us about a busy time when you had many projects or enquiries on the go. How did you stay organised and keep accurate notes?",
+          "sheet": "Managing many priorities example",
+          "type": "textarea"
+        }
+      ]
+    }
+  ]
+}
