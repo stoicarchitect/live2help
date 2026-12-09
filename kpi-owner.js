@@ -21,6 +21,7 @@ export const KPI_SETTING_KEYS = Object.keys(KPI_SETTING_DEFAULTS);
 
 export const FORECAST_STAGES = ['submitted', 'interview_requested', 'interview_scheduled', 'interviewed', 'offer'];
 export const FORECAST_DEFAULTS = { submitted: 10, interview_requested: 20, interview_scheduled: 30, interviewed: 40, offer: 75 };
+const bridgeSplit = list => { const o = { trial: 0, cover: 0, other: 0 }; list.filter(i => i.source === 'bridge').forEach(i => { o[i.bridgeType || 'other'] += num(i.amount); }); return { trial: round2(o.trial), cover: round2(o.cover), other: round2(o.other) }; };
 const FILLED_STAGES = ['offer', 'start_date', 'day1', 'week1', 'month1'];
 const PLACED_STAGES = ['start_date', 'day1', 'week1', 'month1'];
 const INTERVIEW_STAGES = ['interview_requested', 'interview_scheduled', 'interviewed'];
@@ -218,6 +219,8 @@ function prepare(input) {
     const k = lc(`${c.name} - ${c.role}`);
     c.reached = new Set([c.stage, ...(reached.get(k) || [])]);
     c.offerDate = offerAt.get(k) || c.added;
+    // build 81: Perm Bridge workers on Terms v2.1 count as placed in the month they join the client payroll, not before
+    c.placedAt = c.bridgeJoined ? parseDate(c.bridgeJoined) : c.offerDate;
     c.lastMove = lastMove.get(k) || c.added;
     const role = storedRoles.find(r => lc(r.company) === lc(c.company) && lc(r.role) === lc(c.role));
     c.roleOpened = role ? parseDate(role.date_opened) : null;
@@ -343,10 +346,10 @@ export function computeOwnerKpi(input) {
   const byCo = new Map();
   roleRows.forEach(r => { const g = byCo.get(lc(r.company)) || { company: r.company, roles: 0, positions: 0 }; g.roles++; g.positions += r.positions; byCo.set(lc(r.company), g); });
   const fillSpeed = (a, b) => {
-    const s = cands.filter(c => FILLED_STAGES.includes(c.stage) && within(c.offerDate, a, b) && c.roleOpened).map(c => Math.max(0, Math.round((c.offerDate - c.roleOpened) / DAY)));
+    const s = cands.filter(c => FILLED_STAGES.includes(c.stage) && !c.onBridge && within(c.placedAt, a, b) && c.roleOpened).map(c => Math.max(0, Math.round((c.offerDate - c.roleOpened) / DAY)));
     return s.length ? round1(sum(s) / s.length) : null;
   };
-  const filled = (a, b) => cands.filter(c => FILLED_STAGES.includes(c.stage) && within(c.offerDate, a, b)).length;
+  const filled = (a, b) => cands.filter(c => FILLED_STAGES.includes(c.stage) && !c.onBridge && within(c.placedAt, a, b)).length;
   // conversion over the last 12 months of candidates, from every stage each one has reached
   const hit = (c, list) => list.some(s => c.reached.has(s));
   const cohort = cands.filter(c => within(c.added, d365, tomorrow));
@@ -466,6 +469,7 @@ export function computeOwnerKpi(input) {
     adSpendByRole: [...perRole.values()].map(g => ({ ...g, spend: round2(g.spend) })).sort((a, b) => b.spend - a.spend), adSpendGeneral: round2(generalSpend),
     hiresYtd, costPerHire: hiresYtd ? round2((teamYtd + adTotal) / hiresYtd) : null, adSpendPerHire: hiresYtd ? round2(adTotal / hiresYtd) : null,
     bridgeWorkerCostYtd: round2(bridgeYtd),
+    bridgeRevenueYtd: bridgeSplit(invoices.filter(i => within(i.d, yS, tomorrow))), // build 81: weekly invoices by Trial and Cover
     profitYtd: round2(profit), marginPct: ytdRevenue > 0 ? round1((profit / ytdRevenue) * 100) : null,
     marginNote: 'Revenue invoiced this year less salary, employer pension, commission, advertising and the cost of Perm Bridge workers. Other overheads and tax are not taken off.',
     recurring: { payroll: round2(monthlyPayroll), advertising: recurringAds, overheads: round2(overheads), totalPerMonth: round2(recurringTotal) },
@@ -628,7 +632,7 @@ export function computeMyKpi(input, userKey) {
   const qLabel = `Q${Math.floor(today.getUTCMonth() / 3) + 1} ${today.getUTCFullYear()}`;
   const target = t => new RegExp(`^${qLabel}$`, 'i').test(String(t.quarter).trim().replace(/\s+/g, ' '));
   const targets = (input.kpiTargets || []).filter(target);
-  const filledQ = cands.filter(c => FILLED_STAGES.includes(c.stage) && within(c.offerDate, qS, tomorrow)).length;
+  const filledQ = cands.filter(c => FILLED_STAGES.includes(c.stage) && !c.onBridge && within(c.placedAt, qS, tomorrow)).length;
   const first = n => lc(n).split(/\s+/)[0];
   const myPlacements = (a, b) => (input.invoices || []).filter(i => i && i.number && first(i.consultant) === key && within(parseDate(i.date), a, b)).length;
   const t = targets.find(x => lc(x.owner) === key) || null, team = targets.find(x => !lc(x.owner)) || null;

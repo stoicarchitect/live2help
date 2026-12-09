@@ -73,7 +73,7 @@ try {
   ok((await pub('GET', '/api/bridge-hours/nothex')).status !== 200, 'malformed hours link is refused');
 
   // Thomas at MSF with a site manager who confirms the hours
-  let r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Thomas Polisher', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30',
+  let r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Thomas Polisher', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 37.5, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30',
     worker_email: 'thomas@worker.test', hours_confirm_name: 'Shaun Site', hours_confirm_email: 'shaun@msf.test', billing_name: 'Accounts', billing_email: 'accounts@msf.test' });
   ok(r.status === 200, 'placement made ' + r.text.slice(0, 200));
   const pl = J(r).data;
@@ -161,7 +161,7 @@ try {
   ok(J(await call('GET', '/api/bridge/payroll?week=2026-11-30')).payslips[0].emailed_to === 'thomas@worker.test', 'payslip recorded as emailed');
 
   // auto-confirm: a week nobody answers, once the cut-off and a day's grace have passed
-  r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Jason Joiner', company: 'MSF', role: 'Bench Joiner', pay_rate: 15, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-23',
+  r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Jason Joiner', company: 'MSF', role: 'Bench Joiner', pay_rate: 15, hours_per_week: 37.5, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-23',
     worker_email: 'jason@worker.test', hours_confirm_name: 'Shaun Site', hours_confirm_email: 'shaun@msf.test', billing_email: 'accounts@msf.test' });
   const pj = J(r).data;
   r = await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pj.id, week_start: '2026-11-23', std_hours: 30 });
@@ -173,7 +173,7 @@ try {
   ok((await call('POST', '/api/bridge/confirmations/' + cj[0].id + '/resolve', 'dan', { note: 'x' })).status === 409, 'nothing to resolve without a query');
   await pool.query(`update st_bridge_confirmations set sent_at = $1 where timesheet_id = $2`, [new Date(Date.now() - 2 * 86400000).toISOString(), tj.id]);
   // a later hours confirmation (anyone's) runs the sweep; use a third worker's link to trigger it the way it happens live
-  r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Kim Query', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30',
+  r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Kim Query', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30',
     worker_email: 'kim@worker.test', hours_confirm_name: 'Shaun Site', hours_confirm_email: 'shaun@msf.test', billing_email: 'accounts@msf.test' });
   const pk = J(r).data;
   const tk = J(await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pk.id, week_start: '2026-11-30', std_hours: 37.5 })).data;
@@ -205,17 +205,17 @@ try {
   ok(J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === tk.id).every(c => c.status !== 'pending'), 'nothing left pending after approval by hand');
 
   // build 78.2: a monthly-paid worker is not in the weekly run
-  r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Mo Monthly', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30', pay_frequency: 'monthly',
+  r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Mo Monthly', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30', pay_frequency: 'monthly',
     worker_email: 'mo@worker.test', hours_confirm_name: 'Shaun Site', hours_confirm_email: 'shaun@msf.test', billing_email: 'accounts@msf.test' });
   const pm = J(r).data;
   ok(pm.pay_frequency === 'monthly', 'pay frequency saved as monthly');
-  ok(J(await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Wes Weekly', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30' })).data.pay_frequency === 'weekly', 'weekly by default');
+  ok(J(await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Wes Weekly', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30' })).data.pay_frequency === 'weekly', 'weekly by default');
   const tm = J(await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pm.id, week_start: '2026-12-07', std_hours: 37.5, ask: false })).data;
   ok(J(await call('POST', '/api/bridge/timesheets/' + tm.id + '/approve', 'dan', { approved_by: 'Shaun' })).after.invoice, 'monthly worker still invoiced weekly');
   const wr = J(await call('GET', '/api/bridge/payroll?week=2026-12-07')).run;
   ok(!wr.workers.some(x => x.name === 'Mo Monthly') && !wr.warnings.some(x => /Mo Monthly/.test(x.text)), 'monthly worker left out of the weekly run');
   // build 78.3: edit a week before and after the confirmation emails go
-  const pe = J(await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Eddie Edit', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30',
+  const pe = J(await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Eddie Edit', company: 'MSF', role: 'Polisher', pay_rate: 15, hours_per_week: 37.5, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30',
     worker_email: 'eddie@worker.test', hours_confirm_name: 'Shaun Site', hours_confirm_email: 'shaun@msf.test', billing_email: 'accounts@msf.test' })).data;
   const te = J(await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pe.id, week_start: '2026-12-14', std_hours: 37.5 })).data;
   let ce = J(await call('GET', '/api/bridge/confirmations')).data.filter(c => c.timesheet_id === te.id);

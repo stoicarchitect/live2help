@@ -3,13 +3,15 @@
 //   adf      - the assignment details form (confirmation of placement), signed by the site manager who confirms the hours
 // Pure: the words and the layout. Routes, tokens and storage are in server.js. Wording is drafted for Daniel Brown to approve.
 // No em dashes anywhere in the documents.
+//   confirm  - build 81: the Assignment Confirmation (Terms of Engagement v2.1, Schedule 1), which replaces the ADF for workers added from build 81
 import crypto from 'crypto';
 
-export const DOC_VERSION = { contract: '1.1 (December 2026)', adf: '1.1 (December 2026)' }; // 1.1: weekly pay on Fridays and weekly hours confirmation (build 78)
-export const DOC_TITLES = { contract: 'Temporary Worker Agreement', adf: 'Assignment Details and Confirmation of Placement' };
+export const DOC_VERSION = { contract: '1.2 (December 2026)', adf: '1.1 (December 2026)', confirm: '1.0 (December 2026)' }; // 1.1: weekly pay on Fridays and weekly hours confirmation (build 78)
+export const DOC_TITLES = { contract: 'Temporary Worker Agreement', adf: 'Assignment Details and Confirmation of Placement', confirm: 'Assignment Confirmation' };
 export const CONSENT = {
   contract: 'I have read this agreement and I agree to it. I understand that it applies from the first day I started work on this assignment, and that the date I sign is shown in the signature record.',
   adf: 'I have read this form and I confirm, on behalf of my company, that the details and terms above are correct and agreed.',
+  confirm: 'I have read this Assignment Confirmation and I confirm, on behalf of my company, that the details are correct and that the assignment runs on the Live 2 Help Terms of Engagement, version 2.1, including Schedule 1 (Perm Bridge).',
 };
 
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -19,7 +21,7 @@ export const longDate = iso => { const m = String(iso || '').match(/^(\d{4})-(\d
 const num = v => { const n = parseFloat(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return Number.isFinite(n) ? n : 0; };
 
 // the facts a document is built from, taken from the placement, the client's billing record and the settings
-export function docVars({ placement: p, billing, settings: st, fee, today }) {
+export function docVars({ placement: p, billing, settings: st, fee, today, breakdown, otRate }) {
   const b = billing || {};
   return {
     company: p.company || '', regName: b.reg_name || p.company || '', siteAddress: b.reg_address || '',
@@ -33,6 +35,9 @@ export function docVars({ placement: p, billing, settings: st, fee, today }) {
     termsDays: p.terms_days === '' || p.terms_days == null ? st.terms_days : num(p.terms_days), vatPct: p.vat_pct === '' || p.vat_pct == null ? st.vat_pct : num(p.vat_pct),
     po: p.po_number || '', contactName: p.billing_name || '', contactEmail: p.billing_email || '', hoursName: p.hours_confirm_name || '', hoursEmail: p.hours_confirm_email || '', cutoffHour: num(st.auto_confirm_hour) || 17,
     fee: fee || null, feeTermsDays: num(b.payment_terms_days) || 30, ref: String(p.id || '').toUpperCase(), prepared: today || '',
+    // build 81
+    type: p.assignment_type === 'trial' ? 'trial' : p.assignment_type === 'cover' ? 'cover' : '', clientFound: p.client_found === 'Yes', extHireUntil: p.ext_hire_until || '', site: p.site_address || '',
+    breakdown: breakdown || null, otRate: otRate || 0,
   };
 }
 
@@ -41,14 +46,14 @@ function contractBlocks(v) {
   const hh = String(v.cutoffHour || 17).padStart(2, '0') + ':00';
   const hrs = `${v.hours} hours a week, as set by ${v.company}'s rota`;
   return {
-    title: DOC_TITLES.contract, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: DOC_VERSION.contract,
+    title: DOC_TITLES.contract, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: v.type ? DOC_VERSION.contract : '1.1 (December 2026)', // documents are rebuilt from their saved facts, so a contract made before build 81 must keep its version and words
     blocks: [
       { p: ['This agreement is between **Live 2 Help Recruitment Ltd** ("we", "us", the employment business) and **' + v.worker + '** ("you").'] },
       { h: '1. What this agreement is' },
       { p: [`We employ you under a contract of employment and supply you to ${v.company} (the "client") to work for them on a temporary assignment. You are our employee, paid through our payroll. You are not employed by the client while this agreement lasts. We do not have to find you work, and you do not have to accept any assignment we offer.`,
         `This agreement applies from ${longDate(v.startDate)}, the first day you started work on this assignment. It records the terms that have applied from that day. The date you sign is shown in the signature record at the end.`] },
       { h: '2. Your assignment' },
-      { table: [row('Client', v.regName), row('Position', v.role), row('Place of work', v.siteAddress || 'The client site, as confirmed by the client'), row('Start date', longDate(v.startDate)), row('Hours', hrs),
+      { table: [row('Client', v.regName), row('Position', v.role), row('Place of work', v.site || v.siteAddress || 'The client site, as confirmed by the client'), row('Start date', longDate(v.startDate)), row('Hours', hrs),
         row('Expected length', v.plannedTransfer ? `Until you move to the client's own payroll, planned for ${longDate(v.plannedTransfer)}, or until the assignment ends sooner under section 9` : 'Until the assignment ends under section 9'), row('Day to day direction', `The client tells you what work to do and how. We remain your employer.`)] },
       { h: '3. Pay' },
       { table: [row('Hourly rate', `${gbp(v.payRate)} an hour, before tax and National Insurance`), row('Overtime', `Hours worked beyond ${v.hours} in a week, when the client has agreed them in advance, are paid at ${v.otPayMult} times your hourly rate`),
@@ -70,7 +75,7 @@ function contractBlocks(v) {
       { h: '9. Ending the assignment' },
       { p: ['Either of us can end this agreement and the assignment by giving one week\'s notice in writing. We can end it immediately for gross misconduct, serious breach of the client\'s safety rules, or if you no longer have the right to work in the UK. The client can end the assignment at any time, and we will tell you straight away. If it ends, we pay you everything you have earned up to the end date, including any holiday pay owed, and give you a P45.'] },
       { h: '10. Moving to the client permanently' },
-      { p: [`${v.company} plans to take you on as their own permanent employee${v.plannedTransfer ? ' from ' + longDate(v.plannedTransfer) : ''}. If that happens, your employment with us ends on the day before you start with them, and we will pay you everything owed and give you a P45. You will not be charged any fee. We may charge the client a placement fee, which is a matter between us and the client. Nothing in this agreement stops you working for the client or for anyone else, once your assignment has ended.`] },
+      { p: [`${v.company} ${v.type === 'trial' ? 'may take you on as their own permanent employee after a trial period, which is not guaranteed' : 'plans to take you on as their own permanent employee'}${v.plannedTransfer ? (v.type === 'trial' ? '. The date discussed is ' : ' from ') + longDate(v.plannedTransfer) : ''}. If that happens, your employment with us ends on the day before you start with them, and we will pay you everything owed and give you a P45. You will not be charged any fee. We may charge the client a placement fee, which is a matter between us and the client. Nothing in this agreement stops you working for the client or for anyone else, once your assignment has ended.`] },
       { h: '11. Right to work' },
       { p: ['We must check that you have the right to work in the UK before you start, and keep copies of what we see. You confirm that the documents and information you give us are genuine and correct, and you will tell us straight away if your right to work changes.'] },
       { h: '12. Your information' },
@@ -121,9 +126,44 @@ function adfBlocks(v) {
   };
 }
 
+// build 81: confirms one assignment under Schedule 1 of the Terms of Engagement v2.1. The rules are in the Terms, so this document only
+// states the facts of the assignment and what they mean for this worker, and never sets a different rule.
+function confirmBlocks(v) {
+  const hh = String(v.cutoffHour || 17).padStart(2, '0') + ':00', b = v.breakdown || {}, trial = v.type === 'trial';
+  const hours = v.hoursName ? v.hoursName + (v.hoursEmail ? ', ' + v.hoursEmail : '') : 'To be named by the client';
+  const assignment = [row('Worker', v.worker), row('Role', v.role), row('Client', v.regName), row('Site', v.site || v.siteAddress || 'The client site'), row('Start date', longDate(v.startDate)),
+    row('Expected length', v.plannedTransfer ? `Until ${longDate(v.plannedTransfer)}, when the worker is planned to join the client's payroll` : trial ? 'Up to 12 weeks' : 'Until the client is ready to take the worker onto its own payroll'),
+    row('Basic hours', `${v.hours} hours a week`), row('Hours contact', hours)];
+  const joining = trial
+    ? { p: [`This is a Perm Bridge Trial. If the client takes ${v.worker} onto its own payroll, a Conversion Fee is payable under paragraph 9.2 of Schedule 1. It depends on the complete weeks worked and the annual equivalent salary of the role:`] }
+    : { p: [v.clientFound
+      ? `This is a Perm Bridge Cover assignment. The client found ${v.worker} itself and asked us only to employ them in the meantime, so **no Transfer Fee is payable** when they join the client's payroll.`
+      : `This is a Perm Bridge Cover assignment and we introduced ${v.worker} to the client, so a **Transfer Fee applies** when they join the client's payroll. It is the permanent placement fee in clause 3.3 of the Terms, worked out on the salary they join on.${v.fee ? ` On the current pay rate and hours, an annual salary of ${gbp(v.fee.salary)}, that is ${v.fee.rate}%, or **${gbp(v.fee.fee)}**.` : ''} Weekly charges already paid are not deducted.`] };
+  const blocks = [
+    { p: [`This confirms the supply of **${v.worker}** to **${v.regName}** (the "client") by **Live 2 Help Recruitment Ltd** ("we", "us") as a **Perm Bridge ${trial ? 'Trial' : 'Cover'}**. It is the Assignment Confirmation described in Schedule 1 (Perm Bridge) of our Terms of Engagement, version 2.1, and those Terms apply to this assignment.`] },
+    { h: '1. The assignment' }, { table: assignment.concat([row('Type', trial ? 'Perm Bridge Trial' : 'Perm Bridge Cover')]) },
+    { h: '2. The hourly charge' },
+    { table: [row('Worker\'s pay rate', `${gbp(b.pay)} an hour`), row(`Holiday accrual (${b.holiday_pct}%)`, gbp(b.holiday)), row('Employer National Insurance', gbp(b.ni)), row('Employer pension', b.pension > 0 ? gbp(b.pension) : 'None at present'), row('Our margin', gbp(b.margin)), row('Charge rate', `**${gbp(v.chargeRate)} an hour** for each hour worked`),
+      row('Overtime', `Hours beyond ${v.hours} a week, agreed in advance by the client, are paid to the worker at ${v.otPayMult} times their rate and charged at ${gbp(v.otRate)} an hour, with the same margin`), row('VAT', v.vatPct > 0 ? `${v.vatPct}% is added to each invoice` : 'Not charged unless the law changes')] },
+    { h: '3. Hours and invoices' },
+    { table: [row('Confirming hours', `Each Monday we email the hours contact the hours for the week before. Hours not confirmed or corrected by ${hh} on the Tuesday are treated as confirmed`), row('Invoices', `One a week, due ${v.termsDays} days from the invoice date, by bank transfer or Pay by Bank`), row('Invoices go to', v.contactName ? v.contactName + (v.contactEmail ? ', ' + v.contactEmail : '') : 'The client\'s accounts contact'), row('Purchase order', v.po || 'None given')] },
+    { h: '4. Joining the client\'s payroll' }, joining];
+  if (trial) blocks.push({ table: [row('Salary up to £25,000', '£1,500 in weeks 1 to 8, £750 in weeks 9 to 12, nil after 12 complete weeks'), row('£25,001 to £35,000', '£2,000 in weeks 1 to 8, £1,000 in weeks 9 to 12, nil after 12 complete weeks'), row('£35,001 and above', '£3,000 in weeks 1 to 8, £1,500 in weeks 9 to 12, nil after 12 complete weeks')] });
+  blocks.push({ table: [
+    row('Extended Hire Period', trial ? 'To the end of the worker\'s 12th complete week. The client can choose this instead of the fee by telling us in writing before the worker joins its payroll'
+      : v.clientFound ? 'Not needed, because no Transfer Fee applies'
+        : v.extHireUntil ? `To ${longDate(v.extHireUntil)}. The client can choose this instead of the fee by telling us in writing before the worker joins its payroll` : 'To be agreed in writing if the client wants to choose it instead of the fee'),
+    row('Notice', 'The client tells us in writing at least 5 Business Days before the worker joins its payroll, with the start date and salary'),
+    row('Guarantee', 'Our 3-month replacement guarantee runs from the day the worker joins the client\'s payroll, if every invoice for the worker was paid within terms')] });
+  blocks.push({ h: '5. After 12 weeks' }, { p: ['Once the worker has completed 12 weeks in the same role, the law entitles them to the same basic pay and working conditions as a comparable employee of the client. Please give us those details before the assignment starts, and tell us if they change. Paragraph 7 of Schedule 1 explains how the charge is adjusted.'] },
+    { h: '6. Signing' }, { p: ['The person signing confirms they are allowed to sign for the client, and that they have read the Terms of Engagement, version 2.1.'] });
+  return { title: DOC_TITLES.confirm, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: DOC_VERSION.confirm, blocks, sign: { party: 'client', label: `Signed for ${v.regName}`, askTitle: true, agency: 'Daniel Brown, Managing Director, for Live 2 Help Recruitment Ltd' } };
+}
+
 export function buildDoc(kind, vars) {
   if (kind === 'contract') return contractBlocks(vars);
   if (kind === 'adf') return adfBlocks(vars);
+  if (kind === 'confirm') return confirmBlocks(vars);
   throw new Error('Unknown document');
 }
 

@@ -136,7 +136,7 @@ function cover(doc, logo, meta) {
 }
 function ensure(doc, h) { if (doc.y + h > PAGE.h - 62) doc.addPage(); }
 
-function drawTable(doc, b) {
+function drawTable(doc, b, measure) {
   const W = PAGE.w - 2 * PAGE.m, cols = Math.max(b.head ? b.head.length : 0, ...b.rows.map(r => r.length), 1);
   const weights = Array.from({ length: cols }, (_, c) => {
     const lens = [...(b.head ? [b.head[c]] : []), ...b.rows.map(r => r[c])].filter(Boolean).map(x => plain(x).length);
@@ -146,8 +146,10 @@ function drawTable(doc, b) {
   const widths = weights.map(w => W * w / total);
   const pad = 5;
   const cellH = (segs, w, bold) => { doc.font(bold ? F.bold : F.reg).fontSize(8.6); return doc.heightOfString(plain(segs || [{ t: ' ' }]) || ' ', { width: w - 2 * pad }) + 2 * pad - 1; };
+  const rowH = (cells, header) => Math.max(...Array.from({ length: cols }, (_, c) => cellH(cells[c], widths[c], header || (cells[c] || []).some(s => s.b))));
+  if (measure) return (b.head ? rowH(b.head, true) : 0) + b.rows.reduce((a, r) => a + rowH(r, false), 0);
   const drawRow = (cells, header, shade) => {
-    const h = Math.max(...Array.from({ length: cols }, (_, c) => cellH(cells[c], widths[c], header || (cells[c] || []).some(s => s.b))));
+    const h = rowH(cells, header);
     ensure(doc, h);
     const y = doc.y;
     if (header) doc.rect(PAGE.m, y, W, h).fill(NAVY); else if (shade) doc.rect(PAGE.m, y, W, h).fill(LIGHT);
@@ -172,12 +174,24 @@ function drawTable(doc, b) {
   doc.x = PAGE.m;
 }
 
+// build 81: a short table is never split over two pages, and the bold title and sentence that introduce it stay with it
+const KEEP_TABLE = 260;
+function keepWithTable(doc, blocks, i) {
+  const W = PAGE.w - 2 * PAGE.m; let h = 0, j = i;
+  const title = x => x && x.type === 'p' && x.inline.every(y => y.b);
+  for (; j < blocks.length && blocks[j].type === 'p' && (j === i || (j === i + 1 && title(blocks[i]) && !title(blocks[j]))); j++) { doc.font(F.reg).fontSize(9.4); h += doc.heightOfString(plain(blocks[j].inline), { width: W, lineGap: 2.2 }) + 6; }
+  if (!blocks[j] || blocks[j].type !== 'table') return 0;
+  const t = drawTable(doc, blocks[j], true);
+  return t <= KEEP_TABLE ? h + t + 6 : 0;
+}
 function drawBlocks(doc, blocks) {
   const W = PAGE.w - 2 * PAGE.m;
-  for (const b of blocks) {
+  for (const [i, b] of blocks.entries()) {
     doc.x = PAGE.m;
+    if (b.type === 'table' || (b.type === 'p' && !(blocks[i - 1] && blocks[i - 1].type === 'p' && blocks[i - 1].inline.every(s => s.b)))) { const k = keepWithTable(doc, blocks, i); if (k) ensure(doc, k); }
     if (b.type === 'h') {
-      ensure(doc, 60);
+      const next = blocks[i + 1]; // a heading straight above a short list keeps the whole list with it
+      ensure(doc, 60 + (next && next.type === 'list' && next.items.length <= 10 ? next.items.length * 16 : keepWithTable(doc, blocks, i + 1)));
       doc.moveDown(0.7);
       doc.font(F.bold).fontSize(b.level === 2 ? 12.5 : 10.5).fillColor(NAVY).text(plain(b.inline), PAGE.m, doc.y, { width: W });
       if (b.level === 2) { const y = doc.y + 2; doc.moveTo(PAGE.m, y).lineTo(PAGE.m + W, y).lineWidth(1.2).strokeColor(GOLD).stroke(); doc.y = y + 5; }

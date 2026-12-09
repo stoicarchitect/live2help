@@ -10,7 +10,7 @@ if (!dbUrl) { console.log('bridge server test skipped: set TEST_DATABASE_URL to 
 let n = 0; const ok = (c, m) => { assert.ok(c, m); n++; };
 const pool = new pg.Pool({ connectionString: dbUrl });
 await pool.query('drop schema public cascade; create schema public');
-const srv = spawn('node', ['server.js'], { env: { ...process.env, NODE_ENV: 'test', PORT: '3995', ANTHROPIC_API_KEY: 'x', DATABASE_URL: dbUrl, PG_LIVE_GROUPS: 'system,clients,candidates,records,rolefinder,planning,other',
+const srv = spawn('node', ['server.js'], { env: { ...process.env, NODE_ENV: 'test', PORT: '3995', ANTHROPIC_API_KEY: 'x', DATABASE_URL: dbUrl, PG_LIVE_GROUPS: 'system,clients,candidates,records,rolefinder,planning,other,finance', SHEET_ID: 'test-tracker-sheet', GOOGLE_SERVICE_ACCOUNT_JSON: JSON.stringify({ type: 'service_account', client_email: 'test@test.iam.gserviceaccount.com', private_key: '-----BEGIN PRIVATE KEY-----\nx\n-----END PRIVATE KEY-----\n' }),
   BREVO_SMTP_HOST: '127.0.0.1', BREVO_SMTP_PORT: '1', BREVO_SMTP_USER: 'x', BREVO_SMTP_PASS: 'x', BREVO_SENDER_EMAIL: 'sender@l2h.test', REMINDER_EMAIL_TO: 'dan@l2h.test', CRON_SECRET: 'secret', COMPANIES_HOUSE_API_KEY: '' }, stdio: ['ignore', 'pipe', 'pipe'] });
 let log = ''; srv.stdout.on('data', x => { log += x; }); srv.stderr.on('data', x => { log += x; });
 const call = async (method, path, role = 'dan', body) => {
@@ -28,11 +28,14 @@ try {
   ok(J(await call('GET', '/api/bridge/summary')).active === 0, 'empty summary');
 
   // Thomas at MSF: £16 an hour, charge £3 an hour on top of the full cost
-  let r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Thomas', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30' });
+  let r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Thomas', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 37.5, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2026-11-30' });
   ok(r.status === 200, 'create placement ' + r.text.slice(0, 200));
   const pl = J(r).data;
   ok(Math.abs(parseFloat(pl.charge_rate) - 23.24) < 0.011, 'charge rate on cost is 23.24: ' + pl.charge_rate);
-  ok(pl.guarantee_start === '2026-11-30', 'guarantee defaults to first day on site');
+  ok(pl.guarantee_start === '' && pl.terms_set === 'v21', 'build 81: the guarantee does not start until they join the client payroll');
+  // the rest of this test follows Thomas as he is live: on the ADF made before build 81, with the guarantee from the first day on site
+  await pool.query("update st_bridge_placements set terms_set = 'adf', guarantee_start = '2026-11-30' where id = $1", [pl.id]);
+  await new Promise(r => setTimeout(r, 5500));
   ok((await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'X', company: 'MSF', pay_rate: 2, charge_mode: 'fixed_rate', charge_value: 20, start_date: '2026-11-30' })).status === 400, 'a pay rate of 2 is refused');
   ok((await call('POST', '/api/bridge/preview', 'dan', { pay_rate: 16, charge_mode: 'fixed_rate', charge_value: 18 })).text.includes('below'), 'loss making rate is warned about');
 
@@ -171,8 +174,8 @@ try {
   const qd = J(await call('GET', '/api/outbox', 'dan')); const aq = (qd.pending || []).find(x => x.kind === 'bridge_mail' && /acc@example.com/.test(JSON.stringify(x)));
   ok(!!aq, 'it is waiting in Emails to review, addressed to the saved accountant');
   ok(J(await call('GET', '/api/bridge/starters?placement=' + pl.id, 'dan')).data[0].statement === 'A', 'statement A listed');
-  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/perm-invoice', 'dan', {})).status === 409, 'permanent invoice needs the move to permanent first');
-  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/perm-invoice', 'ella', {})).status === 403, 'ella cannot raise it');
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/fee-invoice', 'dan', {})).status === 409, 'the fee is not invoiced before they join');
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/join', 'ella', {})).status === 403, 'ella cannot raise it');
 
   // nothing goes out on its own: every email waits in Emails to review
   r = await call('POST', '/api/bridge/documents/' + J(await call('GET', '/api/bridge/documents?placement=' + pl.id, 'dan')).data.find(d => d.kind === 'adf').id + '/send', 'dan', {});
@@ -189,23 +192,24 @@ try {
   ok(J(await call('GET', '/api/outbox', 'dan')).pending.filter(o => o.kind === 'bridge_mail' && o.to === 'thomas@example.com').length === 1, 'asking again replaces the waiting copy');
   r = await call('POST', '/api/bridge/invoices/' + J(await call('GET', '/api/bridge/invoices', 'dan')).data.find(i => i.kind !== 'credit_note' && i.status === 'draft').id + '/send', 'dan', { to: 'shaun@msf.test' });
   ok(r.status === 200 && J(r).queued === true, 'invoice email is queued ' + r.text.slice(0, 120));
-  // move to permanent: needs everything invoiced, then the fee is suggested
-  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', {})).status === 400, 'transfer needs a start date');
+  // joining the client payroll (build 81, more in test-build-81-server.mjs)
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/join', 'dan', { salary: 31200 })).status === 400, 'joining needs a date');
   await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2026-12-14', std_hours: 37.5 });
-  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', { perm_start_date: '2027-01-04' })).status === 409, 'transfer blocked while a week is open');
+  ok((await call('POST', '/api/bridge/placements/' + pl.id + '/join', 'dan', { join_date: '2026-12-09', salary: 31200, confirm: true, expected_fee: 6240 })).status === 409, 'blocked while there are hours after the join date');
   const t3 = J(await call('GET', '/api/bridge/timesheets', 'dan')).data.find(t => t.week_start === '2026-12-14');
   await call('DELETE', '/api/bridge/timesheets/' + t3.id, 'dan');
-  r = await call('POST', '/api/bridge/placements/' + pl.id + '/transfer', 'dan', { perm_start_date: '2027-01-04' });
-  ok(r.status === 200 && J(r).perm && J(r).perm.fee > 0 && J(r).guarantee_end, 'transferred with a fee ' + r.text.slice(0, 200));
+  r = await call('POST', '/api/bridge/placements/' + pl.id + '/join', 'dan', { join_date: '2026-12-09', salary: 31200 });
+  ok(r.status === 200 && J(r).preview && J(r).fee === 6240 && J(r).terms_days === 30 && J(r).guarantee_start === '2026-11-30', 'ADF: 20% of 31,200, usual 30 day terms, guarantee from the first day on site ' + r.text.slice(0, 300));
+  r = await call('POST', '/api/bridge/placements/' + pl.id + '/join', 'dan', { join_date: '2026-12-09', salary: 31200, confirm: true, expected_fee: 6240 });
+  ok(r.status === 200 && J(r).joined && J(r).closed.closed, 'joined, and closed because every week is invoiced ' + r.text.slice(0, 400));
   ok((await call('PUT', '/api/bridge/placements/' + pl.id, 'dan', { charge_value: 30 })).status === 409, 'a transferred placement cannot be edited');
-  ok(J(await call('GET', '/api/bridge/placements', 'dan')).data.find(x => x.id === pl.id).perm_fee.fee > 0, 'transferred placement shows the permanent fee');
 
   // accrued holiday
   {
     const done = J(await call('GET', '/api/bridge/placements', 'dan')).data.find(x => x.id === pl.id);
     ok(done.holiday && done.holiday.mode === 'accrued' && done.holiday.balance > 0, 'accrued is the default and a balance has built up ' + JSON.stringify(done.holiday));
     ok(parseFloat(done.holiday_payout_hours) === done.holiday.balance && parseFloat(done.holiday_payout_pay) > 0, 'moving to permanent records a payout of the untaken balance');
-    r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Hol Test', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 37.5, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2027-01-04' });
+    r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Hol Test', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 37.5, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2027-01-04' });
     const hp = J(r).data;
     ok((await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: hp.id, week_start: '2027-01-04', std_hours: 30, hol_hours: 8 })).status === 400, 'holiday cannot be taken before it is accrued');
     await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: hp.id, week_start: '2027-01-04', std_hours: 37.5 });
@@ -215,7 +219,7 @@ try {
     r = await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: hp.id, week_start: '2027-01-11', std_hours: 33.5, hol_hours: 4 });
     ok(r.status === 200 && parseFloat(J(r).data.hol_taken_pay) === 64 && parseFloat(J(r).data.cash_pay) === 33.5 * 16 + 64, 'holiday taken is paid at the normal rate ' + r.text.slice(0, 200));
     ok(J(await call('GET', '/api/bridge/placements', 'dan')).data.find(x => x.id === hp.id).holiday.mode === 'accrued', 'balance shows on the placement');
-    r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Rolled Test', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 20, charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2027-01-04', holiday_mode: 'rolled' });
+    r = await call('POST', '/api/bridge/placements', 'dan', { candidate_name: 'Rolled Test', company: 'MSF', role: 'Polisher', pay_rate: 16, hours_per_week: 20, assignment_type: 'cover', charge_mode: 'on_cost_per_hour', charge_value: 3, start_date: '2027-01-04', holiday_mode: 'rolled' });
     ok(J(r).data.holiday_mode === 'rolled', 'rolled up can be chosen on purpose');
   }
 

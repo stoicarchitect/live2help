@@ -34,7 +34,7 @@ export function salesByLine(input, fromD, toD) {
   const sales = [];
   (input.invoices || []).forEach(i => {
     const d = parseDate(i.date); if (!within(d, fromD, toD)) return;
-    sales.push({ line: cleanLine(tags[i.number]) || cleanLine(i.serviceLine) || 'perm', amount: num(i.amount), kind: 'invoice', ref: i.number, company: i.company });
+    sales.push({ line: cleanLine(tags[i.number]) || cleanLine(i.serviceLine) || 'perm', amount: num(i.amount), kind: 'invoice', ref: i.number, company: i.company, type: i.bridgeType || '' });
   });
   (input.otherSales || []).forEach(s => {
     const d = parseDate(s.date); if (!within(d, fromD, toD)) return;
@@ -44,7 +44,9 @@ export function salesByLine(input, fromD, toD) {
   sales.forEach(s => { by[s.line] += s.amount; });
   const total = sales.reduce((a, s) => a + s.amount, 0);
   LINE_KEYS.forEach(k => { by[k] = r2(by[k]); });
-  return { byLine: by, total: r2(total), count: sales.length };
+  // build 81: the Perm Bridge line split into Trial and Cover. The goal stays one figure
+  const br = t => r2(sales.filter(s => s.line === 'bridge' && s.type === t).reduce((a, s) => a + s.amount, 0));
+  return { byLine: by, total: r2(total), count: sales.length, bridge: { trial: br('trial'), cover: br('cover') } };
 }
 
 /* ---------- the business's own ratios ---------- */
@@ -52,7 +54,7 @@ export function historicalRatios(input, today) {
   const from = new Date(today.getTime() - 365 * DAY), to = new Date(today.getTime() + DAY);
   const invs = (input.invoices || []).filter(i => within(parseDate(i.date), from, to) && num(i.amount) > 0);
   const tags = input.serviceTags || {};
-  const perm = invs.filter(i => (cleanLine(tags[i.number]) || cleanLine(i.serviceLine) || 'perm') === 'perm');
+  const perm = invs.filter(i => (cleanLine(tags[i.number]) || cleanLine(i.serviceLine) || 'perm') === 'perm' && i.feePercentage !== 'Conversion fee'); // build 81: fixed Perm Bridge conversion fees would pull the average permanent fee down
   const placements = perm.length;
   const avgFeeSeen = placements ? perm.reduce((a, i) => a + num(i.amount), 0) / placements : 0;
   const act = (input.activity || []).filter(a => within(parseDate(a.timestamp), from, to));
@@ -156,7 +158,7 @@ export function goalProgress(input, goalIn, today) {
   return {
     set: true, started: true, year: goal.year, goal: goal.total, soldToDate: sold.total, expectedToDate: expected, gap, status,
     needPerMonthFromNow: r2(remaining / monthsLeft),
-    lines: LINE_KEYS.map(k => ({ key: k, label: lineLabel(k), goal: r2(goal.lines[k]), sold: sold.byLine[k] })),
+    lines: LINE_KEYS.map(k => ({ key: k, label: lineLabel(k), goal: r2(goal.lines[k]), sold: sold.byLine[k], ...(k === 'bridge' ? { split: sold.bridge } : {}) })),
   };
 }
 
@@ -252,5 +254,5 @@ export function computeTargets(input, goalIn, opts = {}) {
   const progress = goalProgress(input, goalIn, day);
   const ytd = salesByLine(input, new Date(Date.UTC(day.getUTCFullYear(), 0, 1)), new Date(day.getTime() + DAY));
   const ella = targetsForPerson(back, opts.ellaShare, opts.ellaOverride);
-  return { asOf: iso(day), back, progress, thisYearByLine: SERVICE_LINES.map(l => ({ key: l.key, label: l.label, amount: ytd.byLine[l.key] })), thisYearTotal: ytd.total, ella, profitability: roleProfitability(input, day) };
+  return { asOf: iso(day), back, progress, thisYearByLine: SERVICE_LINES.map(l => ({ key: l.key, label: l.label, amount: ytd.byLine[l.key], ...(l.key === 'bridge' ? { split: ytd.bridge } : {}) })), thisYearTotal: ytd.total, ella, profitability: roleProfitability(input, day) };
 }

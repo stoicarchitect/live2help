@@ -1,6 +1,6 @@
 ---
 title: Recruitment Pricing 2026
-subtitle: Permanent · Retained · Temporary
+subtitle: Permanent · Retained · Temporary · Perm Bridge
 version: Professional · Transparent · Results Driven
 signing: none
 ---
@@ -38,7 +38,7 @@ The commitment fee is non-refundable and is credited against the total fee on a 
 
 ## Temporary Placements - Contracts of up to 3 Months
 
-Choose one of two options at instruction. Your choice is confirmed in writing and stays fixed once the candidate starts.
+For temporary staff you employ directly on your own payroll. Choose one of two options at instruction. Your choice is confirmed in writing and stays fixed once the candidate starts.
 
 **Option A - Fixed Placement Fee**
 
@@ -80,12 +80,66 @@ Under either option, converting the candidate to a permanent employee carries a 
 
 Option A is the lower-cost, lower-risk choice when the contract runs its full term. Option B suits clients who expect to convert the candidate early.
 
+## Perm Bridge - Try Before You Hire
+
+Perm Bridge lets you see a new starter at work before you commit to a permanent contract. They work for you on site, but we employ them and pay them weekly through our own payroll. Nobody goes onto your payroll until you are sure.
+
+**Two ways to use it**
+
+| | Perm Bridge Trial | Perm Bridge Cover |
+|---|---|---|
+| Best for | Assessing a new starter for up to 12 weeks before offering a permanent contract | Covering a worker you have already chosen until your payroll is ready |
+| Who employs the worker | Live 2 Help | Live 2 Help |
+| You pay | A weekly hourly charge, plus a reducing conversion fee if you hire early | A weekly hourly charge, plus our permanent fee when they transfer |
+
+**The hourly charge**
+
+You pay one hourly rate for each hour worked, confirmed in writing before the worker starts. It covers the worker's pay, their holiday accrual (12.07%), employer National Insurance and any pension contributions, plus our margin:
+
+| Worker's Hourly Pay Rate | Our Margin per Hour |
+|---|---|
+| Up to £14.99 | £3.00 |
+| £15.00 to £19.99 | £3.50 |
+| £20.00 and above | £4.50 |
+
+**Hiring them permanently (Perm Bridge Trial)**
+
+The sooner you offer a permanent contract, the more of our search cost is still to recover, so the conversion fee falls the longer the worker stays with us. After 12 complete weeks, it is nil.
+
+| Annual Equivalent Salary | Weeks 1 to 8 | Weeks 9 to 12 | After 12 Weeks |
+|---|---|---|---|
+| Up to and including £25,000 | £1,500 | £750 | Nil |
+| £25,001 to £35,000 | £2,000 | £1,000 | Nil |
+| £35,001 and above | £3,000 | £1,500 | Nil |
+
+**Worked example - Production Operative at £14.00 per hour, 40 hours a week**
+
+| What the Hourly Charge Covers | Per Hour |
+|---|---|
+| Worker's pay | £14.00 |
+| Holiday accrual (12.07%) | £1.69 |
+| Employer National Insurance | £1.99 |
+| Pension (postponed for assignments under 3 months) | £0.00 |
+| Our margin | £3.00 |
+| **Hourly charge** | **£20.68** |
+
+That is £827.20 for a 40-hour week. Over a full 12-week trial, the total is £9,926.40 and the worker joins your payroll with no conversion fee. If you offer a permanent contract in week 6 instead, the conversion fee is £2,000. Figures use 2026/27 National Insurance rates and are for illustration only. Every assignment is quoted in writing before it starts.
+
+**What you get with Perm Bridge**
+
+- No payroll setup until you are certain, and no notice or exit costs on your side if it does not work out
+- Your nominated contact confirms the hours each week, and you receive one simple weekly invoice, payable within 7 days by bank transfer or Pay by Bank
+- A replacement worker at no extra cost if the first one is not right
+- Our 3-month replacement guarantee starts on the day they join your payroll, so a trial gives you up to 6 months of cover in total
+
+After 12 weeks in the same role, agency workers are legally entitled to the same basic pay and conditions as your own staff. We plan every trial to finish by then, and we will talk you through it in good time.
+
 ## Key Terms at a Glance
 
 | | |
 |---|---|
-| Invoicing | Raised on the candidate's start date |
-| Payment | Due within 14 days, by bank transfer or our secure Pay by Bank link |
+| Invoicing | Permanent fees on the candidate's start date. Perm Bridge invoiced weekly for confirmed hours |
+| Payment | Due within 14 days (Perm Bridge within 7 days), by bank transfer or our secure Pay by Bank link |
 | Late payment | A flat 1% of the original invoice value for each month overdue. Never interest, never compounding |
 | Cancellation | 50% of the fee if an accepted offer is withdrawn before the start date |
 | Minimum fee | The applicable rate applied to the full-time National Minimum Wage |
@@ -114,6 +168,8 @@ If a permanent candidate we place leaves, or is dismissed for performance, withi
 - you tell us in writing within 7 days of the candidate's last working day; and
 - the departure is not due to a change in role, redundancy or restructure.
 
+For a Perm Bridge worker, the three months start on the day they join your payroll, provided every Perm Bridge invoice was paid within terms.
+
 ## Why Clients Choose Live 2 Help
 
 - End-to-end candidate journey management, from brief to day one and beyond
@@ -121,6 +177,7 @@ If a permanent candidate we place leaves, or is dismissed for performance, withi
 - A tailored interview preparation pack for every candidate who represents your business
 - Pre-start handover documentation, so your new hire arrives informed and ready
 - Structured check-ins at Week 1 and Month 1
+- Perm Bridge, so you can see a new starter at work before you commit
 - A direct, responsive point of contact throughout
 - Transparent pricing with no hidden charges
 - A commitment to long-term partnerships, not one-off transactions

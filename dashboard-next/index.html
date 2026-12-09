@@ -6936,6 +6936,7 @@ function buildNotifications(){
     });
     OPS.placements.forEach(p => {
       if(p.invoiceNumber || !p.salary || !p.startDate) return;
+      if(p.bridge && (!p.bridge.joined || p.bridge.noFee)) return; // page build 81: still on Perm Bridge, or no fee was due when they joined
       const diff = opsDaysBetween(today, p.startDate);
       if(diff < 0) add('high', 'Invoice not raised: ' + p.name, p.company + ' - started ' + opsFmt(p.startDate), {type:'candidate', company:p.company, role:p.role, id:null, name:p.name}, 'noinv:' + p.name + '|' + p.role, 'high');
       else if(diff <= 3) add('med', 'Raise invoice: ' + p.name, p.company + ' - starts ' + opsFmt(p.startDate), {type:'candidate', company:p.company, role:p.role, id:null, name:p.name}, 'noinv:' + p.name + '|' + p.role, 'med');
@@ -7551,13 +7552,13 @@ function renderPlacements(){
       dl = `<span class="days-left ${cls}">${p.daysLeft < 0 ? Math.abs(p.daysLeft) + ' days past' : p.daysLeft + ' days'}</span>`;
     }
     return `<tr>
-      <td class="strong">${esc(p.name)}</td>
+      <td class="strong">${esc(p.name)}${p.bridge && !p.bridge.joined && p.bridge.status === 'active' ? ' <span class="status-pill">Perm Bridge' + (p.bridge.type ? ' ' + (p.bridge.type === 'trial' ? 'Trial' : 'Cover') : '') + '</span>' : ''}</td>
       <td>${esc(p.role)}</td>
       <td>${esc(p.company)}</td>
       <td>${p.startDate ? esc(opsFmt(p.startDate)) : '<span style="color:#bbb;">Not set</span>'}</td>
       <td>${p.salary ? esc(opsMoney(String(p.salary).replace(/[^0-9.]/g, ''))) : '<span style="color:#bbb;">Not set</span>'}</td>
       <td>${p.invoiceNumber ? esc(p.invoiceNumber) : '<span style="color:#bbb;">None yet</span>'}</td>
-      <td>${p.guaranteeEnd ? esc(opsFmt(p.guaranteeEnd)) + ' <span style="color:#bbb;">(' + p.guaranteeWeeks + 'w)</span>' : '<span style="color:#bbb;">Needs start date</span>'}</td>
+      <td>${p.guaranteeEnd ? esc(opsFmt(p.guaranteeEnd)) + ' <span style="color:#bbb;">(' + (p.bridge && p.bridge.schedule1 ? '3 months' : p.guaranteeWeeks + 'w') + ')</span>' : '<span style="color:#bbb;">' + (p.bridge && p.bridge.schedule1 ? 'Starts when they join the client payroll' : 'Needs start date') + '</span>'}${p.bridge && p.bridge.guarantee ? '<div style="font-size:11px;margin-top:3px;color:' + (p.bridge.guarantee.state === 'void' ? '#B3372B;font-weight:600' : p.bridge.guarantee.state === 'valid' ? '#2E7D4F' : '#777') + ';">' + esc(p.bridge.guarantee.text) + '</div>' : ''}</td>
       <td>${dl}</td>
       <td><span class="status-pill ${st.cls}">${esc(st.label)}</span>${p.status === 'left' && p.leftDate ? '<div style="font-size:11px;color:#999;margin-top:3px;">' + esc(opsFmt(p.leftDate)) + '</div>' : ''}</td>
       <td><div class="row-actions"><button onclick="openPlacementModal('${esc(p.id)}')">Manage</button></div></td>
@@ -7577,7 +7578,7 @@ function openPlacementModal(id){
     </div>
     <div class="two-col">
       <div class="field-row"><label>Start date</label><div class="val">${p.startDate ? esc(opsFmt(p.startDate)) : 'Not set'}</div></div>
-      <div class="field-row"><label>Guarantee ends</label><div class="val">${p.guaranteeEnd ? esc(opsFmt(p.guaranteeEnd)) : 'Needs a start date'}</div></div>
+      <div class="field-row"><label>Guarantee ends</label><div class="val">${p.guaranteeEnd ? esc(opsFmt(p.guaranteeEnd)) : (p.bridge && p.bridge.schedule1 ? 'Starts when they join the client payroll' : 'Needs a start date')}</div></div>
     </div>
     <div class="simple-form">
       <div class="two-col">
@@ -7709,11 +7710,13 @@ function logActivity(action, ctx){
 async function loadB2Core(force){
   if(!signedInUser) return;
   if(!force && Date.now() - B2.fetchedAt < 3 * 60 * 1000) return;
-  const [iv, cm, fb] = await Promise.all([
+  const [iv, cm, fb, pb] = await Promise.all([
     b2Api('/api/interviews').catch(() => null),
     b2Api('/api/comms').catch(() => null),
     b2Api('/api/client-feedback').catch(() => null),
+    signedInUser.admin ? b2Api('/api/bridge/alerts').catch(() => null) : null, // page build 81: Perm Bridge alerts, Daniel Brown only
   ]);
+  B2.bridge = pb ? b2List(pb) : (signedInUser.admin ? (B2.bridge || []) : []);
   if(iv) B2.interviews = b2List(iv);
   if(cm) B2.comms = b2List(cm);
   if(fb) B2.feedback = b2List(fb);
@@ -7770,6 +7773,8 @@ async function loadB2Core(force){
       if(f.reason || f.outcome === 'positive') return;
       out.push({sev:'low', title:'Add the reason for a client rejection: ' + f.candidate_name, detail:(f.role || '') + (f.company ? ' at ' + f.company : ''), act:{type:'tab', tab:'feedback'}, id: 'fbr:' + (f.id || (f.candidate_name + '|' + f.role)), sig: 'low'});
     });
+    // page build 81: week 10, week 12, the transfer fee window and week 13 onwards
+    (signedInUser.admin ? B2.bridge || [] : []).forEach(a => out.push({sev: a.level === 'high' ? 'high' : 'med', title: a.title, detail: a.detail, act: {type:'tab', tab:'permBridge'}, id: a.id, sig: a.sig}));
     const rank = {high:0, med:1, low:2};
     out.sort((a, b) => rank[a.sev] - rank[b.sev]);
     // the items added here pass through the same dismissed and snoozed filter as the rest
@@ -12253,6 +12258,22 @@ async function loadSites(){
 }
 function siteFields(s){ try{ return JSON.parse((s && s.logistics_json) || '{}') || {}; }catch(e){ return {}; } }
 function sitesFor(company){ return SITES.filter(s => b2Same(s.company, company)); }
+/* build 80: a site can be linked to the client contact who interviews there, and can carry an entrance photo */
+function sitePhotoOn(s){ return !!(s && (s.photo_file_id || s.photo_asset)); }
+let SITE_ROLE_CACHE = {at:0, list:[]};
+async function siteRoleContact(role, company){
+  try{
+    if(Date.now() - SITE_ROLE_CACHE.at > 60000){ SITE_ROLE_CACHE = {at: Date.now(), list: b2List(await b2Api('/api/roles'))}; }
+    const r = SITE_ROLE_CACHE.list.find(x => b2Same(x.company, company) && (b2Same(x.role, role) || b2Same(x.public_title, role)));
+    return r ? (r.contact || '') : '';
+  }catch(e){ return ''; }
+}
+// The site for an interview: the one linked to the interviewer, then the one linked to the role's contact
+function siteForPeople(company, names){
+  const list = sitesFor(company);
+  for(const n of names){ if(!n) continue; const hit = list.find(s => s.contact && b2Same(s.contact, n)); if(hit) return hit; }
+  return null;
+}
 function siteAddressLine(s){ return [s.address, s.postcode].filter(Boolean).join(', '); }
 function siteStatus(s){
   const n = Object.values(siteFields(s)).filter(v => String(v || '').trim()).length;
@@ -12267,7 +12288,8 @@ function sitesBlockHtml(company, contacts){
   const rows = list.map(s => {
     const st = siteStatus(s);
     const sid = escapeAttr(s.id || '');
-    return `<div class="site-row"><div class="site-main"><strong>${esc(s.site_name || 'Site')}</strong><span>${esc(siteAddressLine(s)) || 'No address yet'}</span></div>
+    const extra = [s.contact ? 'Contact: ' + s.contact : '', sitePhotoOn(s) ? 'Entrance photo' : ''].filter(Boolean).join(' · ');
+    return `<div class="site-row"><div class="site-main"><strong>${esc(s.site_name || 'Site')}</strong><span>${esc(siteAddressLine(s)) || 'No address yet'}</span>${extra ? `<span style="font-size:11.5px;color:var(--grey);">${esc(extra)}</span>` : ''}</div>
       <span class="chip ${st.cls}">${st.text}</span>
       <button onclick="siteQuickUpload('${co}','${sid}')">${s.pdf_file_id || siteHasData(s) ? 'Replace PDF' : 'Upload PDF'}</button>
       ${s.pdf_file_id ? `<button onclick="siteRemovePdf('${sid}')">Remove PDF</button>` : ''}
@@ -12506,7 +12528,12 @@ function openClientSiteModal(company, id, forceNew){
   SITE_ED = {
     id: existing ? existing.id : b2Id('site'), company, isNew: !existing,
     pdfId: existing ? existing.pdf_file_id : '', pdfLink: existing ? existing.pdf_link : '', pdfName: existing ? existing.pdf_name : '',
+    hasPhoto: sitePhotoOn(existing), saved: !!existing,
   };
+  const curContact = existing ? (existing.contact || '') : '';
+  const contactOpts = '<option value="">Not linked to a contact</option>' + contacts.filter(c => c.contactName).map(c =>
+    `<option value="${esc(c.contactName)}" ${b2Same(c.contactName, curContact) ? 'selected' : ''}>${esc(c.contactName)}${c.jobTitle ? ' - ' + esc(c.jobTitle) : ''}</option>`).join('')
+    + (curContact && !contacts.some(c => b2Same(c.contactName, curContact)) ? `<option value="${esc(curContact)}" selected>${esc(curContact)}</option>` : '');
   const f = existing ? siteFields(existing) : {};
   const name = existing ? existing.site_name : (firstSite && !forceNew ? 'Main site' : '');
   const address = existing ? existing.address : (firstSite && !forceNew ? (c0.address || '') : '');
@@ -12523,6 +12550,18 @@ function openClientSiteModal(company, id, forceNew){
       <div><label class="sfl">Postcode</label><input id="sitePostcode" value="${esc(postcode)}"></div>
     </div>
     <label class="sfl">Address</label><input id="siteAddress" value="${esc(address)}" placeholder="Street address">
+    <label class="sfl">Linked contact</label>
+    <select id="siteContact" style="width:100%;padding:9px 10px;border:1px solid var(--border);border-radius:2px;font-family:inherit;font-size:13.5px;">${contactOpts}</select>
+    <div class="note-line" style="margin:4px 0 8px;">Interviews with this contact, or for roles where they are the contact, use this site automatically.</div>
+    <div class="upload-box">
+      <strong>Entrance photo</strong><br>
+      A photo of the way in, with the door or buzzer marked. It is printed in the Site Pack sent with every interview at this site.
+      <div id="sitePhotoPrev" style="margin-top:8px;"></div>
+      <label class="sfl" style="margin-top:8px;">Photo caption</label>
+      <input id="sitePhotoCaption" value="${esc(existing ? (existing.photo_caption || '') : '')}" placeholder="For example: Glass doors next to Savers, buzzer on the left">
+      <div style="margin-top:8px;"><input type="file" id="sitePhoto" accept="image/jpeg,image/png,.jpg,.jpeg,.png" onchange="siteUploadPhoto()"></div>
+      <div id="sitePhotoStatus" style="margin-top:6px;"></div>
+    </div>
     <div class="upload-box">
       <strong>Site onboarding form (PDF)</strong><br>
       Upload the client's completed form. It is saved in their Site Info folder in Drive and the details below are filled in for you to check.
@@ -12542,6 +12581,52 @@ function openClientSiteModal(company, id, forceNew){
       <button class="primary" onclick="siteSave()">Save site</button>
     </div>`;
   document.getElementById('csSiteModal').classList.add('visible');
+  siteShowPhoto();
+}
+
+async function siteShowPhoto(){
+  const box = document.getElementById('sitePhotoPrev');
+  if(!box || !SITE_ED) return;
+  if(!SITE_ED.hasPhoto){ box.innerHTML = '<span class="note-line">No photo yet.</span>'; return; }
+  box.innerHTML = '<span class="note-line">Loading photo...</span>';
+  try{
+    const r = await fetch(API_BASE + '/api/client-sites/' + encodeURIComponent(SITE_ED.id) + '/photo?t=' + Date.now());
+    if(!r.ok) throw new Error('Server returned ' + r.status);
+    const url = URL.createObjectURL(await r.blob());
+    box.innerHTML = `<img src="${url}" alt="Entrance photo" style="max-width:100%;max-height:260px;border:1px solid var(--border);border-radius:2px;display:block;">
+      <button class="ghost-btn" style="margin-top:6px;" onclick="siteRemovePhoto()">Remove photo</button>`;
+  }catch(e){ box.innerHTML = `<span class="note-line">The photo could not be shown (${esc(e.message)}).</span>`; }
+}
+async function siteUploadPhoto(){
+  const input = document.getElementById('sitePhoto');
+  const file = input && input.files[0];
+  if(!file) return;
+  const status = document.getElementById('sitePhotoStatus');
+  if(!/\.(jpe?g|png)$/i.test(file.name)){ showToast('Choose a JPG or PNG photo'); input.value = ''; return; }
+  if(file.size > 8 * 1024 * 1024){ showToast('That photo is larger than 8MB'); input.value = ''; return; }
+  status.innerHTML = 'Uploading the photo...';
+  try{
+    if(!SITE_ED.saved){ await siteSave(true); }
+    const b64 = await fileToB64(file);
+    const j = await b2Post('/api/client-sites/' + encodeURIComponent(SITE_ED.id) + '/photo', {
+      company: SITE_ED.company, siteName: b2Val('siteName').trim(), fileName: file.name, fileData: b64, caption: b2Val('sitePhotoCaption').trim(),
+    });
+    if(j.data){ const i = SITES.findIndex(s => s.id === SITE_ED.id); if(i >= 0) SITES[i] = j.data; else SITES.push(j.data); }
+    SITE_ED.hasPhoto = true;
+    status.innerHTML = j.file && j.file.link ? `Saved to Drive: <a href="${esc(j.file.link)}" target="_blank" rel="noopener">${esc(j.file.name)}</a>` : 'Photo saved.';
+    siteShowPhoto();
+  }catch(e){ status.innerHTML = `<div class="warn-box">Could not upload the photo: ${esc(e.message)}</div>`; }
+  input.value = '';
+}
+async function siteRemovePhoto(){
+  if(!confirm('Remove the entrance photo from this site? The file moves to the Drive bin.')) return;
+  try{
+    const j = await b2Api('/api/client-sites/' + encodeURIComponent(SITE_ED.id) + '/photo', {method:'DELETE'});
+    if(j.data){ const i = SITES.findIndex(s => s.id === SITE_ED.id); if(i >= 0) SITES[i] = j.data; }
+    SITE_ED.hasPhoto = false;
+    siteShowPhoto();
+    showToast(j.driveNote ? 'Photo removed, but Drive said: ' + j.driveNote : 'Photo removed');
+  }catch(e){ showToast('Could not remove the photo: ' + e.message); }
 }
 
 async function siteUploadPdf(){
@@ -12591,7 +12676,7 @@ async function siteUploadPdf(){
   input.value = '';
 }
 
-async function siteSave(){
+async function siteSave(keepOpen){
   const fields = {};
   SITE_FIELD_DEFS.forEach(d => { const el = document.getElementById('sf_' + d.key); fields[d.key] = el ? el.value.trim() : ''; });
   const name = b2Val('siteName').trim() || 'Main site';
@@ -12600,6 +12685,7 @@ async function siteSave(){
     address: b2Val('siteAddress').trim(), postcode: b2Val('sitePostcode').trim(),
     pdf_file_id: SITE_ED.pdfId || '', pdf_link: SITE_ED.pdfLink || '', pdf_name: SITE_ED.pdfName || '',
     logistics_json: JSON.stringify(fields),
+    contact: b2Val('siteContact'), photo_caption: b2Val('sitePhotoCaption').trim(),
     checked: (document.getElementById('siteChecked').checked || !SITE_ED.pdfId) ? 'yes' : '',
     updated_by: signedInUser ? signedInUser.name : '', updated_at: new Date().toISOString(),
   };
@@ -12607,10 +12693,11 @@ async function siteSave(){
     const j = await b2Post('/api/client-sites', body);
     const i = SITES.findIndex(s => s.id === body.id);
     if(i >= 0) SITES[i] = j.data; else SITES.push(j.data);
+    if(keepOpen){ SITE_ED.saved = true; SITE_ED.isNew = false; return; }
     closeModal('csSiteModal');
     showToast('Site saved');
     loadClients();
-  }catch(e){ showToast('Could not save the site: ' + e.message); }
+  }catch(e){ if(keepOpen) throw e; showToast('Could not save the site: ' + e.message); }
 }
 
 async function siteDelete(){
@@ -12639,6 +12726,15 @@ function ivPopulateSites(){
   if(!cur && list.length === 1 && b2Val('ivType') === 'site' && list[0].address){
     b2Set('ivLocation', siteAddressLine(list[0]));
     sel.value = list[0].id;
+  }
+  if(!cur && list.length > 1 && b2Val('ivType') === 'site'){
+    const company = b2Val('ivCompany'), role = b2Val('ivRole').trim();
+    const ivr = document.getElementById('ivInterviewer');
+    siteRoleContact(role, company).then(rc => {
+      if(b2Val('ivLocation').trim() || b2Val('ivCompany') !== company) return;
+      const s = siteForPeople(company, [ivr ? ivr.value : '', rc]);
+      if(s && s.address){ b2Set('ivLocation', siteAddressLine(s)); sel.value = s.id; }
+    });
   }
 }
 function ivSitePicked(){
@@ -12744,6 +12840,9 @@ async function openPackBuilder(interviewId){
   const rec = contacts.find(c => b2Same(c.contactName, iv.interviewer));
   const sites = sitesFor(iv.company);
   let site = (iv.type === 'site' || iv.type === 'assessment') ? (sites.find(s => iv.location && siteAddressLine(s) === iv.location) || (sites.length === 1 ? sites[0] : null)) : null;
+  if(!site && (iv.type === 'site' || iv.type === 'assessment') && sites.length > 1){
+    site = siteForPeople(iv.company, [iv.interviewer, await siteRoleContact(iv.role, iv.company)]);
+  }
   IP.site = site;
   const notes = (clientsData || []).find(c => b2Same(c.company, iv.company));
   IP.setup = {
@@ -12835,7 +12934,7 @@ function ipCollectSetup(){
 function ipSiteSnapshot(){
   const s = IP.site;
   if(!s) return null;
-  return {site_name: s.site_name, address: s.address, postcode: s.postcode, fields: siteFields(s)};
+  return {id: s.id, site_name: s.site_name, address: s.address, postcode: s.postcode, fields: siteFields(s), has_photo: sitePhotoOn(s) ? 'yes' : ''};
 }
 
 async function ipDraft(){
@@ -18445,7 +18544,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '9 Dec 2026 - build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))))))))))))))) preview';
+var PAGE_BUILD = '9 Dec 2026 - build 81 (Perm Bridge Trial and Cover: type, margin bands, charge line by line, week counter, Joining client payroll, guarantee check, Assignment Confirmation, alerts under Needs attention, Trial and Cover in KPI Reporting; earlier: build 80 (site editor: Linked contact and Entrance photo with caption, shown on the client card; interviews and packs use the site linked to the interviewer or the role contact; earlier: build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))))))))))))))))) preview';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -18795,8 +18894,45 @@ function buildTagApply(){
     else if(PB.tab === 'payroll') v = pbPayroll();
     else if(PB.tab === 'tools') v = pbTools();
     else v = pbSettings();
-    body.innerHTML = pbTabs() + (PB.form ? pbForm() : '') + v;
+    body.innerHTML = pbTabs() + pbWeek13() + (PB.form ? pbForm() : '') + v;
     if(PB.form) pbPreview();
+  }
+  /* ---- page build 81: Trial and Cover ---- */
+  const PB_TYPE = {trial:'Trial', cover:'Cover'};
+  const pbTypePill = p => '<span class="p41-pill ' + (p.assignment_type ? 'gold' : 'warn') + '">' + (PB_TYPE[p.assignment_type] || 'Choose Trial or Cover') + '</span>';
+  const pbNote = t => '<div class="s" style="color:var(--muted);font-size:12.5px">' + t + '</div>';
+  function pbWeek13(){
+    return PB.pl.filter(p => p.needs_comparator).map(p => '<div style="background:#B3261E;color:#fff;border-radius:8px;padding:12px 16px;margin-bottom:12px;display:flex;gap:12px;align-items:center;justify-content:space-between;flex-wrap:wrap"><div><b>' + h(p.candidate_name) + ' at ' + h(p.company) + ' is in week ' + p.weeks.week + '.</b> Equal pay has applied since ' + pbDate(p.weeks.equal_pay_from) + '. Enter the rate the client pays its own staff before the next payroll run.</div><button class="p41-btn sm" onclick="pb77.comparator(\'' + p.id + '\')">Enter comparator pay rate</button></div>').join('');
+  }
+  function pbWeekLine(p){
+    const w = p.weeks; if(!w || p.status !== 'active' || p.join_status === 'joined') return '';
+    if(w.week < 1) return pbNote('Starts on ' + pbDate(p.start_date) + '.');
+    const over = w.week > 12, pct = Math.min(100, Math.round(w.complete / 12 * 100));
+    if(p.assignment_type === 'trial') return '<div><div style="display:flex;justify-content:space-between;font-size:13px"><b' + (w.week >= 12 ? ' style="color:#B3261E"' : '') + '>Week ' + w.week + (over ? ', past the 12 week trial' : ' of 12') + '</b><span style="color:var(--muted)">' + w.complete + ' complete week' + (w.complete === 1 ? '' : 's') + '. 12 weeks ' + (over ? 'were' : 'are') + ' up on ' + pbDate(w.twelve_weeks_on) + '</span></div><div style="height:8px;border-radius:4px;background:var(--border);margin-top:5px;overflow:hidden"><div style="height:8px;width:' + pct + '%;background:' + (w.week >= 12 ? '#B3261E' : w.week >= 10 ? '#A86B12' : 'var(--gold)') + '"></div></div></div>';
+    return pbNote('Week ' + w.week + '. Equal pay applies from ' + pbDate(w.equal_pay_from) + '. ' + (p.client_found === 'Yes' ? 'The client found this worker, so no transfer fee.' : 'The transfer fee applies while they are on assignment, until ' + pbDate(w.window_14_weeks) + ' or 8 weeks after their last day, whichever is later.'));
+  }
+  function pbCharge(p){
+    const b = (p.preview || {}).breakdown; if(!b) return '';
+    const L = [['Pay', b.pay], ['Holiday (' + b.holiday_pct + '%)', b.holiday], ['Employer NI', b.ni], ['Pension', b.pension], ['Margin' + (p.margin_override === 'Yes' ? ' (override)' : ''), b.margin]];
+    return '<div><div class="s" style="font-weight:600;margin-bottom:4px">What the hourly charge is made of</div><table style="font-size:13px;border-collapse:collapse;min-width:260px">' + L.map(x => '<tr><td style="padding:2px 24px 2px 0;color:var(--muted)">' + x[0] + '</td><td style="text-align:right">' + pbMoney(x[1]) + '</td></tr>').join('') + '<tr><td style="padding:4px 24px 0 0;border-top:1px solid var(--border)"><b>Charge rate</b></td><td style="text-align:right;border-top:1px solid var(--border);padding-top:4px"><b>' + pbMoney(b.charge) + '</b></td></tr></table>' +
+      (p.margin_override === 'Yes' ? pbNote('The band for ' + pbMoney(p.pay_rate) + ' pay is ' + pbMoney(p.preview.band_margin) + '.') : '') + (p.preview.margin_per_hour > b.margin + 0.005 ? pbNote('The Employment Allowance covers the NI, so you keep ' + pbMoney(p.preview.margin_per_hour) + ' an hour.') : '') +
+      (p.schedule1 && p.ot_charge_rate ? pbNote('Overtime is charged at ' + pbMoney(p.ot_charge_rate) + ' an hour, with the same margin.') : '') + '</div>';
+  }
+  function pbJoinPanel(p){
+    const id = '\'' + p.id + '\'';
+    if(p.join_status === 'planned') return '<div class="p41-row"><div class="m"><b>Joining the client payroll on ' + pbDate(p.join_date) + '</b><div class="s" style="font-size:12.5px;color:var(--muted)">' + h(p.join_reason) + (parseFloat(p.join_fee) ? ' Invoice for ' + pbMoney(p.join_fee) + ' will be raised that day and wait for your review.' : '') + '</div></div><div class="p41-bar"><button class="p41-btn sm" onclick="pb77.join(' + id + ')">Change</button><button class="p41-btn sm" onclick="pb77.joinCancel(' + id + ')">Cancel the move</button></div></div>';
+    let o = '';
+    if(p.perm_start_date){
+      const f = p.fee_invoice, st = f ? String(f.status || '').toLowerCase() : '', dead = /^(void|refunded|cancelled)$/.test(st);
+      o += '<div class="p41-row"><div class="m"><b>Joined the client payroll on ' + pbDate(p.perm_start_date) + '</b> ' + (f ? '<span class="p41-pill ' + (st === 'paid' ? 'ok' : dead ? 'warn' : '') + '">Invoice ' + h(f.number) + ' ' + h(dead ? 'credited' : st) + '</span>' : parseFloat(p.join_fee) ? '<span class="p41-pill warn">Fee not invoiced</span>' : '<span class="p41-pill ok">No fee due</span>') +
+        '<div class="s" style="font-size:12.5px;color:var(--muted)">' + h(p.join_reason) + (f && f.due && !dead ? ' Due ' + pbDate(f.due) + '.' : '') + '</div></div>' + (parseFloat(p.join_fee) && (!f || dead) ? '<div class="p41-bar"><button class="gold-btn" onclick="pb77.feeAgain(' + id + ')">Raise the fee invoice again</button></div>' : '') + '</div>';
+      const g = p.guarantee || {};
+      if(g.state && g.state !== 'not_started') o += '<div class="p41-row"><div class="m"><b>Guarantee</b> <span class="p41-pill ' + (g.state === 'valid' ? 'ok' : 'warn') + '"' + (g.state === 'void' ? ' style="background:#B3261E;color:#fff;white-space:normal"' : ' style="white-space:normal"') + '>' + h(g.text) + '</span><div class="s" style="font-size:12.5px;color:var(--muted)">' + pbDate(g.start) + ' to ' + pbDate(g.end) + (p.schedule1 ? ', 3 months from joining. Needs every Perm Bridge invoice and the fee invoice paid on time.' : ', as their ADF says. Needs the fee invoice paid on time.') + '</div></div></div>';
+      if(p.closing && !p.closing.ready) o += '<div class="p41-row"><div class="m"><b>Still to finish:</b> ' + h(p.closing.why) + '.<div class="s" style="font-size:12.5px;color:var(--muted)">The assignment closes by itself after that, and any untaken holiday goes in the next payroll.</div></div>' + (p.closing.missing ? '<div class="p41-bar"><button class="p41-btn sm" onclick="pb77.sheetFor(' + id + ')">Add timesheet</button><button class="p41-btn sm" onclick="pb77.noFinal(' + id + ')">No hours that week</button></div>' : '') + '</div>';
+      return o;
+    }
+    if(p.status === 'active' && p.fee_now && !p.fee_now.errors) o += '<div class="s" style="font-size:12.5px">If they joined the client payroll today: <b>' + (p.fee_now.fee ? pbMoney(p.fee_now.fee) : 'no fee') + '</b>. ' + h(p.fee_now.reason) + '</div>';
+    return o;
   }
   const pbTile = (k, v, n) => '<div class="p41-stat"><span class="k">' + k + '</span><span class="v">' + v + '</span><span class="n">' + (n || '') + '</span></div>';
   function pbOverview(){
@@ -18827,7 +18963,7 @@ function buildTagApply(){
   const PB_DOC_LABEL = {draft:'Not sent', sent:'Waiting for signature', signed:'Signed - needs your countersignature', countersigned:'Signed and countersigned'};
   function pbDocRow(p, kind){
     const d = (PB.docs || []).find(x => x.placement_id === p.id && x.kind === kind);
-    const title = kind === 'contract' ? 'Worker contract' : 'Placement confirmation (ADF)';
+    const title = kind === 'contract' ? 'Worker contract' : kind === 'confirm' ? 'Assignment Confirmation' : 'Placement confirmation (ADF)';
     const who = kind === 'contract' ? (p.worker_email || 'worker email missing') : (p.hours_confirm_name ? p.hours_confirm_name + ' (' + (p.hours_confirm_email || 'email missing') + '), the site manager' : 'choose the site manager under Hours confirmed by');
     let o = '<div class="p41-row"><div class="m"><b>' + title + '</b> <span class="p41-pill ' + (d && (d.status === 'countersigned') ? 'ok' : d && d.status === 'signed' ? 'warn' : '') + '">' + h(d ? PB_DOC_LABEL[d.status] : 'Not made yet') + '</span><div class="s" style="color:var(--muted);font-size:12.5px">Signs: ' + h(who) + (d && d.signed_at ? '. Signed ' + pbDate(String(d.signed_at).slice(0,10)) : '') + '</div></div><div class="p41-bar">';
     const idq = '\'' + p.id + '\',\'' + kind + '\'';
@@ -18856,25 +18992,33 @@ function buildTagApply(){
     return o + '</div></div>';
   }
   function pbDocs(p){
-    return '<div class="s" style="font-weight:600;margin-top:6px">Contract, placement confirmation and starter details</div>' + pbDocRow(p, 'contract') + pbDocRow(p, 'adf') + pbStarterRow(p) +
+    return '<div class="s" style="font-weight:600;margin-top:6px">Contract, ' + (p.schedule1 ? 'Assignment Confirmation' : 'placement confirmation') + ' and starter details</div>' + pbDocRow(p, 'contract') + pbDocRow(p, p.schedule1 ? 'confirm' : 'adf') + pbStarterRow(p) +
       '<div class="s" style="color:var(--muted);font-size:12.5px">Best signed before the first day. For someone who has already started, the contract is backdated to the start date and the real signing date is recorded separately.</div>';
   }
   function pbPlacements(){
-    if(!PB.pl.length) return '<div class="p41-empty">Nobody is on a bridge yet. Use "Put someone on a bridge" to start with Thomas at MSF.</div>';
-    return PB.pl.map(p => {
-      const r = p.preview || {}, t = p.totals || {};
-      let o = '<div class="p41-panel"><div class="p41-ph"><h3>' + h(p.candidate_name) + ' <span style="font-weight:400;font-size:14px;color:var(--muted)">' + h(p.role) + ' at ' + h(p.company) + '</span></h3><span class="p41-pill ' + (p.status === 'active' ? 'ok' : '') + '">' + h(p.status) + '</span></div>';
-      o += '<div class="p41-grid g4">' + pbTile('Pay rate', pbMoney(p.pay_rate) + '/hr', 'paid ' + (p.pay_frequency === 'monthly' ? 'monthly' : 'weekly') + ', cost with holiday and NI ' + pbMoney(r.cost_per_hour) + '/hr') + pbTile('You charge', pbMoney(p.charge_rate) + '/hr', h(PB.modes[p.charge_mode] || '')) +
-        pbTile('Margin', pbMoney(r.margin_per_hour) + '/hr', pbMoney(r.week_margin) + ' on a ' + r.week_hours + ' hour week') + pbTile('So far', pbMoney(t.margin), t.weeks + ' week' + (t.weeks === 1 ? '' : 's') + ', invoiced ' + pbMoney(t.invoiced)) + '</div>';
+    if(!PB.pl.length) return '<div class="p41-empty">Nobody is on a bridge yet. Use "Put someone on a bridge" to add the first worker.</div>';
+    const F = [['all','All'],['trial','Trial'],['cover','Cover']].concat(PB.pl.some(p => !p.assignment_type) ? [['none','Type not set']] : []);
+    const is = (p, k) => k === 'all' || (k === 'none' ? !p.assignment_type : p.assignment_type === k);
+    if(!F.some(x => x[0] === PB.filter)) PB.filter = 'all';
+    const bar = '<div class="p41-tabs" style="margin-bottom:10px">' + F.map(([k, l]) => '<button class="p41-chip" aria-pressed="' + (PB.filter === k) + '" onclick="pb77.filter(\'' + k + '\')">' + l + ' (' + PB.pl.filter(p => is(p, k)).length + ')</button>').join('') + '</div>';
+    const list = PB.pl.filter(p => is(p, PB.filter));
+    return bar + (list.length ? '' : '<div class="p41-empty">Nobody in this view.</div>') + list.map(p => {
+      const r = p.preview || {}, t = p.totals || {}, joined = p.join_status === 'joined' || p.status === 'transferred';
+      let o = '<div class="p41-panel"><div class="p41-ph"><h3>' + h(p.candidate_name) + ' <span style="font-weight:400;font-size:14px;color:var(--muted)">' + h(p.role) + ' at ' + h(p.company) + '</span></h3><span>' + pbTypePill(p) + (p.client_found === 'Yes' ? ' <span class="p41-pill">Client found</span>' : '') + ' <span class="p41-pill ' + (p.status === 'active' ? 'ok' : '') + '">' + h(p.status === 'active' && joined ? 'last week to finish' : p.status) + '</span></span></div>';
+      o += '<div class="p41-grid g4">' + pbTile('Pay rate', pbMoney(p.pay_rate) + '/hr', 'paid ' + (p.pay_frequency === 'monthly' ? 'monthly' : 'weekly') + (parseFloat(p.comparator_rate) ? ', comparator ' + pbMoney(p.comparator_rate) : '')) + pbTile('You charge', pbMoney(p.charge_rate) + '/hr', h(PB.modes[p.charge_mode] || '')) +
+        pbTile('You keep', pbMoney(r.margin_per_hour) + '/hr', pbMoney(r.week_margin) + ' on a ' + r.week_hours + ' hour week') + pbTile('So far', pbMoney(t.margin), t.weeks + ' week' + (t.weeks === 1 ? '' : 's') + ', invoiced ' + pbMoney(t.invoiced)) + '</div>';
       (r.warnings || []).forEach(w => { o += '<div class="p41-pill warn" style="white-space:normal">' + h(w) + '</div>'; });
-      if(p.status === 'active'){ const fee = Number((PB.st && PB.st.accountant_fee_run) || 20), act = PB.pl.filter(x => x.status === 'active').length || 1; o += '<div class="s" style="color:var(--muted);font-size:12.5px">Accountant fee ' + pbMoney(fee) + ' a weekly run, shared by everyone paid that week: about ' + pbMoney(fee / act / (Number(r.week_hours) || 37.5)) + ' an hour each with ' + act + ' on a bridge, so the margin after the fee is about ' + pbMoney((r.margin_per_hour || 0) - fee / act / (Number(r.week_hours) || 37.5)) + ' an hour.</div>'; }
-      o += '<div class="s" style="color:var(--muted);font-size:12.5px">Started ' + pbDate(p.start_date) + (p.planned_transfer_date ? '. Planned move to permanent ' + pbDate(p.planned_transfer_date) : '') + '. Guarantee from ' + pbDate(p.guarantee_start) + ' to ' + pbDate(p.guarantee_end) + '.' + (p.perm_start_date ? ' Permanent from ' + pbDate(p.perm_start_date) + '.' : '') + '</div>';
-      if(p.holiday && p.holiday.mode === 'accrued') o += '<div class="p41-row"><div class="m"><b>Holiday balance</b> <span class="p41-pill ' + (p.holiday.balance > 0 ? 'ok' : '') + '">' + p.holiday.balance + ' hours</span><div class="s" style="color:var(--muted);font-size:12.5px">' + p.holiday.accrued + ' hours accrued, ' + p.holiday.taken + ' taken. Worth ' + pbMoney(p.holiday.value) + ' at their pay rate. Taken holiday is paid at the normal rate' + (p.status === 'active' ? ', and any balance left is paid out when they leave or move to permanent.' : '.') + (p.holiday_payout_pay ? ' Payout of ' + pbMoney(p.holiday_payout_pay) + ' (' + h(p.holiday_payout_hours) + ' hours) goes in the ' + (p.holiday_payout_month ? 'payroll already sent' : 'payroll for ' + h(String(p.holiday_payout_date).slice(0, 7))) + '.' : '') + '</div></div></div>';
+      if(p.terms_signed && !p.terms_signed.ok && p.status === 'active') o += '<div class="p41-pill warn" style="white-space:normal">' + h(p.company) + (p.terms_signed.signed ? ' signed an earlier version of the Terms (' + h(p.terms_signed.version) + '), which does not include Perm Bridge.' : ' has no signed Terms of Engagement on record here.') + ' Get Terms version 2.1 signed before relying on Schedule 1.</div>';
+      if(parseFloat(p.comparator_rate) > parseFloat(p.pay_rate) && p.status === 'active') o += '<div class="p41-pill warn" style="white-space:normal">The comparator rate is above their pay. Change the pay rate under Edit rate and terms.</div>';
+      o += pbWeekLine(p) + pbJoinPanel(p) + pbCharge(p);
+      if(p.status === 'active' && !joined){ const fee = Number((PB.st && PB.st.accountant_fee_run) || 20), act = PB.pl.filter(x => x.status === 'active').length || 1; o += pbNote('Accountant fee ' + pbMoney(fee) + ' a weekly run, shared by everyone paid that week: about ' + pbMoney(fee / act / (Number(r.week_hours) || 37.5)) + ' an hour each with ' + act + ' on a bridge.'); }
+      o += pbNote('Started ' + pbDate(p.start_date) + (p.planned_transfer_date ? '. Planned move to permanent ' + pbDate(p.planned_transfer_date) : '') + '. ' + (p.guarantee_start ? 'Guarantee from ' + pbDate(p.guarantee_start) + ' to ' + pbDate(p.guarantee_end) + '.' : 'The 3 month guarantee starts on the day they join the client payroll.'));
+      if(p.holiday && p.holiday.mode === 'accrued') o += '<div class="p41-row"><div class="m"><b>Holiday balance</b> <span class="p41-pill ' + (p.holiday.balance > 0 ? 'ok' : '') + '">' + p.holiday.balance + ' hours</span><div class="s" style="color:var(--muted);font-size:12.5px">' + p.holiday.accrued + ' hours accrued, ' + p.holiday.taken + ' taken. Worth ' + pbMoney(p.holiday.value) + ' at their pay rate. Taken holiday is paid at the normal rate' + (p.status === 'active' ? ', and any balance left is paid out when they leave or join the client payroll.' : '.') + (p.holiday_payout_pay ? ' Payout of ' + pbMoney(p.holiday_payout_pay) + ' (' + h(p.holiday_payout_hours) + ' hours) goes in the ' + (p.holiday_payout_month || p.holiday_payout_run ? 'payroll already sent' : 'next payroll') + '.' : '') + '</div></div></div>';
       else if(p.holiday && p.holiday.mode === 'rolled') o += '<div class="p41-row"><div class="m"><b>Holiday</b> <span class="p41-pill warn">Rolled up</span><div class="s" style="color:var(--muted);font-size:12.5px">Holiday is paid on every week as an extra percentage, so no balance is kept. Only suitable for irregular hours.</div></div></div>';
-      if(p.status === 'transferred' && p.perm_fee) o += '<div class="p41-row"><div class="m"><b>Permanent placement fee</b> ' + (p.perm_invoice ? '<span class="p41-pill ok">Invoiced as ' + h(p.perm_invoice) + '</span>' : '<span class="p41-pill warn">Not invoiced yet</span>') + '<div class="s" style="color:var(--muted);font-size:12.5px">' + pbMoney(p.perm_fee.fee) + ' (' + p.perm_fee.rate + '% of ' + pbMoney(p.perm_fee.salary) + ' a year). ' + h(p.perm_fee.note) + ' Usual payment terms, 30 days unless the client has others.</div></div><div class="p41-bar"><button class="' + (p.perm_invoice ? 'p41-btn sm' : 'gold-btn') + '" onclick="pb77.permInvoice(\'' + p.id + '\',' + !!p.perm_invoice + ')">' + (p.perm_invoice ? 'Raise again' : 'Create permanent placement invoice') + '</button></div></div>';
-      if(p.perm) o += '<div class="s" style="font-size:12.5px">Permanent fee when they move: <b>' + pbMoney(p.perm.fee) + '</b> (' + p.perm.rate + '% of ' + pbMoney(p.perm.salary) + '). ' + h(p.perm.note) + '</div>';
       o += pbDocs(p);
-      if(p.status === 'active') o += '<div class="p41-bar"><button class="p41-btn sm" onclick="pb77.sheetFor(\'' + p.id + '\')">Add timesheet</button><button class="p41-btn sm" onclick="pb77.editPlacement(\'' + p.id + '\')">Edit rate and terms</button><button class="p41-btn sm" onclick="pb77.transfer(\'' + p.id + '\')">Move to permanent</button><button class="p41-btn sm" onclick="pb77.end(\'' + p.id + '\')">End bridge</button></div>';
+      const id = '\'' + p.id + '\'';
+      if(p.status === 'active') o += '<div class="p41-bar">' + (p.join_status ? '' : '<button class="gold-btn" onclick="pb77.join(' + id + ')">Joining client payroll</button>') + '<button class="p41-btn sm" onclick="pb77.sheetFor(' + id + ')">Add timesheet</button><button class="p41-btn sm" onclick="pb77.editPlacement(' + id + ')">Edit rate and terms</button>' + (p.weeks && p.weeks.week > 12 && !p.needs_comparator ? '<button class="p41-btn sm" onclick="pb77.comparator(' + id + ')">Change comparator rate</button>' : '') + (p.join_status ? '' : '<button class="p41-btn sm" onclick="pb77.end(' + id + ')">End bridge</button>') + '</div>';
+      else if(p.status === 'ended' && !p.join_status && p.assignment_type) o += '<div class="p41-bar"><button class="p41-btn sm" onclick="pb77.join(' + id + ')">Joining client payroll</button><span class="s" style="color:var(--muted);font-size:12.5px;align-self:center">If the client takes them on after the assignment ended, a fee can still apply.</span></div>';
       return o + '</div>';
     }).join('');
   }
@@ -18923,7 +19067,7 @@ function buildTagApply(){
   function pbTools(){
     const list = PB.fee || [];
     const opts = list.map(i => '<option value="' + h(i.src + '|' + i.number) + '">' + h(i.number) + ' - ' + h(i.candidate) + (i.role ? ', ' + h(i.role) : '') + ' at ' + h(i.company) + ' - ' + pbMoney(i.amount) + ' (' + h(i.status) + ')</option>').join('');
-    return '<div class="p41-panel"><div class="p41-ph"><h3>Cancel an invoice</h3></div><div class="s" style="color:var(--muted);font-size:13px">Choose an unpaid invoice, such as the permanent fee already sent to MSF for Thomas. It creates a credit note, marks the original void so it is no longer chased or counted, and fills in the worker and client for you. Raise the new invoice in January from the Invoices screen after "Move to permanent".</div>' +
+    return '<div class="p41-panel"><div class="p41-ph"><h3>Cancel an invoice</h3></div><div class="s" style="color:var(--muted);font-size:13px">Choose an unpaid invoice, such as the permanent fee already sent to MSF for Thomas. It creates a credit note, marks the original void so it is no longer chased or counted, and fills in the worker and client for you. When they join the client payroll, press Joining client payroll on their card and the fee is invoiced for you.</div>' +
       '<div class="p41-bar"><select class="p41-in" id="pbCfN" onchange="pb77.feePick()" style="min-width:320px"><option value="">' + (list.length ? 'Choose the invoice to cancel' : 'No unpaid invoices') + '</option>' + opts + '</select>' +
       '<select class="p41-in" id="pbCfR">' + PB_REASONS.map(r => '<option>' + h(r) + '</option>').join('') + '</select><input class="p41-in" id="pbCfX" placeholder="Extra note (optional)" style="flex:1;min-width:180px"></div>' +
       '<div id="pbCfI" class="s" style="color:var(--muted);font-size:12.5px"></div><div class="p41-bar"><button class="gold-btn" onclick="pb77.creditFee()">Create credit note</button></div></div>' +
@@ -18934,8 +19078,9 @@ function buildTagApply(){
     const f = (k, l, n) => '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">' + l + '<input class="p41-in" id="pbS_' + k + '" value="' + h(s[k]) + '" size="8">' + (n ? '<span style="color:var(--muted)">' + n + '</span>' : '') + '</label>';
     return '<div class="p41-panel"><div class="p41-ph"><h3>Rates used in every calculation</h3></div><div class="p41-bar" style="align-items:flex-start">' + f('holiday_pct', 'Holiday % of hours', 'accrues as hours, 12.07') + f('employer_ni_rate', 'Employer NI rate', '0.15 = 15%') + f('ni_threshold_weekly', 'NI threshold a week', '£96') + f('pension_pct', 'Pension %', 'on the qualifying band') +
       f('ot_pay_mult', 'Overtime pay x', '1.5') + f('ot_charge_mult', 'Overtime charge x', '1.5') + f('terms_days', 'Payment terms (days)', '7') + f('vat_pct', 'VAT %', 'confirm with accountant') + f('guarantee_weeks', 'Guarantee weeks', '12') + f('accountant_fee_run', 'Accountant fee per weekly run (£)', 'whoever is in the run, 20') + f('auto_confirm_hour', 'Tuesday cut-off hour', '17 = 17:00, hours taken as confirmed') + '</div>' +
-      '<div class="p41-bar"><label><input type="checkbox" id="pbS_pension_on"' + (s.pension_on ? ' checked' : '') + '> Pension on by default</label><label><input type="checkbox" id="pbS_ni_covered"' + (s.ni_covered ? ' checked' : '') + '> Employment Allowance covers NI (takes NI out of the cash cost)</label></div>' +
-      '<div class="p41-bar"><button class="gold-btn" onclick="pb77.saveSettings()">Save settings</button></div><div class="s" style="color:var(--muted);font-size:12.5px">Changes apply to new weeks. Weeks already approved keep their figures.</div></div>';
+      '<div class="s" style="font-weight:600;margin-top:8px">Margin per hour, by the worker\'s pay rate (as published in the Terms and pricing)</div><div class="p41-bar" style="align-items:flex-start">' + f('band1_top', 'First band, pay up to £', '14.99') + f('band1_margin', 'Margin £', '3.00') + f('band2_top', 'Second band, pay up to £', '19.99') + f('band2_margin', 'Margin £', '3.50') + f('band3_margin', 'Above that, margin £', '4.50') + '</div>' +
+      '<div class="p41-bar"><label><input type="checkbox" id="pbS_pension_on"' + (s.pension_on ? ' checked' : '') + '> Pension on by default</label><label><input type="checkbox" id="pbS_ni_covered"' + (s.ni_covered ? ' checked' : '') + '> Employment Allowance covers NI (takes NI out of your cost, never out of the client\'s charge)</label></div>' +
+      '<div class="p41-bar"><button class="gold-btn" onclick="pb77.saveSettings()">Save settings</button></div><div class="s" style="color:var(--muted);font-size:12.5px">Changes apply to new weeks. Weeks already approved keep their figures. New margin bands apply to workers added from then on.</div></div>';
   }
   /* ---- build 78: weekly payroll ---- */
   const PB_CONF_LABEL = {pending:'Waiting', confirmed:'Confirmed', queried:'Queried', auto:'Auto-confirmed', resolved:'Query sorted'};
@@ -19004,10 +19149,13 @@ function buildTagApply(){
     let o = '<div class="p41-panel" style="border-color:var(--gold)"><div class="p41-ph"><h3>' + (f.id ? 'Edit rate and terms' : 'Put someone on a bridge') + '</h3><button class="p41-btn sm" onclick="pb77.closeForm()">Cancel</button></div>';
     o += '<div class="p41-bar" style="align-items:flex-end"><label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Client<select class="p41-in" id="pbF_company" onchange="pb77.pickClient(this.value)"' + (f.id ? ' disabled' : '') + '><option value="">Choose client</option>' + (c.clients || []).map(x => '<option' + (x === f.company ? ' selected' : '') + '>' + h(x) + '</option>').join('') + '</select></label>' +
       (f.id ? '' : '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Worker from the pipeline<select class="p41-in" id="pbF_pick" onchange="pb77.pickCand(this.value)"><option value="">Choose from pipeline</option>' + (c.candidates || []).map(x => '<option value="' + h(x.id) + '"' + (x.id === f.candidate_ref ? ' selected' : '') + '>' + h(x.name) + ' - ' + h(x.role) + ' (' + h(x.stage) + ')</option>').join('') + '</select></label>') + '</div>';
-    o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_name', 'Worker name', f.candidate_name) + fld('pbF_role', 'Role', f.role) + fld('pbF_start', 'First day on site', f.start_date, 'type="date"') + fld('pbF_transfer', 'Planned move to permanent', f.planned_transfer_date, 'type="date"') + fld('pbF_gstart', 'Guarantee starts', f.guarantee_start, 'type="date"') + '</div>';
+    o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_name', 'Worker name', f.candidate_name) + fld('pbF_role', 'Role', f.role) + fld('pbF_start', 'First day on site', f.start_date, 'type="date"') + fld('pbF_transfer', 'Planned move to permanent', f.planned_transfer_date, 'type="date"') + (f.id && !f.schedule1 ? fld('pbF_gstart', 'Guarantee starts', f.guarantee_start, 'type="date"') : '') + fld('pbF_site', 'Site address (if not the registered address)', f.site_address, 'size="34"') + '</div>';
+    const ty = f.assignment_type || '';
+    o += '<div class="p41-bar" style="align-items:flex-end"><label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Type<select class="p41-in" id="pbF_type" onchange="pb77.pickType()"><option value="">Choose Trial or Cover</option><option value="trial"' + (ty === 'trial' ? ' selected' : '') + '>Trial - up to 12 weeks, reducing conversion fee</option><option value="cover"' + (ty === 'cover' ? ' selected' : '') + '>Cover - already chosen, permanent fee on transfer</option></select></label>' +
+      '<span id="pbF_coverBox" style="display:' + (ty === 'cover' ? 'flex' : 'none') + ';gap:12px;align-items:flex-end"><label style="padding-bottom:8px"><input type="checkbox" id="pbF_found"' + (f.client_found === 'Yes' ? ' checked' : '') + '> Client found this worker (no transfer fee)</label>' + fld('pbF_ext', 'Extended Hire Period ends (if agreed)', f.ext_hire_until, 'type="date"') + '</span></div>';
     o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_pay', 'Hourly pay rate (£)', f.pay_rate, 'size="8"') + fld('pbF_hours', 'Basic hours a week', f.hours_per_week || '37.5', 'size="8"') +
       '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">How you set your charge<select class="p41-in" id="pbF_mode" onchange="pb77.prev()">' + Object.keys(PB.modes).map(k => '<option value="' + k + '"' + ((f.charge_mode || 'on_cost_per_hour') === k ? ' selected' : '') + '>' + h(PB.modes[k]) + '</option>').join('') + '</select></label>' +
-      fld('pbF_val', 'Amount (£ or %)', f.charge_value, 'size="8"') + '</div>';
+      fld('pbF_val', 'Margin per hour (£), or the amount', f.charge_value, 'size="8" onkeydown="pb77.typedMargin()"') + '<span id="pbF_band" class="s" style="font-size:12.5px;color:var(--muted);padding-bottom:8px"></span></div>';
     o += '<div class="p41-bar" style="align-items:flex-end"><label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Hours confirmed by (site manager at the client)<select class="p41-in" id="pbF_hc" onchange="pb77.hcPick()"><option value="">' + (f.company ? 'Choose who confirms the hours' : 'Choose the client first') + '</option>' + pbContacts(f.company).map(x => '<option value="' + h(x.email) + '"' + (x.email === f.hours_confirm_email ? ' selected' : '') + '>' + h(x.name) + ' (' + h(x.email) + ')' + (x.via ? ' - linked' : '') + '</option>').join('') + '<option value="__other"' + (f.hours_confirm_name && !pbContacts(f.company).some(x => x.email === f.hours_confirm_email) ? ' selected' : '') + '>Someone else (type their details)</option></select></label>' +
       '<span id="pbHcOther" style="display:' + (f.hours_confirm_name && !pbContacts(f.company).some(x => x.email === f.hours_confirm_email) ? 'flex' : 'none') + ';gap:8px;align-items:flex-end">' + fld('pbF_hcn', 'Site manager name', f.hours_confirm_name, 'size="18"') + fld('pbF_hce', 'Site manager email', f.hours_confirm_email, 'size="24"') + '</span></div>';
     o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_terms', 'Payment terms (days)', f.terms_days || PB.st.terms_days || 7, 'size="6"') + '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Invoice to (contact at the client)<select class="p41-in" id="pbF_contact" onchange="pb77.prev()"><option value="">' + (f.company ? 'Choose contact' : 'Choose the client first') + '</option>' + pbContacts(f.company).map(x => '<option value="' + h(x.email) + '"' + (x.email === f.billing_email ? ' selected' : '') + '>' + h(x.name) + ' (' + h(x.email) + ')' + (x.via ? ' - linked' : '') + '</option>').join('') + '</select></label>' + fld('pbF_po', 'Client PO number (only if they gave you one)', f.po_number, 'size="12"') + fld('pbF_wemail', 'Worker email (for the contract link)', f.worker_email, 'size="26"') +
@@ -19020,21 +19168,66 @@ function buildTagApply(){
   }
   function pbRead(){
     const g = pbVal;
-    return { candidate_name: g('pbF_name'), candidate_ref: PB.form.candidate_ref || '', company: PB.form.company || g('pbF_company'), role: g('pbF_role'), start_date: g('pbF_start'), planned_transfer_date: g('pbF_transfer'), guarantee_start: g('pbF_gstart'),
+    return { candidate_name: g('pbF_name'), candidate_ref: PB.form.candidate_ref || '', company: PB.form.company || g('pbF_company'), role: g('pbF_role'), start_date: g('pbF_start'), planned_transfer_date: g('pbF_transfer'), assignment_type: g('pbF_type'), client_found: !!($('pbF_found') && $('pbF_found').checked), ext_hire_until: g('pbF_type') === 'cover' ? g('pbF_ext') : '', site_address: g('pbF_site'), ...($('pbF_gstart') ? {guarantee_start: g('pbF_gstart')} : {}),
       pay_rate: g('pbF_pay'), hours_per_week: g('pbF_hours'), charge_mode: g('pbF_mode'), charge_value: g('pbF_val'), terms_days: g('pbF_terms'), billing_name: pbContactName(g('pbF_contact'), PB.form.company || g('pbF_company')), billing_email: g('pbF_contact'), po_number: g('pbF_po'), worker_email: g('pbF_wemail'), hours_confirm_name: (g('pbF_hc') === '__other' || !g('pbF_hc')) ? g('pbF_hcn') : pbContactName(g('pbF_hc'), PB.form.company || g('pbF_company')), hours_confirm_email: (g('pbF_hc') === '__other' || !g('pbF_hc')) ? g('pbF_hce') : g('pbF_hc'),
       holiday_mode: g('pbF_hmode') === 'rolled' ? 'rolled' : 'accrued', pay_frequency: g('pbF_pfreq') === 'monthly' ? 'monthly' : 'weekly', pension_on: !!($('pbF_pen') && $('pbF_pen').checked), ni_exempt: !!($('pbF_ni') && $('pbF_ni').checked) };
   }
   function pbContacts(company){ return company && typeof invContactsFor === 'function' ? invContactsFor(company) : []; }
   function pbContactName(email, company){ const c = pbContacts(company).find(x => x.email === email); return c ? c.name : ''; }
+  // page build 81: the margin fills in from the pay rate until a different figure is typed. Someone already on assignment keeps their margin
+  function pbBand(){
+    const f = PB.form, s = PB.st || {}, pay = parseFloat(pbVal('pbF_pay')), v = $('pbF_val'), note = $('pbF_band'); if(!f || !v) return;
+    const onCost = pbVal('pbF_mode') === 'on_cost_per_hour', band = !(pay > 0) ? null : pay <= s.band1_top ? s.band1_margin : pay <= s.band2_top ? s.band2_margin : s.band3_margin;
+    if(onCost && band != null && !f.id && !f.typed) v.value = Number(band).toFixed(2);
+    if(note) note.textContent = !onCost || band == null ? '' : parseFloat(v.value) === Number(band) ? 'The band for this pay rate' : 'Override: the band for this pay rate is ' + pbMoney(band);
+  }
+  // joining the client payroll: date and salary first, then the fee and how it was reached, then confirm
+  function pbJoinDialog(p){
+    const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(10,20,40,.55);z-index:9990;display:flex;align-items:center;justify-content:center;padding:16px';
+    const again = p.join_status === 'planned', inS = 'font-size:16px;padding:8px;width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:6px;margin-top:4px';
+    ov.innerHTML = '<div style="background:#fff;color:#222;border-radius:10px;padding:22px;width:460px;max-width:100%;max-height:90vh;overflow:auto;box-shadow:0 10px 40px rgba(0,0,0,.3)"><h3 style="margin:0 0 4px;color:#0B1F3A">Joining client payroll</h3><div style="font-size:13px;color:#666;margin-bottom:14px">' + h(p.candidate_name) + ' at ' + h(p.company) + ', Perm Bridge ' + (PB_TYPE[p.assignment_type] || '') + '</div>' +
+      '<label style="display:block;font-size:13px;margin-bottom:12px">First day on the client payroll<input type="date" id="pbJ_d" value="' + h(again ? p.join_date : (p.planned_transfer_date || pbToday())) + '" style="' + inS + '"></label>' +
+      '<label style="display:block;font-size:13px;margin-bottom:12px">Annual salary they join on (£)<input id="pbJ_s" inputmode="decimal" value="' + h(again ? Math.round(p.join_salary) : (p.annual || '')) + '" style="' + inS + '"><span style="color:#777;font-size:12px">Filled in from ' + pbMoney(p.pay_rate) + ' x ' + h(p.hours_per_week) + ' hours x 52 weeks. Change it if the agreed salary is different.</span></label>' +
+      (p.assignment_type === 'cover' && p.client_found === 'Yes' ? '' : '<label style="display:block;font-size:13px;margin-bottom:12px"><input type="checkbox" id="pbJ_e"' + (p.join_ext_hire === 'Yes' ? ' checked' : '') + '> The client chose the Extended Hire Period in writing, instead of a fee</label>') +
+      '<div id="pbJ_out" style="font-size:13.5px;line-height:1.55;background:#F7F6F3;border-radius:8px;padding:12px;min-height:60px">Working out the fee...</div><div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="p41-btn" id="pbJ_x">Cancel</button><button class="gold-btn" id="pbJ_ok" disabled>Confirm</button></div></div>';
+    document.body.appendChild(ov);
+    const q = x => ov.querySelector(x), out = q('#pbJ_out'), okb = q('#pbJ_ok'); let calc = null, seq = 0, tm = null;
+    const body = () => ({join_date: q('#pbJ_d').value, salary: q('#pbJ_s').value, ext_hire: !!(q('#pbJ_e') && q('#pbJ_e').checked)});
+    const work = async () => {
+      const n = ++seq; calc = null; okb.disabled = true;
+      try{
+        const r = await post41('/api/bridge/placements/' + encodeURIComponent(p.id) + '/join', body()); if(n !== seq) return; calc = r;
+        out.innerHTML = '<div style="font-size:22px;font-weight:700;color:#0B1F3A">' + (r.fee ? pbMoney(r.fee) : 'No fee') + '</div>' + h(r.reason) + '<br>' + (r.fee ? (r.starts_now ? 'The invoice is raised now, due in ' : 'The invoice is raised on that day, due in ') + r.terms_days + ' days. Its email waits for you to read and send.<br>' : '') +
+          'Guarantee: ' + pbDate(r.guarantee_start) + ' to ' + pbDate(r.guarantee_end) + '.<br>No Perm Bridge hours can be added from that date. The last week is still confirmed, invoiced and paid as normal.' +
+          (r.existing_invoice ? '<div style="color:#B3261E;font-weight:600;margin-top:8px">Invoice ' + h(r.existing_invoice) + ' is already live for this worker. Credit it first under Cancel an invoice, so they are not charged twice.</div>' : '');
+        okb.textContent = r.starts_now ? (r.fee ? 'Confirm and raise the invoice' : 'Confirm') : 'Plan the move'; okb.disabled = !!r.existing_invoice;
+      }catch(e){ if(n === seq) out.innerHTML = '<span style="color:#B3261E">' + h(e.message) + '</span>'; }
+    };
+    const soon = () => { clearTimeout(tm); calc = null; okb.disabled = true; tm = setTimeout(work, 350); };
+    ['#pbJ_d', '#pbJ_s', '#pbJ_e'].forEach(x => { const e = q(x); if(e){ e.addEventListener('input', soon); e.addEventListener('change', soon); } });
+    q('#pbJ_x').onclick = () => ov.remove();
+    okb.onclick = async () => {
+      if(!calc) return; const c = calc; okb.disabled = true;
+      let who = ''; if(c.fee){ who = await pickConsultant(); if(who === null){ okb.disabled = false; return; } }
+      try{
+        const r = await post41('/api/bridge/placements/' + encodeURIComponent(p.id) + '/join', Object.assign(body(), {confirm: true, expected_fee: c.fee, consultant: who, commissionPct: who ? commissionPctFor(who) : 0}));
+        ov.remove(); await pbLoad(); if(typeof loadB2Core === 'function') loadB2Core(true).then(recomputeOps).catch(() => {});
+        toast41(r.planned ? 'Move planned. You can change or cancel it until the day.' : (r.invoice ? 'Invoice ' + r.invoice + ' raised.' : 'Recorded, no fee due.') + (r.invoice_note ? ' ' + r.invoice_note : ''));
+        if(r.outbox_id) pb77.review(r.outbox_id);
+      }catch(e){ out.innerHTML = '<span style="color:#B3261E">' + h(e.message) + '</span>'; work(); }
+    };
+    work();
+  }
   let pbTimer = null;
   function pbPreview(){
     clearTimeout(pbTimer);
     pbTimer = setTimeout(async () => {
-      const b = pbRead(); const box = $('pbPrev'); if(!box) return;
+      const box = $('pbPrev'); if(!box) return;
+      pbBand(); const b = pbRead();
       if(!(parseFloat(b.pay_rate) > 0) || b.charge_value === '') { box.innerHTML = '<div class="p41-empty" style="grid-column:1/-1">Enter the pay rate and how you charge to see the numbers.</div>'; return; }
       try{
         const r = await post41('/api/bridge/preview', b);
-        box.innerHTML = pbTile('Full cost per hour', pbMoney(r.cost_per_hour), 'pay + holiday + NI' + (b.pension_on ? ' + pension' : '')) + pbTile('You charge', pbMoney(r.charge_rate) + '/hr', 'per ' + r.week_hours + ' hour week ' + pbMoney(r.week_charge)) + pbTile('Margin per hour', pbMoney(r.margin_per_hour), r.margin_pct_of_charge + '% of the charge') + pbTile('Margin per week', pbMoney(r.week_margin), 'cost ' + pbMoney(r.week_cost));
+        box.innerHTML = pbTile('What it is made of', pbMoney(r.breakdown.charge), 'pay ' + pbMoney(r.breakdown.pay) + ', holiday ' + pbMoney(r.breakdown.holiday) + ', NI ' + pbMoney(r.breakdown.ni) + (r.breakdown.pension ? ', pension ' + pbMoney(r.breakdown.pension) : '') + ', margin ' + pbMoney(r.breakdown.margin)) + pbTile('You charge', pbMoney(r.charge_rate) + '/hr', 'per ' + r.week_hours + ' hour week ' + pbMoney(r.week_charge)) + pbTile('You keep per hour', pbMoney(r.margin_per_hour), r.margin_pct_of_charge + '% of the charge' + (r.margin_per_hour > r.breakdown.margin + 0.005 ? ', with the NI saving' : '')) + pbTile('Margin per week', pbMoney(r.week_margin), 'cost ' + pbMoney(r.week_cost));
         $('pbWarn').innerHTML = (r.warnings || []).map(w => '<div class="p41-pill warn" style="white-space:normal;margin-top:6px">' + h(w) + '</div>').join('');
       }catch(e){ box.innerHTML = '<div class="p41-empty" style="grid-column:1/-1">' + h(e.message) + '</div>'; }
     }, 250);
@@ -19070,6 +19263,7 @@ function buildTagApply(){
     },
     pickClient: async v => {
       const keep = pbRead(); PB.form = Object.assign({}, PB.form, keep, {company: v});
+      const agreed = PB.pl.find(x => x.company === v && x.margin_override === 'Yes' && x.charge_mode === 'on_cost_per_hour' && x.status === 'active'); if(agreed && !PB.form.id){ PB.form.charge_value = agreed.charge_value; PB.form.typed = true; } // page build 81: the margin already agreed with this client, such as MSF
       try{ const c = await api41('/api/bridge/candidates?company=' + encodeURIComponent(v)); PB.cand = { clients: PB.cand.clients, candidates: c.candidates || [] }; }catch(e){}
       pbRender();
     },
@@ -19088,15 +19282,15 @@ function buildTagApply(){
       }catch(e){ const x = $('pbFErr'); if(x) x.textContent = e.message; }
     },
     end: id => { const r = prompt('Why is this bridge ending?'); if(r) pbDo(() => post41('/api/bridge/placements/' + encodeURIComponent(id) + '/end', {reason:r}), 'Bridge ended.'); },
-    transfer: async id => {
-      const d = await pbAskDate('Move to permanent', 'The date they start on the client payroll', pbToday()); if(!d) return;
-      pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/transfer', {perm_start_date:d}); if(r.perm) toast41('Moved to permanent. Now raise the permanent placement fee invoice from the card (' + pbMoney(r.perm.fee) + ').'); return r; });
-    },
-    permInvoice: async (id, again) => {
-      const p = PB.pl.find(x => x.id === id) || {}; const f = p.perm_fee || {};
-      if(!confirm((again ? 'Raise another permanent placement fee invoice for ' : 'Raise the permanent placement fee invoice for ') + p.candidate_name + ' at ' + p.company + '?\n\n' + (f.fee ? 'Fee ' + pbMoney(f.fee) + ' (' + f.rate + '% of ' + pbMoney(f.salary) + ' a year), on the client\'s usual payment terms (30 days unless set otherwise).' : 'The fee is worked out from their pay rate and hours.'))) return;
-      pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/perm-invoice', {redo: !!again}); alert('Invoice ' + r.invoice.number + ' raised for ' + pbMoney(r.invoice.amount) + ', due ' + r.invoice.dueDate + '. Open it in Invoices to review and send it like any other placement invoice.'); return r; });
-    },
+    // page build 81
+    filter: k => { PB.filter = k; pbRender(); },
+    typedMargin: () => { if(PB.form) PB.form.typed = true; },
+    pickType: () => { const x = $('pbF_coverBox'); if(x) x.style.display = pbVal('pbF_type') === 'cover' ? 'flex' : 'none'; },
+    join: id => { const p = PB.pl.find(x => x.id === id); if(!p) return; if(!p.assignment_type){ toast41('Choose Trial or Cover first: Edit rate and terms.'); return; } pbJoinDialog(p); },
+    joinCancel: id => { if(confirm('Cancel the planned move to the client payroll?')) pbDo(() => b2Api('/api/bridge/placements/' + encodeURIComponent(id) + '/join', {method:'DELETE'}), 'The move is cancelled.'); },
+    noFinal: id => { if(confirm('Did they work no hours at all in their last week? The assignment then closes and any untaken holiday goes in the next payroll.')) pbDo(() => post41('/api/bridge/placements/' + encodeURIComponent(id) + '/no-final-week', {}), 'Assignment closed.'); },
+    feeAgain: id => { const p = PB.pl.find(x => x.id === id) || {}; const v = prompt('Annual salary they joined on (£)', Math.round(p.join_salary || p.annual || 0)); if(v) pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/fee-invoice', {salary: v}); toast41('Invoice ' + r.invoice.number + ' raised for ' + pbMoney(r.invoice.amount) + '.' + (r.invoice_note ? ' ' + r.invoice_note : '')); if(r.outbox_id) pb77.review(r.outbox_id); return r; }, ''); },
+    comparator: id => { const p = PB.pl.find(x => x.id === id) || {}; const v = prompt('Hourly rate ' + p.company + ' pays its own staff in the same role (£). ' + p.candidate_name + ' is paid ' + pbMoney(p.pay_rate) + '.', p.comparator_rate || ''); if(v) pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/comparator', {rate: v}); toast41(r.pay_rise_needed ? 'Saved. It is above their pay, so change the pay rate under Edit rate and terms before the next payroll.' : 'Saved. Their pay already meets it.'); if(typeof loadB2Core === 'function') loadB2Core(true).then(recomputeOps).catch(() => {}); return r; }, ''); },
     starterMake: async (pid, send) => {
       const p = PB.pl.find(x => x.id === pid) || {}; const body = {send: !!send};
       if(send && !p.worker_email){ const e = prompt('Worker email address'); if(!e) return; body.worker_email = e; }
@@ -19113,7 +19307,7 @@ function buildTagApply(){
     docMake: async (pid, kind, send) => {
       const p = PB.pl.find(x => x.id === pid) || {}; const body = {kind, send: !!send};
       if(kind === 'contract' && !p.worker_email){ const e = prompt('Worker email address for the contract link'); if(!e) return; body.signer_email = e; }
-      if(kind === 'adf' && !p.hours_confirm_email){ toast41('Edit the placement and choose the site manager (Hours confirmed by), with an email, first.'); return; }
+      if(kind !== 'contract' && !p.hours_confirm_email){ toast41('Edit the placement and choose the site manager (Hours confirmed by), with an email, first.'); return; }
       pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(pid) + '/documents', body); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else if(r.preview) toast41(r.message); return r; }, send ? '' : 'Saved.');
     },
     docLink: async id => { try{ const r = await post41('/api/bridge/documents/' + encodeURIComponent(id) + '/link', {}); const link = ((PB.docs || []).find(x => x.id === id) || {}).link; if(link){ try{ await navigator.clipboard.writeText(link); toast41('Link copied.'); }catch(e){ prompt('Copy this link', link); } } await pbLoad(); }catch(e){ toast41(e.message); } },
@@ -19176,7 +19370,7 @@ function buildTagApply(){
       }, 'Credit note created. The invoice is now void and its commission removed.');
     },
     saveSettings: () => {
-      const keys = ['holiday_pct','employer_ni_rate','ni_threshold_weekly','pension_pct','ot_pay_mult','ot_charge_mult','terms_days','vat_pct','guarantee_weeks','accountant_fee_run','auto_confirm_hour']; const b = {};
+      const keys = ['holiday_pct','employer_ni_rate','ni_threshold_weekly','pension_pct','ot_pay_mult','ot_charge_mult','terms_days','vat_pct','guarantee_weeks','accountant_fee_run','auto_confirm_hour','band1_top','band1_margin','band2_top','band2_margin','band3_margin']; const b = {};
       keys.forEach(k => { b[k] = pbVal('pbS_' + k); }); b.pension_on = !!$('pbS_pension_on').checked; b.ni_covered = !!$('pbS_ni_covered').checked;
       pbDo(() => api41('/api/bridge/settings', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(b)}), 'Settings saved.');
     },
@@ -24590,6 +24784,7 @@ function k62Render(k){
   var rc = co.recurring;
   h += k75To('finance') + '<div class="k62-h">Cost <small>year to date unless stated</small></div><div class="tile-grid">' +
     k62Tile('Margin after team and advertising', k62Money(co.profitYtd), {cls: co.profitYtd < 0 ? 'warn' : 'gold', sub: (co.marginPct == null ? '' : co.marginPct + '% of revenue. ') + 'Salary, pension, commission and advertising taken off' + (co.bridgeWorkerCostYtd ? ', and Perm Bridge worker cost ' + k62Money(co.bridgeWorkerCostYtd) : '')}) +
+    (co.bridgeRevenueYtd && (co.bridgeRevenueYtd.trial + co.bridgeRevenueYtd.cover + co.bridgeRevenueYtd.other) > 0 ? k62Tile('Perm Bridge invoiced', k62Money(co.bridgeRevenueYtd.trial + co.bridgeRevenueYtd.cover + co.bridgeRevenueYtd.other), {sub: 'Trial ' + k62Money(co.bridgeRevenueYtd.trial) + ', Cover ' + k62Money(co.bridgeRevenueYtd.cover) + (co.bridgeRevenueYtd.other ? ', type not set ' + k62Money(co.bridgeRevenueYtd.other) : '') + '. Weekly invoices this year'}) : '') +
     k62Tile('Team cost', k62Money(co.teamCostYtd), {sub: 'Salary ' + k62Money(co.salaryYtd) + ', pension ' + k62Money(co.pensionYtd) + ', commission ' + k62Money(co.commissionYtd)}) +
     k62Tile('Team cost this month', k62Money(co.teamCostMonth.now), {arrow: k62Arrow(co.teamCostMonth, true, vs)}) +
     k62Tile('Advertising', k62Money(co.adSpendYtd), {sub: 'This month: ' + k62Money(co.adSpendMonth.now) + k62Arrow(co.adSpendMonth, true, vs)}) +
@@ -24714,7 +24909,10 @@ function p67Render(){
   // service lines
   h += '<div class="k62-sub" style="margin-top:20px;">Service lines</div><div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Line</th><th>' + esc(d.year) + ' goal</th><th>Per month</th><th>Sold ' + (pr.started ? esc(d.year) : 'this year') + '</th></tr></thead><tbody>';
   var soldBy = {}; (pr.started ? pr.lines : []).forEach(function(l){ soldBy[l.key] = l.sold; }); (d.thisYearByLine || []).forEach(function(l){ if(!pr.started) soldBy[l.key] = l.amount; });
-  d.back.byLine.forEach(function(l){ h += '<tr><td>' + esc(l.label) + '</td><td>' + k62Money(l.year) + '</td><td>' + k62Money(l.month) + '</td><td>' + k62Money(soldBy[l.key] || 0) + '</td></tr>'; });
+  var pbSplit = ((pr.started ? pr.lines : d.thisYearByLine) || []).filter(function(l){ return l.key === 'bridge'; }).map(function(l){ return l.split; })[0]; // page build 81
+  d.back.byLine.forEach(function(l){ h += '<tr><td>' + esc(l.label) + '</td><td>' + k62Money(l.year) + '</td><td>' + k62Money(l.month) + '</td><td>' + k62Money(soldBy[l.key] || 0) + '</td></tr>';
+    if(l.key === 'bridge' && pbSplit) [['Trial', pbSplit.trial], ['Cover', pbSplit.cover]].forEach(function(x){ h += '<tr style="color:#777;"><td style="padding-left:28px;">' + x[0] + '</td><td></td><td></td><td>' + k62Money(x[1]) + '</td></tr>'; });
+  });
   h += '</tbody></table></div>';
   // targets working backwards
   h += '<div class="k62-sub" style="margin-top:20px;">What the goal needs (worked out from your own history)</div><div class="ops-table-wrap"><table class="ops-table"><thead><tr><th>Measure</th><th>Per year</th><th>Per month</th><th>Per week</th></tr></thead><tbody>';

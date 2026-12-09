@@ -3770,11 +3770,14 @@ app.post('/api/invoices/:number/late-charge', requireDan, async (req, res) => {
 // Body: { candidateId, company, role, candidateName, salary }
 // Fee is always calculated server-side from salary - never trust a client-sent amount.
 // Build 77.2: one place that raises a placement fee invoice (used by the Invoices screen and by Perm Bridge when a worker moves to permanent)
-async function raisePlacementFeeInvoice({ candidateId, company, role, candidateName, consultant, commissionPct, salary, payNote }) {
+// build 81: conversion = { fee } raises a fixed Perm Bridge Conversion Fee instead of a percentage. termsDays overrides the client's usual terms.
+const CONVERSION_FEE_LABEL = 'Conversion fee';
+const invIsConversion = inv => String((inv && inv.feePercentage) || '') === CONVERSION_FEE_LABEL;
+async function raisePlacementFeeInvoice({ candidateId, company, role, candidateName, consultant, commissionPct, salary, payNote, conversion, termsDays: givenTerms }) {
   const sheets = getSheetsClient();
   const today = new Date();
-  const { rate, fee } = calculatePlacementFee(salary);
-  const termsDays = await paymentTermsDaysFor(company);
+  const { rate, fee } = conversion ? { rate: 0, fee: Math.round(Number(conversion.fee) * 100) / 100 } : calculatePlacementFee(salary);
+  const termsDays = givenTerms || await paymentTermsDaysFor(company);
   const newInvoice = {
     number: await nextInvoiceNumber(today),
     date: toISODate(today),
@@ -3783,7 +3786,7 @@ async function raisePlacementFeeInvoice({ candidateId, company, role, candidateN
     role: role || '',
     candidateName,
     salary,
-    feePercentage: `${rate * 100}%`,
+    feePercentage: conversion ? CONVERSION_FEE_LABEL : `${rate * 100}%`,
     amount: fee,
     status: 'pending',
     paymentDate: '',
@@ -3939,14 +3942,23 @@ app.get('/api/invoices/:number/pdf', async (req, res) => {
     const row = rows.find(r => r[0] === number);
     if (!row) return res.status(404).json({ error: 'Invoice not found' });
     const inv = (await withLateCharges([rowToInvoice(row)]))[0];
-    const billing = await clientBillingFor(inv.company); // build 49.6: from the onboarding site form
-    const edit = (await invoiceEditsTable.list().catch(() => [])).find(e => String(e.id) === String(number)) || {}; // build 73.2: Dan's edits for this invoice
-
+    const buf = await placementInvoicePdf(inv);
     res.setHeader('Content-Type', 'application/pdf');
     res.setHeader('Content-Disposition', `attachment; filename=${inv.number}.pdf`);
+    res.send(buf);
+  } catch (e) {
+    console.error('GET /api/invoices/:number/pdf error:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+// build 81: the PDF of a placement fee invoice, so it can be attached to an email in Emails to review as well as downloaded
+async function placementInvoicePdf(inv) {
+    const billing = await clientBillingFor(inv.company); // build 49.6: from the onboarding site form
+    const edit = (await invoiceEditsTable.list().catch(() => [])).find(e => String(e.id) === String(inv.number)) || {}; // build 73.2: Dan's edits for this invoice
 
     const doc = new PDFDocument({ size: 'A4', margin: 50 });
-    doc.pipe(res);
+    const chunks = [];
+    const done = new Promise((resolve, reject) => { doc.on('data', c => chunks.push(c)); doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject); });
 
     try {
       doc.image(path.join(__dirname, 'assets', 'Logo_3.png'), 50, 45, { width: 160 });
@@ -3999,9 +4011,9 @@ app.get('/api/invoices/:number/pdf', async (req, res) => {
 
     const rowY = tableTop + 36;
     doc.font('Helvetica-Bold').fontSize(10).fillColor(DARK)
-      .text(`Supply of Permanent Staff - ${inv.candidateName}`, 60, rowY, { width: 260 });
-    doc.font('Helvetica').fontSize(8).fillColor(LIGHT_GREY).text('Permanent placement fee', 60, rowY + 14, { width: 260 });
-    if (inv.payNote) doc.font('Helvetica').fontSize(7.5).fillColor(LIGHT_GREY).text(`Basic pay: ${inv.payNote}`, 60, rowY + 25, { width: 260 });
+      .text(invIsConversion(inv) ? `Perm Bridge Conversion Fee - ${inv.candidateName}` : `Supply of Permanent Staff - ${inv.candidateName}`, 60, rowY, { width: 260 });
+    doc.font('Helvetica').fontSize(8).fillColor(LIGHT_GREY).text(invIsConversion(inv) ? 'Fixed fee on joining the client payroll (Terms Schedule 1)' : 'Permanent placement fee', 60, rowY + 14, { width: 260 });
+    if (inv.payNote) doc.font('Helvetica').fontSize(7.5).fillColor(LIGHT_GREY).text(invIsConversion(inv) ? inv.payNote : `Basic pay: ${inv.payNote}`, 60, rowY + 25, { width: 260 });
     if (edit.notes) doc.font('Helvetica').fontSize(7.5).fillColor(LIGHT_GREY).text(edit.notes, 60, rowY + (inv.payNote ? 36 : 25), { width: 260, height: 22, ellipsis: true });
     doc.font('Helvetica').fontSize(10).fillColor(DARK)
       .text('1', 340, rowY)
@@ -4064,11 +4076,8 @@ app.get('/api/invoices/:number/pdf', async (req, res) => {
       .text('Live 2 Help Recruitment Ltd  •  Anyone · Anywhere · Anytime', 50, 772, { align: 'center', width: 495 });
 
     doc.end();
-  } catch (e) {
-    console.error('GET /api/invoices/:number/pdf error:', e.message);
-    res.status(500).json({ error: e.message });
-  }
-});
+    return done;
+}
 
 
 /* ======================================================================
@@ -4265,7 +4274,7 @@ app.get('/pay/invoice/:number/go', async (req, res) => {
       'line_items[0][quantity]': '1',
       'line_items[0][price_data][currency]': 'gbp',
       'line_items[0][price_data][unit_amount]': String(Math.round(Number(inv.amountDue || inv.amount) * 100)),
-      'line_items[0][price_data][product_data][name]': `Invoice ${inv.number} - ${inv.bridge ? 'temporary worker supply' : 'permanent placement fee'}`,
+      'line_items[0][price_data][product_data][name]': `Invoice ${inv.number} - ${inv.bridge ? 'temporary worker supply' : invIsConversion(inv) ? 'Perm Bridge conversion fee' : 'permanent placement fee'}`,
       'line_items[0][price_data][product_data][description]': `${inv.company}${inv.candidateName ? ': ' + inv.candidateName : ''}${inv.role ? ', ' + inv.role : ''}`.slice(0, 300),
       client_reference_id: inv.number,
       'metadata[type]': 'client_invoice',
@@ -4403,8 +4412,10 @@ async function sendInvoiceReminders() {
   const rows = await readAllRows();
   const tomorrow = toISODate(addDays(new Date(), 1));
 
+  const onBridge = await bridgeLookup(); // build 81: Perm Bridge workers are invoiced from Perm Bridge
   const due = rows.filter(r => {
     const candidate = rowToCandidate(r);
+    if (onBridge.of(candidate)) return false;
     return candidate.stage === 'start_date' && candidate.startDate === tomorrow && !candidate.invoiceNumber;
   }).map(rowToCandidate);
 
@@ -8520,6 +8531,7 @@ async function listPlacements() {
   const dashRows = await readAllRows();
   const overrides = new Map((await placementsTable.list()).map(o => [o.id, o]));
   const today = new Date().toISOString().slice(0, 10);
+  const onBridge = await bridgeLookup(); // build 81
   return dashRows
     .filter(r => r && r[0])
     .map(rowToCandidate)
@@ -8529,7 +8541,9 @@ async function listPlacements() {
       const o = overrides.get(id) || {};
       const weeks = parseInt(o.guarantee_weeks, 10) || DEFAULT_GUARANTEE_WEEKS;
       const startDate = /^\d{4}-\d{2}-\d{2}/.test(c.startDate || '') ? c.startDate.slice(0, 10) : '';
-      const guaranteeEnd = startDate ? addDaysISO(startDate, weeks * 7) : '';
+      // build 81: someone on Perm Bridge. Schedule 1: 3 months from the day they join the client payroll, and not running before. ADF: from their first day on site
+      const br = onBridge.of(c);
+      const guaranteeEnd = br && br.schedule1 ? (br.joined ? br.guarantee_end : '') : br && br.joined ? br.guarantee_end : startDate ? addDaysISO(startDate, weeks * 7) : '';
       const status = o.status || 'active';
       let daysLeft = null;
       if (guaranteeEnd) daysLeft = Math.round((new Date(guaranteeEnd + 'T00:00:00Z') - new Date(today + 'T00:00:00Z')) / 86400000);
@@ -8538,6 +8552,7 @@ async function listPlacements() {
         stage: normStage(c.stage), startDate, invoiceNumber: c.invoiceNumber || '',
         guaranteeWeeks: weeks, guaranteeEnd, daysLeft,
         status, leftDate: o.left_date || '', leftReason: o.left_reason || '', notes: o.notes || '',
+        ...(br ? { bridge: { type: br.type, schedule1: br.schedule1, joined: br.joined, noFee: br.no_fee, status: br.status, guarantee: br.guarantee } } : {}),
       };
     })
     .sort((a, b) => String(b.startDate).localeCompare(String(a.startDate)));
@@ -8545,7 +8560,10 @@ async function listPlacements() {
 
 app.get('/api/placements', async (req, res) => {
   try {
-    res.json({ data: await listPlacements(), defaultWeeks: DEFAULT_GUARANTEE_WEEKS });
+    const data = await listPlacements();
+    // build 81: the guarantee wording names weekly Perm Bridge invoices, which only Daniel Brown sees
+    if (!isAdmin(req)) data.forEach(p => { if (p.bridge && p.bridge.guarantee) p.bridge.guarantee = { state: p.bridge.guarantee.state, text: { valid: 'Guarantee valid', pending: 'Depends on payment', void: 'Guarantee void - invoice paid late' }[p.bridge.guarantee.state] || '' }; });
+    res.json({ data, defaultWeeks: DEFAULT_GUARANTEE_WEEKS });
   } catch (e) {
     console.error('GET /api/placements error:', e.message);
     res.status(500).json({ error: e.message });
@@ -9151,9 +9169,12 @@ app.get('/api/kpi-targets/placed', async (req, res) => {
     const same = (a, b) => lc(a) === lc(b);
     const me = actorOf(req), admin = isAdmin(req);
     const users = {}, list = [];
+    const onBridge = await bridgeLookup(); // build 81
     rows.filter(r => r && r[0]).map(rowToCandidate).forEach(c => {
       if (!PLACEMENT_STAGES.includes(normStage(c.stage)) || isTestRecord(c.name, c.notes)) return;
-      const day = /^\d{4}-\d{2}-\d{2}/.test(c.startDate || '') ? c.startDate.slice(0, 10) : String(c.date || '').slice(0, 10);
+      const br = onBridge.of(c);
+      if (br && br.schedule1 && !br.joined) return; // counts when they join the client payroll
+      const day = br && br.joined ? (br.schedule1 ? br.joined : br.start_date) : /^\d{4}-\d{2}-\d{2}/.test(c.startDate || '') ? c.startDate.slice(0, 10) : String(c.date || '').slice(0, 10);
       if (since && (!day || day < since)) return;
       if (until && day && day >= until) return;
       const inv = invoices.find(i => (c.invoiceNumber && i.number === c.invoiceNumber) || (same(i.candidateName, c.name) && same(i.company, c.company)));
@@ -12649,10 +12670,14 @@ async function loadKpiContext() {
     if (t && (!offerAt.has(k) || t < offerAt.get(k))) offerAt.set(k, t);
   });
   const cands = rows.filter(r => r && r[0]).map(rowToCandidate).filter(c => !isTestRecord(c.name, c.notes));
+  const onBridge = await bridgeLookup();
   cands.forEach(c => {
     c.offerDate = offerAt.get(lc(`${c.name} - ${c.role}`)) || parseISODate(c.date);
     const role = roles.find(r => lc(r.company) === lc(c.company) && lc(r.role) === lc(c.role));
     c.roleOpened = role ? parseISODate(role.date_opened) : null;
+    const br = onBridge.of(c); // build 81: Perm Bridge workers on Terms v2.1 count as placed on the day they join the client payroll
+    c.notPlacedYet = !!(br && br.schedule1 && !br.joined);
+    c.placedAt = br && br.schedule1 && br.joined ? parseISODate(br.joined) : c.offerDate;
   });
   const firstSeen = new Map();
   clientRows.forEach(r => {
@@ -12663,7 +12688,7 @@ async function loadKpiContext() {
 }
 
 function kpiForRange(ctx, start, end) {
-  const filled = ctx.cands.filter(c => FILLED_STAGES.includes(normStage(c.stage)) && c.offerDate && c.offerDate >= start && c.offerDate < end);
+  const filled = ctx.cands.filter(c => FILLED_STAGES.includes(normStage(c.stage)) && !c.notPlacedYet && c.placedAt && c.placedAt >= start && c.placedAt < end);
   const speeds = filled.filter(c => c.roleOpened).map(c => Math.max(0, daysBetween(c.roleOpened, c.offerDate)));
   const newClients = [...ctx.firstSeen.values()].filter(v => v.t >= start && v.t < end).length;
   return {
@@ -12762,7 +12787,7 @@ app.get('/api/metrics/business-health', requireAdmin, async (req, res) => { // b
       const inYear = opened ? (opened >= yStart && opened < yEnd) : year === now.getUTCFullYear();
       if (inYear) g.givenRoles += parseInt(r.positions, 10) || 1;
     });
-    ctx.cands.filter(c => FILLED_STAGES.includes(normStage(c.stage)) && c.offerDate && c.offerDate >= yStart && c.offerDate < yEnd)
+    ctx.cands.filter(c => FILLED_STAGES.includes(normStage(c.stage)) && !c.notPlacedYet && c.placedAt && c.placedAt >= yStart && c.placedAt < yEnd)
       .forEach(c => { const g = get(c.company); if (g) g.filledRoles++; });
     revenueBy.forEach((rev, k) => { const g = get(k); if (g) { g.revenue = rev; if (g.company === k) g.company = k.replace(/\b\w/g, m => m.toUpperCase()); } });
     invoices.forEach(inv => { const g = get(inv.company); if (g && revenueBy.has(lc(inv.company))) g.revenue = revenueBy.get(lc(inv.company)); });
@@ -13329,7 +13354,8 @@ async function buildDigest() {
   let bkLine = 'no backup recorded yet';
   try { if (bk) { const v = JSON.parse(bk.value); bkLine = v.ok ? `last ok ${v.at.slice(0, 10)}` : `FAILED ${v.at.slice(0, 10)}: ${v.error}`; } } catch (e) { /* ignore */ }
   const money = n => `£${Math.round(n).toLocaleString('en-GB')}`;
-  return `Good morning Dan,\n\nYour week at a glance.\n\nPIPELINE\n- Open roles: ${roles.length}\n- Candidates by stage: ${stageLine}\n- Interviews in the next 7 days: ${ivs.length}${ivs.length ? '\n' + ivs.map(i => `  ${formatDateUK(i.date)} ${i.time || ''} ${i.candidate_name} at ${i.company}`).join('\n') : ''}\n\nTASKS\n- Overdue tasks across the team: ${tasks.length}${tasks.length ? '\n' + tasks.slice(0, 8).map(x => `  ${x.user}: ${x.title} (due ${x.dueDate})`).join('\n') : ''}\n\nMONEY\n- Revenue invoiced this year: ${money(rev)}\n- Unpaid: ${money(unpaid.reduce((a, b) => a + b.amount, 0))} across ${unpaid.length} invoice${unpaid.length === 1 ? '' : 's'}\n- Overdue: ${money(overdue.reduce((a, b) => a + b.amount, 0))} across ${overdue.length}${(await growthOn()) ? '\n\n' + await growthWeeklyMatches().then(growthMatchesText).catch(e => 'WEEKLY MATCHES\n- Could not be built: ' + e.message) : ''}\n\nSYSTEM\n- Backups: ${bkLine}\n\nLive 2 Help dashboard`;
+  const pbLines = await bridgeDigestLines().catch(() => ''); // build 81
+  return `Good morning Dan,\n\nYour week at a glance.\n\nPIPELINE\n- Open roles: ${roles.length}\n- Candidates by stage: ${stageLine}\n- Interviews in the next 7 days: ${ivs.length}${ivs.length ? '\n' + ivs.map(i => `  ${formatDateUK(i.date)} ${i.time || ''} ${i.candidate_name} at ${i.company}`).join('\n') : ''}${pbLines}\n\nTASKS\n- Overdue tasks across the team: ${tasks.length}${tasks.length ? '\n' + tasks.slice(0, 8).map(x => `  ${x.user}: ${x.title} (due ${x.dueDate})`).join('\n') : ''}\n\nMONEY\n- Revenue invoiced this year: ${money(rev)}\n- Unpaid: ${money(unpaid.reduce((a, b) => a + b.amount, 0))} across ${unpaid.length} invoice${unpaid.length === 1 ? '' : 's'}\n- Overdue: ${money(overdue.reduce((a, b) => a + b.amount, 0))} across ${overdue.length}${(await growthOn()) ? '\n\n' + await growthWeeklyMatches().then(growthMatchesText).catch(e => 'WEEKLY MATCHES\n- Could not be built: ' + e.message) : ''}\n\nSYSTEM\n- Backups: ${bkLine}\n\nLive 2 Help dashboard`;
 }
 
 app.get('/api/cron/weekly-digest', cronOnly, async (req, res) => {
@@ -13550,7 +13576,8 @@ async function gatherOfferValues(body) {
     const pl = (await placementsTable.list()).find(o => o.id === placementKey(c.company, c.name, c.role));
     const weeks = parseInt(pl && pl.guarantee_weeks, 10) || DEFAULT_GUARANTEE_WEEKS;
     const sd = parseISODate(c.startDate || merged.start_date || merged.start_date_long);
-    v.guarantee_end = sd ? offerPlainDate(toISODate(new Date(sd.getTime() + weeks * 7 * 86400000))) : '';
+    const br = (await bridgeLookup()).of(c); // build 81
+    v.guarantee_end = br && br.joined && br.guarantee_end ? offerPlainDate(br.guarantee_end) : sd ? offerPlainDate(toISODate(new Date(sd.getTime() + weeks * 7 * 86400000))) : '';
   } catch (e) { v.guarantee_end = ''; }
   const compRec = await complianceFor(c.company, c.name, c.role);
   if (compRec) {
@@ -18348,7 +18375,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '9 Dec 2026 - build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))))))))))';
+const SERVER_BUILD = '9 Dec 2026 - build 81 (Perm Bridge Trial and Cover: margin bands, NI always in the charge, week 10, 12 and 13 alerts, joining the client payroll with the conversion or transfer fee invoiced, guarantee check, Assignment Confirmation, Terms v2.1; earlier: build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -21583,17 +21610,27 @@ async function checkinQueueStep() {
   const rows = (await readAllRows()).filter(r => r && r[0]).map(rowToCandidate).filter(c => !isTestRecord(c.name, c.notes));
   const queued = new Set((await emailOutboxTable.list().catch(() => [])).filter(o => o.kind === 'checkin').map(o => { try { return JSON.parse(o.payload || '{}').key; } catch (e) { return ''; } }));
   const details = new Map((await offerDetailsTable.list().catch(() => [])).map(o => [o.id, o.details_json || '']));
+  const onBridge = await bridgeLookup(); // build 81
   let added = 0;
   for (const c of rows) {
     const st = normStage(c.stage), sd = parseISODate(c.startDate);
     if (!sd) continue;
-    const days = Math.floor((new Date(todayISO() + 'T12:00:00Z').getTime() - sd.getTime()) / 86400000);
+    const br = onBridge.of(c), joined = br ? br.joined : '';
+    const daysFrom = d => Math.floor((new Date(todayISO() + 'T12:00:00Z').getTime() - d.getTime()) / 86400000);
     for (const r of CHECKIN_RULES) {
+      const g80 = r.email === 'guarantee_day80';
+      // build 81: Week 1 and Month 1 run again from the day they join the client payroll. No welcome message then, they already work there.
+      // The Day 80 guarantee check-in follows the guarantee: from joining (Terms v2.1) or from the first day on site (ADF)
+      if (joined && r.email === 'day1_welcome') continue;
+      if (g80 && br && br.schedule1 && !joined) continue;
+      const days = daysFrom(g80 && br && !br.schedule1 && bridge.isISO(br.guarantee_start) ? parseISODate(br.guarantee_start) : sd);
       if (!r.stages.includes(st) || days < r.from || days > r.to) continue;
       if (r.email === 'guarantee_day80' && !growthNow) continue; // build 76.4: only once the growth engine is on
       const pid = placementKey(c.company, c.name, c.role);
-      const key = pid + '|' + r.email;
-      if (queued.has(key) || String(details.get(pid) || '').includes('"' + r.email + '_sent_at"')) continue;
+      const again = joined && !(g80 && !br.schedule1) ? joined : '';
+      const key = pid + '|' + r.email + (again ? '|joined-' + again : '');
+      const sentAt = (() => { try { return String(JSON.parse(details.get(pid) || '{}')[r.email + '_sent_at'] || ''); } catch (e) { return ''; } })();
+      if (queued.has(key) || (again ? sentAt.slice(0, 10) >= again : !!sentAt)) continue;
       const cand = { name: c.name, company: c.company, role: c.role, startDate: c.startDate, email: c.email, phone: c.phone, salary: c.salary };
       try {
         const m = await checkinBuild(r.email, cand);
@@ -21659,9 +21696,11 @@ async function outboxRender(o) {
 }
 // build 65: Ella's performance report waits here for Daniel Brown to add a note and send it. Nobody else can see, open, skip or send it.
 function ownerOnly(req) { return isAdmin(req) && !(req.user && req.user.va); }
+// build 81: Perm Bridge emails (invoices, fees, payroll, contracts) are read and sent by Daniel Brown only, like the rest of Perm Bridge
+const outboxOwnerOnly = o => o.kind === 'ella_report' || o.kind === 'bridge_mail';
 app.get('/api/outbox', async (req, res) => {
   try {
-    const all = (await emailOutboxTable.list()).filter(o => o.kind !== 'ella_report' || ownerOnly(req));
+    const all = (await emailOutboxTable.list()).filter(o => !outboxOwnerOnly(o) || ownerOnly(req));
     const pending = all.filter(o => o.status === 'pending').sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
     const recent = all.filter(o => o.status !== 'pending').slice(-15).reverse();
     const view = o => ({ id: o.id, created_at: o.created_at, kind: o.kind, company: o.company, name: o.name, to: o.to, subject: o.subject, status: o.status, handled_by: o.handled_by, handled_at: o.handled_at });
@@ -21671,7 +21710,7 @@ app.get('/api/outbox', async (req, res) => {
 app.get('/api/outbox/:id', async (req, res) => {
   try {
     const o = (await emailOutboxTable.list()).find(x => x.id === req.params.id);
-    if (!o || (o.kind === 'ella_report' && !ownerOnly(req))) return res.status(404).json({ error: 'Email not found' });
+    if (!o || (outboxOwnerOnly(o) && !ownerOnly(req))) return res.status(404).json({ error: 'Email not found' });
     if (o.status !== 'pending') return res.status(409).json({ error: `This email was already ${o.status}` });
     const it = await outboxRender(o);
     res.json({ id: o.id, item: { label: it.label, to: it.to, from: it.from, subject: it.subject, text: it.text, attachmentNames: it.attachmentNames, note: it.note || '', canNote: !!it.canNote }, token: reviewTokenFor(actorOf(req), it.hash) });
@@ -21681,7 +21720,7 @@ app.post('/api/outbox/:id/skip', async (req, res) => {
   try {
     const me = auditActorOf(req);
     const ob = (await emailOutboxTable.list()).find(x => x.id === req.params.id);
-    if (ob && ob.kind === 'ella_report' && !ownerOnly(req)) return res.status(404).json({ error: 'Email not found' });
+    if (ob && outboxOwnerOnly(ob) && !ownerOnly(req)) return res.status(404).json({ error: 'Email not found' });
     if (ob && ob.kind === 'ella_report') await reportsMarkEllaSkipped(ob).catch(() => {});
     const r = await emailOutboxTable.updateWhere(o => o.id === req.params.id && o.status === 'pending', o => ({ ...o, status: 'skipped', handled_by: me, handled_at: new Date().toISOString(), note: String((req.body || {}).note || '').slice(0, 200) }));
     auditLog(me, 'outbox_skipped', 'email', req.params.id, '');
@@ -21693,7 +21732,7 @@ app.post('/api/outbox/:id/send', async (req, res) => {
     const me = actorOf(req);
     if (!me || me === 'unknown') return res.status(401).json({ error: 'Please sign in again' });
     const o = (await emailOutboxTable.list()).find(x => x.id === req.params.id);
-    if (!o || (o.kind === 'ella_report' && !ownerOnly(req))) return res.status(404).json({ error: 'Email not found' });
+    if (!o || (outboxOwnerOnly(o) && !ownerOnly(req))) return res.status(404).json({ error: 'Email not found' });
     if (o.status !== 'pending') return res.status(409).json({ error: `This email was already ${o.status}` });
     const it = await outboxRender(o);
     if (!reviewTokenOk(me, it.hash, (req.body || {}).reviewToken)) return res.status(409).json(NOT_REVIEWED);
@@ -24083,6 +24122,7 @@ async function loadKpiInput(fresh) {
     soft(tsOrders.list(), [], 'talent suite orders'), soft(tsCreditPurchases.list(), [], 'credit purchases'),
   ]);
   const [bridgeInvs, bridgeCosts] = await Promise.all([bridgeFinanceInvoices(), bridgeFinanceCosts()]); // build 78.4
+  const onBridge = await bridgeLookup();
   const set = new Map(settingRows.map(r => [r.id, r.value]));
   const json = (id, fallback) => { try { const v = JSON.parse(set.get(id) || ''); return v == null ? fallback : v; } catch (e) { return fallback; } };
   const settings = {};
@@ -24097,7 +24137,7 @@ async function loadKpiInput(fresh) {
   credits.forEach(c => { if (!c.refunded_at && lc(c.status) !== 'refunded') otherSales.push({ date: c.date, amount: c.amount_gbp, kind: 'Credit top-up' }); });
   const input = {
     invoices: invRows.filter(r => r && r[0]).map(rowToInvoice).concat(bridgeInvs), bridgeCosts,
-    candidates: candRows.filter(r => r && r[0]).map(rowToCandidate),
+    candidates: candRows.filter(r => r && r[0]).map(rowToCandidate).map(c => { const br = onBridge.of(c); return br && br.schedule1 ? { ...c, bridgeJoined: br.joined, onBridge: !br.joined } : c; }), // build 81
     roles, audit, activity, comms, interviews, adSpend, placements, otherSales, settings, snapshots, vatMarkers,
     kpiTargets: targetRows.filter(r => r && r[0]).map(rowToKPITarget),
     clientFirstSeen: clientRows.filter(r => r && r[1]).map(r => ({ date: r[0], name: r[1] })),
@@ -26357,7 +26397,11 @@ const bridgePlacementsTable = makeSimpleTable({
   header: ['id', 'candidate_name', 'candidate_ref', 'company', 'role', 'pay_rate', 'hours_per_week', 'ot_pay_mult', 'ot_charge_mult', 'charge_mode', 'charge_value', 'charge_rate',
     'holiday_pct', 'pension_on', 'pension_pct', 'ni_exempt', 'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks',
     'status', 'perm_start_date', 'transferred_at', 'ended_at', 'end_reason', 'billing_name', 'billing_email', 'po_number', 'notes', 'created_by', 'created_at', 'updated_at', 'worker_email', 'perm_invoice', 'perm_invoice_at', 'hours_confirm_name', 'hours_confirm_email',
-    'holiday_mode', 'holiday_payout_hours', 'holiday_payout_pay', 'holiday_payout_date', 'holiday_payout_month', 'holiday_payout_run', 'pay_frequency'],
+    'holiday_mode', 'holiday_payout_hours', 'holiday_payout_pay', 'holiday_payout_date', 'holiday_payout_month', 'holiday_payout_run', 'pay_frequency',
+    // build 81: Trial or Cover. terms_set: v21 = Terms of Engagement v2.1 Schedule 1, adf = the ADF signed before build 81
+    'terms_set', 'assignment_type', 'client_found', 'ext_hire_until', 'site_address', 'margin_override', 'ot_charge_rate', 'comparator_rate', 'comparator_note', 'comparator_at', 'week10_prepared_at',
+    // build 81: joining the client payroll. join_status: planned (future date), raising, joined
+    'join_date', 'join_status', 'join_salary', 'join_weeks', 'join_fee', 'join_fee_kind', 'join_fee_rate', 'join_reason', 'join_ext_hire', 'join_consultant', 'join_commission_pct', 'join_at', 'join_by', 'no_final_week'],
   path: null,
   label: 'Bridge placement',
 });
@@ -26365,7 +26409,7 @@ const bridgeTimesheetsTable = makeSimpleTable({
   tab: 'Bridge Timesheets',
   header: ['id', 'placement_id', 'week_start', 'std_hours', 'ot_hours', 'status', 'approved_by', 'approved_at', 'basic', 'overtime', 'gross', 'holiday', 'emp_ni', 'pension', 'cost',
     'charge_rate', 'net', 'vat', 'total', 'margin', 'invoice_number', 'note', 'entered_by', 'entered_at', 'payroll_month',
-    'hol_mode', 'hol_hours', 'hol_accrued_hours', 'hol_taken_pay', 'holiday_paid', 'cash_pay', 'pay_run', 'auto_confirmed_at', 'edited_by', 'edited_at'],
+    'hol_mode', 'hol_hours', 'hol_accrued_hours', 'hol_taken_pay', 'holiday_paid', 'cash_pay', 'pay_run', 'auto_confirmed_at', 'edited_by', 'edited_at', 'ot_charge_rate'],
   path: null,
   label: 'Bridge timesheet',
 });
@@ -26373,7 +26417,8 @@ const bridgeInvoicesTable = makeSimpleTable({
   tab: 'Bridge Invoices',
   header: ['id', 'kind', 'placement_id', 'timesheet_id', 'company', 'candidate_name', 'role', 'week_start', 'date', 'due_date', 'terms_days', 'std_hours', 'ot_hours', 'charge_rate', 'ot_charge_mult',
     'net', 'vat_pct', 'vat', 'total', 'status', 'credits_number', 'reason', 'description', 'sent_at', 'sent_to', 'paid_at', 'payment_method', 'created_by', 'created_at',
-    'stripe_payment', 'refunded_at'], // build 79.2: Pay by Bank
+    'stripe_payment', 'refunded_at', // build 79.2: Pay by Bank
+    'ot_charge_rate'], // build 81
   path: null,
   label: 'Bridge invoice',
 });
@@ -26387,16 +26432,19 @@ const bridgeNum = o => ({ ...o, number: o.id });
    amount is the net (before VAT), so revenue and the VAT threshold watch are right; amountDue is what the client owes.
    ---------------------------------------------------------------------- */
 const BRIDGE_AS_INVOICE_STATUS = { draft: 'pending', issued: 'pending', sent: 'sent', paid: 'paid', void: 'void' };
-function bridgeAsInvoice(r) {
+function bridgeAsInvoice(r, types) {
   const n = v => Math.round((parseFloat(v) || 0) * 100) / 100;
   return {
     number: r.id, date: r.date || '', dueDate: r.due_date || '', company: r.company || '', role: r.role || '', candidateName: r.candidate_name || '', salary: '', feePercentage: '',
     amount: n(r.net), amountDue: n(r.total), status: BRIDGE_AS_INVOICE_STATUS[r.status] || 'pending', paymentDate: r.paid_at || '', consultant: '', commissionPct: '', commissionAmount: 0,
-    commissionPaidDate: '', paymentMethod: r.payment_method || '', stripePaymentIntent: '', payNote: '', source: 'bridge', serviceLine: 'bridge', weekStart: r.week_start || '',
+    commissionPaidDate: '', paymentMethod: r.payment_method || '', stripePaymentIntent: '', payNote: '', source: 'bridge', serviceLine: 'bridge', weekStart: r.week_start || '', bridgeType: types ? (types.get(r.placement_id) || '') : '',
   };
 }
 async function bridgeFinanceInvoices() {
-  try { return (await bridgeInvoicesTable.list()).filter(r => r && r.id && r.kind !== 'credit_note').map(bridgeAsInvoice); } catch (e) { console.error('Perm Bridge invoices for finance failed:', e.message); return []; }
+  try {
+    const types = new Map((await bridgePlacementsTable.list()).map(p => [p.id, bridge.typeOf(p)])); // build 81: Trial or Cover, for the KPI split
+    return (await bridgeInvoicesTable.list()).filter(r => r && r.id && r.kind !== 'credit_note').map(r => bridgeAsInvoice(r, types));
+  } catch (e) { console.error('Perm Bridge invoices for finance failed:', e.message); return []; }
 }
 // what each confirmed Perm Bridge week cost Live 2 Help (pay, holiday, employer NI, pension), dated by the week, so profit is not overstated
 async function bridgeFinanceCosts() {
@@ -26429,7 +26477,7 @@ async function bridgeRecipientFor(rec, ctx = {}) {
 }
 // the email for this invoice or credit note that is written to Emails to review and not yet sent or skipped
 function bridgeWaitingInvoiceMail(outbox, number) {
-  const o = outbox.filter(x => x.kind === 'bridge_mail' && x.status === 'pending').find(x => { try { const pl = JSON.parse(x.payload || '{}'); return pl.mail === 'invoice' && pl.number === number; } catch (e) { return false; } });
+  const o = outbox.filter(x => x.kind === 'bridge_mail' && x.status === 'pending').find(x => { try { const pl = JSON.parse(x.payload || '{}'); return (pl.mail === 'invoice' || pl.mail === 'fee_invoice') && pl.number === number; } catch (e) { return false; } });
   return o ? o.id : '';
 }
 async function bridgeSkipWaitingInvoiceMail(number, why) {
@@ -26464,6 +26512,13 @@ async function bridgeSettings() {
   try { stored = r ? JSON.parse(r.value) : {}; } catch (e) { stored = {}; }
   return { stored, st: bridge.settingsFrom(stored) };
 }
+// build 81: what the Audit Trail says about a margin
+const bridgeMarginNote = (row, cur, st) => {
+  const band = bridge.marginFor(row.pay_rate, st), now = parseFloat(row.charge_value), was = cur ? parseFloat(cur.charge_value) : NaN;
+  if (row.charge_mode !== 'on_cost_per_hour') return '';
+  if (cur && was === now) return '';
+  return `${cur ? `. Margin changed from ${bridge.money(was)} to ${bridge.money(now)} an hour` : `. Margin ${bridge.money(now)} an hour`}${now !== band ? ` (override, the band for ${bridge.money(row.pay_rate)} pay is ${bridge.money(band)})` : ' (the band for that pay rate)'}`;
+};
 const bridgeId = pre => pre + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
 const bridgeOut = p => ({ ...p, preview: bridge.ratePreview(p, bridgeCurrentSt) });
 let bridgeCurrentSt = bridge.DEFAULTS;
@@ -26482,7 +26537,17 @@ function bridgeBuild(b, cur, st) {
   const row = { ...(cur || {}) };
   const set = (k, v) => { if (v !== undefined) row[k] = typeof v === 'boolean' ? (v ? 'Yes' : 'No') : String(v).trim(); };
   ['candidate_name', 'candidate_ref', 'company', 'role', 'pay_rate', 'hours_per_week', 'ot_pay_mult', 'ot_charge_mult', 'charge_mode', 'charge_value', 'holiday_pct', 'pension_pct',
-    'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks', 'billing_name', 'billing_email', 'po_number', 'notes', 'worker_email', 'hours_confirm_name', 'hours_confirm_email'].forEach(k => set(k, b[k]));
+    'vat_pct', 'terms_days', 'start_date', 'planned_transfer_date', 'guarantee_start', 'guarantee_weeks', 'billing_name', 'billing_email', 'po_number', 'notes', 'worker_email', 'hours_confirm_name', 'hours_confirm_email', 'site_address', 'ext_hire_until'].forEach(k => set(k, b[k]));
+  // build 81: Trial or Cover. Everyone added from now on is on Terms v2.1 Schedule 1; Thomas and Jason stay on their ADF
+  if (!cur) row.terms_set = 'v21';
+  const sched1 = bridge.onSchedule1(row);
+  if (b.assignment_type !== undefined) row.assignment_type = bridge.TYPES[b.assignment_type] ? b.assignment_type : '';
+  if (!bridge.typeOf(row) && (!cur || b.assignment_type !== undefined)) errors.push('Choose the type, Trial or Cover');
+  if (b.client_found !== undefined) row.client_found = (b.client_found === true || b.client_found === 'Yes' || b.client_found === 'true') ? 'Yes' : 'No';
+  if (row.assignment_type === 'trial') { row.client_found = 'No'; row.ext_hire_until = ''; } // a trial's Extended Hire Period always runs to the end of week 12
+  if (!row.client_found) row.client_found = 'No';
+  if (row.ext_hire_until && !bridge.isISO(row.ext_hire_until)) errors.push('The Extended Hire Period end must be a date');
+  else if (row.ext_hire_until && bridge.isISO(row.start_date) && row.ext_hire_until <= row.start_date) errors.push('The Extended Hire Period must end after the first day on site');
   if (b.holiday_mode !== undefined) row.holiday_mode = b.holiday_mode === 'rolled' ? 'rolled' : 'accrued';
   if (!row.holiday_mode) row.holiday_mode = 'accrued';
   if (b.pay_frequency !== undefined) row.pay_frequency = b.pay_frequency === 'monthly' ? 'monthly' : 'weekly';
@@ -26493,6 +26558,12 @@ function bridgeBuild(b, cur, st) {
   if (!(parseFloat(row.pay_rate) >= 5 && parseFloat(row.pay_rate) <= 250)) errors.push('The hourly pay rate must be between 5 and 250');
   if (!(parseFloat(row.hours_per_week) >= 8 && parseFloat(row.hours_per_week) <= 60)) errors.push('Enter the basic weekly hours (8 to 60)');
   if (!bridge.CHARGE_MODES[row.charge_mode]) row.charge_mode = 'on_cost_per_hour';
+  // build 81: the margin comes from the pay rate bands when someone is added. A different figure is an override. It does not move on its own later (Schedule 1, 2.3)
+  if (row.charge_mode === 'on_cost_per_hour' && parseFloat(row.pay_rate) > 0) {
+    const band = bridge.marginFor(row.pay_rate, st), given = b.charge_value !== undefined && String(b.charge_value).trim() !== '';
+    if (!cur && !given) row.charge_value = String(band);
+    if (!cur || (given && parseFloat(b.charge_value) !== parseFloat(cur.charge_value))) row.margin_override = parseFloat(row.charge_value) === band ? 'No' : 'Yes';
+  } else if (row.charge_mode !== 'on_cost_per_hour') row.margin_override = '';
   if (row.charge_value === '' || row.charge_value === undefined || !Number.isFinite(parseFloat(row.charge_value))) errors.push('Enter the amount you charge on top (or the fixed rate)');
   if (!bridge.isISO(row.start_date)) errors.push('Enter the first day on site');
   if (row.planned_transfer_date && !bridge.isISO(row.planned_transfer_date)) errors.push('The planned move to permanent must be a date');
@@ -26502,9 +26573,15 @@ function bridgeBuild(b, cur, st) {
   const terms = row.terms_days === '' || row.terms_days === undefined ? st.terms_days : parseFloat(row.terms_days);
   if (!(terms >= 0 && terms <= 60)) errors.push('Payment terms must be 0 to 60 days');
   row.terms_days = String(terms);
-  if (!row.guarantee_start && bridge.isISO(row.start_date)) row.guarantee_start = row.start_date; // the guarantee runs from the first day on site unless you set another start
+  if (sched1) row.guarantee_start = (cur && cur.guarantee_start) || ''; // build 81: the guarantee starts on the day they join the client payroll
+  else if (!row.guarantee_start && bridge.isISO(row.start_date)) row.guarantee_start = row.start_date; // ADF: the guarantee runs from the first day on site unless you set another start
   if (errors.length) return { errors };
-  row.charge_rate = String(bridge.chargeRate(row, st));
+  // build 81: the charge rate is only worked out again when something it is made of has changed, so saving a contact or a type never moves it
+  const yn = v => (v === true || v === 'Yes' || v === 'true' ? 'Yes' : 'No');
+  const moved = !cur || ['pay_rate', 'hours_per_week', 'charge_value', 'holiday_pct', 'pension_pct'].some(k => String(cur[k] == null ? '' : cur[k]).trim() !== String(row[k] == null ? '' : row[k]).trim() && parseFloat(cur[k]) !== parseFloat(row[k]))
+    || (cur.charge_mode || 'on_cost_per_hour') !== row.charge_mode || yn(cur.pension_on) !== yn(row.pension_on) || yn(cur.ni_exempt) !== yn(row.ni_exempt);
+  if (moved || !(parseFloat(row.charge_rate) > 0)) row.charge_rate = String(bridge.chargeRate(row, st));
+  if (sched1 && (moved || parseFloat(cur.ot_pay_mult || 0) !== parseFloat(row.ot_pay_mult || 0) || !(parseFloat(row.ot_charge_rate) > 0))) row.ot_charge_rate = String(bridge.otChargeRate({ ...row, ot_charge_rate: '' }, st));
   return { row };
 }
 
@@ -26571,41 +26648,34 @@ app.get('/api/bridge/summary', requireDan, async (req, res) => {
 app.get('/api/bridge/placements', requireDan, async (req, res) => {
   try {
     const d = await bridgeLoad();
+    const today = londonToday();
+    const feeInvoices = d.placements.some(p => p.perm_invoice) ? await bridgeFeeInvoices() : new Map();
+    const terms = new Map();
+    for (const p of d.placements) if (bridge.onSchedule1(p) && !terms.has(p.company)) terms.set(p.company, await bridgeTermsSigned(p.company));
     const out = d.placements.map(p => {
       const ts = d.timesheets.filter(t => t.placement_id === p.id && t.status !== 'draft');
       const inv = d.invoices.filter(i => i.placement_id === p.id && i.kind !== 'credit_note' && i.status !== 'void');
       return {
-        ...p, preview: bridge.ratePreview(p, d.st),
+        ...p, preview: bridge.ratePreview(p, d.st, p.charge_rate),
         totals: {
           weeks: ts.length, hours: bridge.round2(ts.reduce((a, t) => a + (parseFloat(t.std_hours) || 0) + (parseFloat(t.ot_hours) || 0), 0)),
           cost: bridge.round2(ts.reduce((a, t) => a + (parseFloat(t.cost) || 0), 0)), invoiced: bridge.round2(inv.reduce((a, i) => a + (parseFloat(i.total) || 0), 0)),
           paid: bridge.round2(inv.filter(i => i.status === 'paid').reduce((a, i) => a + (parseFloat(i.total) || 0), 0)), margin: bridge.round2(ts.reduce((a, t) => a + (parseFloat(t.margin) || 0), 0)),
         },
-        guarantee_end: bridge.guaranteeEnd(p.guarantee_start, p.guarantee_weeks || d.st.guarantee_weeks),
-        perm: p.status === 'transferred' || p.perm_start_date ? null : bridgePermFee(p),
-        perm_fee: p.status === 'transferred' ? bridgePermFee(p) : null,
+        guarantee_end: bridge.guaranteeEndFor(p, d.st),
+        // build 81
+        schedule1: bridge.onSchedule1(p), weeks: bridge.weekCount(p, d.placements, today), needs_comparator: bridge.needsComparator(p, d.placements, today),
+        annual: bridgePermFee(p) ? bridgePermFee(p).salary : null,
+        fee_now: p.status === 'active' && !p.join_status && bridge.typeOf(p) ? bridgeJoinCalc(p, d.placements, { joinDate: today > p.start_date ? today : bridge.addDaysISO(p.start_date, 1), salary: (bridgePermFee(p) || {}).salary }) : null,
+        closing: p.join_status === 'joined' && p.status === 'active' ? bridge.joinClose(p, d.timesheets) : null,
+        fee_invoice: p.perm_invoice ? (feeInvoices.get(p.perm_invoice) || { number: p.perm_invoice, status: '' }) : null,
+        guarantee: bridge.guaranteeCheck(p, { invoices: d.invoices, feeInvoice: p.perm_invoice ? feeInvoices.get(p.perm_invoice) : null, today, st: d.st }),
+        terms_signed: terms.get(p.company) || null,
         holiday: bridge.holidayBalance(p, ts.filter(t => t.status !== 'draft'), d.st),
       };
     });
     res.json({ data: out, modes: bridge.CHARGE_MODES, settings: d.st });
   } catch (e) { res.status(500).json({ error: e.message }); }
-});
-
-// raise the permanent placement fee invoice once the worker has moved to the client payroll: the normal fee bands on their annual pay, the client's usual payment terms
-app.post('/api/bridge/placements/:id/perm-invoice', requireDan, async (req, res) => {
-  try {
-    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
-    if (!bridgeNeed(res, p)) return;
-    if (p.status !== 'transferred') return res.status(409).json({ error: 'Move them to permanent first' });
-    const b = req.body || {};
-    if (p.perm_invoice && b.redo !== true) return res.status(409).json({ error: `The permanent placement fee has already been invoiced (${p.perm_invoice}). If you cancelled it and need a new one, raise it again from the card.`, code: 'ALREADY_INVOICED', invoice: p.perm_invoice });
-    const f = bridgePermFee(p);
-    if (!f) return res.status(400).json({ error: 'The pay rate and weekly hours are needed to work out the fee. Check the placement.' });
-    const inv = await raisePlacementFeeInvoice({ candidateId: p.candidate_ref || '', company: p.company, role: p.role, candidateName: p.candidate_name, consultant: String(b.consultant || '').trim(), commissionPct: b.commissionPct, salary: f.salary, payNote: f.note });
-    await bridgePlacementsTable.upsert({ ...p, perm_invoice: inv.number, perm_invoice_at: new Date().toISOString(), updated_at: new Date().toISOString() });
-    auditLog(auditActorOf(req), 'invoice_created', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `permanent placement fee ${inv.number}, ${inv.amount}`);
-    res.json({ ok: true, invoice: inv });
-  } catch (e) { console.error('POST perm-invoice error:', e.message); res.status(500).json({ error: e.message }); }
 });
 
 // what the permanent placement fee would be, from the agreed hourly rate (same rules as every other invoice)
@@ -26630,7 +26700,7 @@ app.post('/api/bridge/placements', requireDan, async (req, res) => {
     const now = new Date().toISOString();
     const row = { ...built.row, id: bridgeId('bp-'), status: 'active', created_by: actorOf(req), created_at: now, updated_at: now };
     await bridgePlacementsTable.upsert(row);
-    auditLog(auditActorOf(req), 'created', 'bridge_placement', `${row.candidate_name} - ${row.company}`, `pay ${row.pay_rate}, charge ${row.charge_rate}`);
+    auditLog(auditActorOf(req), 'created', 'bridge_placement', `${row.candidate_name} - ${row.company}`, `${bridge.TYPES[row.assignment_type]}${row.client_found === 'Yes' ? ' (client found this worker)' : ''}, pay ${row.pay_rate}, charge ${row.charge_rate}${bridgeMarginNote(row, null, st)}`);
     res.json({ ok: true, data: { ...row, preview: bridge.ratePreview(row, st) } });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -26645,7 +26715,7 @@ app.put('/api/bridge/placements/:id', requireDan, async (req, res) => {
     if (built.errors) return res.status(400).json({ error: built.errors.join('. ') + '.', errors: built.errors });
     const row = { ...built.row, updated_at: new Date().toISOString() };
     await bridgePlacementsTable.upsert(row);
-    auditLog(auditActorOf(req), 'updated', 'bridge_placement', `${row.candidate_name} - ${row.company}`, `pay ${row.pay_rate}, charge ${row.charge_rate}. Weeks already approved keep their figures.`);
+    auditLog(auditActorOf(req), 'updated', 'bridge_placement', `${row.candidate_name} - ${row.company}`, `${cur.assignment_type !== row.assignment_type ? `type set to ${bridge.TYPES[row.assignment_type] || 'none'}, ` : ''}${(cur.client_found || 'No') !== (row.client_found || 'No') ? `client found this worker: ${row.client_found}, ` : ''}pay ${row.pay_rate}, charge ${row.charge_rate}${bridgeMarginNote(row, cur, st)}. Weeks already approved keep their figures.`);
     res.json({ ok: true, data: { ...row, preview: bridge.ratePreview(row, st) } });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -26663,6 +26733,8 @@ app.post('/api/bridge/placements/:id/end', requireDan, async (req, res) => {
     if (!bridgeNeed(res, cur)) return;
     const reason = String((req.body || {}).reason || '').trim().slice(0, 300);
     if (!reason) return res.status(400).json({ error: 'Write why the bridge is ending (left, not suitable, client ended it)' });
+    if (cur.status !== 'active') return res.status(409).json({ error: `This placement is already ${cur.status}` });
+    if (cur.join_status) return res.status(409).json({ error: cur.join_status === 'planned' ? 'A move to the client payroll is planned. Cancel the move first.' : 'They have joined the client payroll. The assignment closes by itself once the last week is confirmed and invoiced.' });
     const payout = cur.holiday_payout_date ? {} : await bridgeHolidayPayout(cur, (await bridgeLoad()).st);
     await bridgePlacementsTable.upsert({ ...cur, ...payout, status: 'ended', ended_at: todayISO(), end_reason: reason, updated_at: new Date().toISOString() });
     auditLog(auditActorOf(req), 'ended', 'bridge_placement', `${cur.candidate_name} - ${cur.company}`, reason);
@@ -26670,27 +26742,268 @@ app.post('/api/bridge/placements/:id/end', requireDan, async (req, res) => {
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
-// the worker moves to the client's payroll. The permanent fee is then invoiced from the Invoices screen as normal.
-app.post('/api/bridge/placements/:id/transfer', requireDan, async (req, res) => {
+/* ----------------------------------------------------------------------
+   Build 81: joining the client's payroll (Terms of Engagement v2.1, Schedule 1, paragraphs 9 and 10).
+   Dan gives the date and the salary, sees the fee and how it was reached, then confirms. On the join date (straight away if it is
+   today or earlier) the fee invoice is raised, its email waits in Emails to review, and the placement record starts again from that
+   day. The assignment stays open until the last week is confirmed and invoiced, then closes and pays out any untaken holiday.
+   ---------------------------------------------------------------------- */
+const bridgeJoinCalc = (p, placements, { joinDate, salary, extHire }) => bridge.joinFee(p, { placements, joinDate, salary, extHire, permFee: calculatePlacementFee });
+const bridgeSameCompany = (a, b) => rfxNormCompany(a) === rfxNormCompany(b);
+// placement fee invoices by number, in the shape the guarantee check reads
+async function bridgeFeeInvoices() {
+  try { return new Map((await readInvoiceRows()).filter(r => r && r[0]).map(rowToInvoice).map(i => [i.number, { number: i.number, due: i.dueDate, paid: i.paymentDate, status: i.status, amount: i.amount }])); }
+  catch (e) { console.error('Perm Bridge fee invoices:', e.message); return new Map(); }
+}
+// a placement fee invoice for this worker that is still live (not credited or refunded)
+async function bridgeLiveFeeInvoice(p) {
+  return (await readInvoiceRows()).filter(r => r && r[0]).map(rowToInvoice).find(i => !['void', 'refunded', 'cancelled'].includes(lc(i.status)) && lc(i.candidateName) === lc(p.candidate_name) && bridgeSameCompany(i.company, p.company)) || null;
+}
+// which version of the Terms the client signed. Perm Bridge is only in version 2.1 and later
+async function bridgeTermsSigned(company) {
+  try {
+    const pool = isPreview() ? pgPreviewPool : pgLivePool;
+    if (!pool) return null;
+    await onbEnsure(pool);
+    const rows = (await pool.query(`select o.company, s.version, s.signed_at from onboarding_signatures s join onboarding o using (client_id) where s.doc = 'terms' and s.signed_at is not null`)).rows;
+    const hit = rows.find(x => bridgeSameCompany(x.company, company));
+    const v = hit ? parseFloat((String(hit.version).match(/(\d+\.\d+)/) || [])[1]) : NaN;
+    return { signed: !!hit, version: hit ? hit.version : '', ok: v >= 2.1 };
+  } catch (e) { return null; }
+}
+// who on the pipeline is, or was, on Perm Bridge: of(candidate) gives bridge.bridgeFor, with the guarantee check once they have joined
+async function bridgeLookup() {
+  let d = null, fees = null;
+  try { d = await bridgeLoad(); } catch (e) { return { of: () => null }; }
+  if (d.placements.some(p => p.perm_start_date && p.perm_invoice)) fees = await bridgeFeeInvoices();
+  return { of: c => {
+    const x = bridge.bridgeFor(c, d.placements, d.st);
+    if (!x) return null;
+    const p = d.placements.find(y => y.id === x.placement_id);
+    if (x.joined) { const g = bridge.guaranteeCheck(p, { invoices: d.invoices, feeInvoice: p.perm_invoice && fees ? fees.get(p.perm_invoice) : null, today: londonToday(), st: d.st }); x.guarantee = { state: g.state, text: g.text }; }
+    return x;
+  } };
+}
+
+app.post('/api/bridge/placements/:id/join', requireDan, async (req, res) => {
   try {
     const d = await bridgeLoad();
-    const cur = d.placements.find(p => p.id === req.params.id);
-    if (!bridgeNeed(res, cur)) return;
-    if (cur.status !== 'active') return res.status(409).json({ error: `This placement is ${cur.status}` });
-    const b = req.body || {};
-    if (!bridge.isISO(b.perm_start_date)) return res.status(400).json({ error: 'Enter the date they start on the client payroll' });
-    const open = d.timesheets.filter(t => t.placement_id === cur.id && t.status === 'draft');
-    if (open.length) return res.status(409).json({ error: `${open.length} timesheet${open.length === 1 ? ' is' : 's are'} still waiting for approval. Approve or delete ${open.length === 1 ? 'it' : 'them'} first.` });
-    const toInvoice = d.timesheets.filter(t => t.placement_id === cur.id && t.status === 'approved' && !t.invoice_number);
-    if (toInvoice.length) return res.status(409).json({ error: `${toInvoice.length} approved week${toInvoice.length === 1 ? ' has' : 's have'} not been invoiced yet. Raise ${toInvoice.length === 1 ? 'that invoice' : 'those invoices'} first.` });
-    const payout = cur.holiday_payout_date ? {} : await bridgeHolidayPayout(cur, d.st);
-    const row = { ...cur, ...payout, status: 'transferred', perm_start_date: b.perm_start_date, transferred_at: new Date().toISOString(), updated_at: new Date().toISOString() };
-    if (b.guarantee_from === 'perm_start') row.guarantee_start = b.perm_start_date;
-    await bridgePlacementsTable.upsert(row);
-    auditLog(auditActorOf(req), 'transferred', 'bridge_placement', `${cur.candidate_name} - ${cur.company}`, `permanent from ${b.perm_start_date}`);
-    res.json({ ok: true, data: row, holiday_payout: payout.holiday_payout_pay ? { hours: payout.holiday_payout_hours, pay: payout.holiday_payout_pay } : null, perm: bridgePermFee(cur), guarantee_end: bridge.guaranteeEnd(row.guarantee_start, row.guarantee_weeks || d.st.guarantee_weeks) });
+    const p = d.placements.find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (!['active', 'ended'].includes(p.status)) return res.status(409).json({ error: `This placement is ${p.status}` });
+    if (p.join_status && p.join_status !== 'planned') return res.status(409).json({ error: `${p.candidate_name} has already joined the client payroll` });
+    const b = req.body || {}, joinDate = String(b.join_date || '').trim(), extHire = b.ext_hire === true || b.ext_hire === 'Yes';
+    const f = bridgeJoinCalc(p, d.placements, { joinDate, salary: parseSingleSalary(b.salary), extHire });
+    if (f.errors) return res.status(400).json({ error: f.errors.join('. ') + '.', errors: f.errors });
+    if (p.status === 'ended' && d.timesheets.some(t => t.placement_id === p.id && (t.status === 'draft' || (t.status === 'approved' && !t.invoice_number)))) return res.status(409).json({ error: 'There are weeks still to be confirmed or invoiced. Finish those first.' });
+    const after = d.timesheets.filter(t => t.placement_id === p.id && t.week_start >= joinDate);
+    if (after.length) return res.status(409).json({ error: `Hours are already entered for the week of ${formatDateUK(after[0].week_start)}, after that join date. Check the date, or delete those hours first.` });
+    const live = f.fee > 0 ? await bridgeLiveFeeInvoice(p) : null;
+    const termsDays = bridge.onSchedule1(p) ? 14 : await paymentTermsDaysFor(p.company);
+    const today = londonToday(), now = joinDate <= today;
+    const guaranteeStart = bridge.onSchedule1(p) ? joinDate : p.guarantee_start;
+    const calc = { ...f, terms_days: termsDays, starts_now: now, guarantee_start: guaranteeStart, guarantee_end: bridge.guaranteeEndFor({ ...p, guarantee_start: guaranteeStart }, d.st), existing_invoice: live ? live.number : '' };
+    if (b.confirm !== true) return res.json({ ok: true, preview: true, ...calc });
+    if (live) return res.status(409).json({ error: `${p.candidate_name} already has a placement fee invoice at ${p.company} (${live.number}, ${lc(live.status)}). Credit it first under Cancel an invoice, so they are not charged twice.`, code: 'ALREADY_INVOICED', invoice: live.number });
+    if (Number(b.expected_fee) !== f.fee) return res.status(409).json({ error: 'The fee has changed since you opened this. Check it again before confirming.', code: 'FEE_CHANGED', ...calc });
+    await bridgePlacementsTable.upsert({ ...p, join_date: joinDate, join_status: 'planned', join_salary: String(f.salary), join_weeks: String(f.weeks), join_fee: String(f.fee), join_fee_kind: f.kind, join_fee_rate: String(f.rate), join_reason: f.reason, join_ext_hire: extHire ? 'Yes' : 'No',
+      join_consultant: String(b.consultant || '').trim().slice(0, 60), join_commission_pct: String(Math.min(100, Math.max(0, parseFloat(b.commissionPct) || 0))), join_by: actorOf(req), updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), p.join_status === 'planned' ? 'join_changed' : 'join_planned', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `joins the client payroll on ${joinDate}, salary ${f.salary}. ${f.reason}`);
+    if (!now) return res.json({ ok: true, planned: true, ...calc });
+    const done = await bridgeJoinRun(p.id, auditActorOf(req), req);
+    res.json({ ok: true, ...calc, ...done });
+  } catch (e) { console.error('POST bridge join error:', e.message); res.status(e.status || 500).json({ error: e.message }); }
+});
+// a planned move can be cancelled until the day itself
+app.delete('/api/bridge/placements/:id/join', requireDan, async (req, res) => {
+  try {
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (p.join_status !== 'planned') return res.status(409).json({ error: p.join_status ? 'They have already joined the client payroll. Credit the fee invoice if it was raised by mistake.' : 'No move is planned' });
+    const clear = {}; ['join_date', 'join_status', 'join_salary', 'join_weeks', 'join_fee', 'join_fee_kind', 'join_fee_rate', 'join_reason', 'join_ext_hire', 'join_consultant', 'join_commission_pct', 'join_by'].forEach(k => { clear[k] = ''; });
+    await bridgePlacementsTable.upsert({ ...p, ...clear, updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'join_cancelled', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `was ${p.join_date}`);
+    res.json({ ok: true });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
+
+// the join date has come: raise the fee invoice once, start the placement record and the guarantee, and write the invoice email to Emails to review
+async function bridgeJoinRun(id, actor, req) {
+  if (isPreview()) throw Object.assign(new Error('Preview mode: nothing was saved'), { status: 409 });
+  const r = await bridgeLock(async () => {
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === id);
+    if (!p || !['planned', 'raising'].includes(p.join_status)) return null;
+    const fee = parseFloat(p.join_fee) || 0, conversion = p.join_fee_kind === 'conversion', sched1 = bridge.onSchedule1(p);
+    let number = '';
+    if (fee > 0) {
+      const live = await bridgeLiveFeeInvoice(p);
+      // the server stopped part way last time and the invoice was already raised: carry on with that one, never raise a second
+      if (live && p.join_status === 'raising' && live.date >= p.join_date && Math.abs(live.amount - fee) < 0.01) number = live.number;
+      else if (live) throw Object.assign(new Error(`${p.candidate_name} already has a placement fee invoice (${live.number}). Credit it first.`), { status: 409 });
+      else {
+        await bridgePlacementsTable.upsert({ ...p, join_status: 'raising' });
+        const inv = await raisePlacementFeeInvoice({ candidateId: p.candidate_ref || '', company: p.company, role: p.role, candidateName: p.candidate_name, consultant: p.join_consultant, commissionPct: p.join_commission_pct, salary: parseFloat(p.join_salary),
+          payNote: conversion ? `${p.join_weeks} complete weeks on Perm Bridge Trial, annual salary ${bridge.money(p.join_salary)}` : `${bridge.money(p.join_salary)} a year on joining the client payroll`, conversion: conversion ? { fee } : null, termsDays: sched1 ? 14 : 0 });
+        number = inv.number;
+        auditLog(actor, 'invoice_created', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `${conversion ? 'conversion' : 'transfer'} fee ${inv.number}, ${bridge.money(inv.amount)}, due ${inv.dueDate}`);
+      }
+    }
+    const now = new Date().toISOString();
+    const next = { ...p, join_status: 'joined', perm_start_date: p.join_date, perm_invoice: number, perm_invoice_at: number ? now : '', join_at: now, updated_at: now };
+    if (sched1) next.guarantee_start = p.join_date; // ADF: the guarantee keeps running from the first day on site
+    if (p.status === 'ended') Object.assign(next, { status: 'transferred', transferred_at: now });
+    await bridgePlacementsTable.upsert(next);
+    return { p: next, number };
+  });
+  if (!r) return { already: true };
+  auditLog(actor, 'joined_client_payroll', 'bridge_placement', `${r.p.candidate_name} - ${r.p.company}`, `from ${r.p.join_date}. ${r.p.join_reason}`);
+  const out = { joined: true, invoice: r.number };
+  await bridgePipelineJoin(r.p, actor).catch(e => { out.pipeline_error = e.message; console.error('Bridge join, placement record:', e.message); });
+  if (r.number) Object.assign(out, await bridgeFeeMail(r.p, r.number, req));
+  out.closed = await bridgeJoinClose(id, actor).catch(e => ({ error: e.message }));
+  return out;
+}
+async function bridgeFeeMail(p, number, req) {
+  try {
+    const to = await bridgeRecipientFor({ kind: 'invoice', placement_id: p.id, company: p.company, sent_to: '' });
+    if (to.to) { const q = await bridgeMailQueue({ mail: 'fee_invoice', number, placement_id: p.id, to: to.to }, req || { user: { key: 'system' } }); return { outbox_id: q.outbox_id || '' }; }
+    await addAutoTasks([{ key: `bridge-fee-email-${slugKey(number)}`, user: 'dan', title: `Send invoice ${number} for ${p.candidate_name}`, priority: 'High', dueDate: todayISO(), context: `No invoice email is saved for ${p.company}. Open Admin > Invoices and send it from there.` }]).catch(() => {});
+    return { invoice_note: 'No invoice email address is saved for this client. Send it from Admin > Invoices.' };
+  } catch (e) { return { invoice_note: 'The invoice was raised, but its email could not be prepared: ' + e.message }; }
+}
+// the placement record: the pipeline card goes to Start Date with the join date, so the Week 1 and Month 1 check-ins run from that day
+async function bridgePipelineJoin(p, actor) {
+  const sheets = getSheetsClient(), rows = await readAllRows();
+  let i = p.candidate_ref ? rows.findIndex(r => r && r[0] === p.candidate_ref) : -1;
+  if (i === -1) i = rows.findIndex(r => r && r[0] && lc(r[3]) === lc(p.candidate_name) && bridgeSameCompany(r[1], p.company));
+  if (i === -1) {
+    await sheets.spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: RANGE, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS',
+      requestBody: { values: [candidateToRow({ id: 'cand-' + p.id, company: p.company, role: p.role, name: p.candidate_name, stage: 'start_date', date: todayISO(), notes: 'Added from Perm Bridge when they joined the client payroll', salary: p.join_salary, email: p.worker_email, invoiceNumber: p.perm_invoice, startDate: p.join_date })] } });
+    auditLog(actor, 'candidate_created', 'candidate', `${p.candidate_name} - ${p.role}`, 'stage start_date, from Perm Bridge');
+    return;
+  }
+  const row = [...rows[i]]; while (row.length < 12) row.push('');
+  const before = row[4];
+  row[4] = 'start_date'; row[11] = p.join_date;
+  if (p.perm_invoice) row[10] = p.perm_invoice;
+  await sheets.spreadsheets.values.update({ spreadsheetId: SHEET_ID, range: `${TAB}!A${i + 2}:L${i + 2}`, valueInputOption: 'RAW', requestBody: { values: [row.slice(0, 12)] } });
+  if (normStage(before) !== 'start_date') auditLog(actor, 'stage_changed', 'candidate', `${row[3]} - ${row[2]}`, `${before} to start_date`);
+}
+// close the assignment once the last week is confirmed and invoiced: no more hours, and any untaken holiday goes in the next payroll
+async function bridgeJoinClose(id, actor) {
+  const d = await bridgeLoad(), p = d.placements.find(x => x.id === id);
+  const c = bridge.joinClose(p, d.timesheets);
+  if (!c.ready) return { closed: false, why: c.why };
+  const payout = p.holiday_payout_date ? {} : await bridgeHolidayPayout(p, d.st);
+  const now = new Date().toISOString();
+  await bridgePlacementsTable.upsert({ ...p, ...payout, status: 'transferred', transferred_at: now, updated_at: now });
+  auditLog(actor, 'transferred', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `assignment closed, on the client payroll from ${p.join_date}${payout.holiday_payout_pay ? `. Holiday payout ${bridge.money(payout.holiday_payout_pay)} (${payout.holiday_payout_hours} hours)` : ''}`);
+  return { closed: true, holiday_payout: payout.holiday_payout_pay ? { hours: payout.holiday_payout_hours, pay: payout.holiday_payout_pay } : null };
+}
+// they did not work in their last week, so there are no hours to wait for
+app.post('/api/bridge/placements/:id/no-final-week', requireDan, async (req, res) => {
+  try {
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (p.join_status !== 'joined' || p.status !== 'active') return res.status(409).json({ error: 'This only applies after they have joined the client payroll' });
+    await bridgePlacementsTable.upsert({ ...p, no_final_week: 'Yes', updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'no_final_week', 'bridge_placement', `${p.candidate_name} - ${p.company}`, 'no hours worked in the last week');
+    res.json({ ok: true, ...(await bridgeJoinClose(p.id, auditActorOf(req))) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// raise the fee invoice again after the first one was credited (for example the salary was wrong). The fee is worked out again.
+app.post('/api/bridge/placements/:id/fee-invoice', requireDan, async (req, res) => {
+  try {
+    const d = await bridgeLoad(), p0 = d.placements.find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p0)) return;
+    if (p0.join_status !== 'joined') return res.status(409).json({ error: 'Use Joining client payroll first' });
+    if (isPreview()) return res.status(409).json({ error: 'Preview mode: nothing was saved' });
+    const salary = parseSingleSalary((req.body || {}).salary) || parseFloat(p0.join_salary);
+    const f = bridgeJoinCalc({ ...p0, status: 'active' }, d.placements, { joinDate: p0.join_date, salary, extHire: p0.join_ext_hire });
+    if (f.errors) return res.status(400).json({ error: f.errors.join('. ') + '.' });
+    if (!(f.fee > 0)) return res.status(409).json({ error: f.reason });
+    const r = await bridgeLock(async () => {
+      const p = (await bridgePlacementsTable.list()).find(x => x.id === p0.id), live = await bridgeLiveFeeInvoice(p);
+      if (live) throw Object.assign(new Error(`Invoice ${live.number} is still live. Credit it first under Cancel an invoice.`), { status: 409 });
+      const conversion = f.kind === 'conversion';
+      const inv = await raisePlacementFeeInvoice({ candidateId: p.candidate_ref || '', company: p.company, role: p.role, candidateName: p.candidate_name, consultant: p.join_consultant, commissionPct: p.join_commission_pct, salary: f.salary,
+        payNote: conversion ? `${f.weeks} complete weeks on Perm Bridge Trial, annual salary ${bridge.money(f.salary)}` : `${bridge.money(f.salary)} a year on joining the client payroll`, conversion: conversion ? { fee: f.fee } : null, termsDays: bridge.onSchedule1(p) ? 14 : 0 });
+      const next = { ...p, perm_invoice: inv.number, perm_invoice_at: new Date().toISOString(), join_salary: String(f.salary), join_fee: String(f.fee), join_fee_kind: f.kind, join_fee_rate: String(f.rate), join_reason: f.reason, updated_at: new Date().toISOString() };
+      await bridgePlacementsTable.upsert(next);
+      auditLog(auditActorOf(req), 'invoice_created', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `fee raised again as ${inv.number}, ${bridge.money(inv.amount)}`);
+      return { p: next, inv };
+    });
+    res.json({ ok: true, invoice: r.inv, ...(await bridgeFeeMail(r.p, r.inv.number, req)) });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+// week 13 onwards: the pay rate the client gives its own staff. Recorded only, Dan changes the worker's pay himself under Edit rate and terms
+app.post('/api/bridge/placements/:id/comparator', requireDan, async (req, res) => {
+  try {
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    const rate = parseFloat((req.body || {}).rate);
+    if (!(rate >= 5 && rate <= 250)) return res.status(400).json({ error: 'Enter the comparator hourly pay rate, between 5 and 250' });
+    await bridgePlacementsTable.upsert({ ...p, comparator_rate: String(bridge.round2(rate)), comparator_note: String((req.body || {}).note || '').trim().slice(0, 300), comparator_at: new Date().toISOString(), updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'comparator_set', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `comparator ${bridge.money(rate)} an hour, worker paid ${bridge.money(p.pay_rate)}`);
+    res.json({ ok: true, pay_rise_needed: rate > parseFloat(p.pay_rate) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// what Daniel Brown sees under Needs attention
+app.get('/api/bridge/alerts', requireDan, async (req, res) => {
+  try { const d = await bridgeLoad(); res.json({ data: bridge.bridgeAlerts({ placements: d.placements, timesheets: d.timesheets, today: londonToday() }) }); }
+  catch (e) { res.status(500).json({ error: e.message }); }
+});
+// every 10 minutes and in the daily job: moves whose day has come, and assignments that can close
+async function bridgeJoinSweep() {
+  const out = { joined: [], closed: [], failed: [] };
+  const today = londonToday();
+  for (const p of (await bridgePlacementsTable.list()).filter(x => ['planned', 'raising'].includes(x.join_status) && bridge.isISO(x.join_date) && x.join_date <= today)) {
+    try { await bridgeJoinRun(p.id, 'system', { user: { key: 'system' } }); out.joined.push(p.id); }
+    catch (e) {
+      out.failed.push(p.id); console.error('Bridge join failed:', e.message);
+      await addAutoTasks([{ key: `bridge-join-${p.id}-${p.join_date}`, user: 'dan', title: `Check ${p.candidate_name}'s move to the ${p.company} payroll`, priority: 'High', dueDate: todayISO(), context: `The fee invoice could not be raised: ${e.message} Perm Bridge > Placements.` }]).catch(() => {});
+    }
+  }
+  for (const p of (await bridgePlacementsTable.list()).filter(x => x.join_status === 'joined' && x.status === 'active')) {
+    const c = await bridgeJoinClose(p.id, 'system').catch(e => ({ error: e.message })); if (c.closed) out.closed.push(p.id);
+  }
+  return out;
+}
+// Trial workers reaching week 10: one check-in email to the client, written to Emails to review
+async function bridgeWeek10Step() {
+  const d = await bridgeLoad(), out = [];
+  const due = new Set(bridge.bridgeAlerts({ placements: d.placements, timesheets: d.timesheets, today: londonToday() }).filter(a => a.kind === 'week10').map(a => a.placement_id));
+  for (const p of d.placements.filter(x => due.has(x.id) && !x.week10_prepared_at)) {
+    const hours = EMAIL_OK(String(p.hours_confirm_email || '').trim()), to = String(hours ? p.hours_confirm_email : p.billing_email || '').trim(), name = hours ? p.hours_confirm_name : p.billing_name;
+    if (!EMAIL_OK(to)) continue; // the alert still shows, and Dan can contact them himself
+    const q = await bridgeMailQueue({ mail: 'week10', placement_id: p.id, to, name: name || '' }, { user: { key: 'system' } });
+    if (q.queued) { await bridgePlacementsTable.upsert({ ...((await bridgePlacementsTable.list()).find(x => x.id === p.id)), week10_prepared_at: new Date().toISOString() }); out.push(p.id); }
+  }
+  return out;
+}
+// the Monday digest: everyone on a trial and the week they are in
+async function bridgeDigestLines() {
+  const d = await bridgeLoad(), today = londonToday();
+  const on = d.placements.filter(p => p.status === 'active' && p.join_status !== 'joined');
+  const trials = on.filter(p => bridge.typeOf(p) === 'trial').map(p => ({ p, w: bridge.weekCount(p, d.placements, today) })).filter(x => x.w).sort((a, b) => b.w.week - a.w.week);
+  if (!on.length) return '';
+  return `\n\nPERM BRIDGE\n- On Perm Bridge now: ${on.length} (${trials.length} Trial, ${on.filter(p => bridge.typeOf(p) === 'cover').length} Cover)${trials.map(({ p, w }) => `\n  ${p.candidate_name} at ${p.company}: ${w.week < 1 ? `starts ${formatDateUK(p.start_date)}` : w.week > bridge.TRIAL_WEEKS ? `week ${w.week}, past 12 weeks, equal pay applies` : `week ${w.week} of ${bridge.TRIAL_WEEKS}, 12 weeks on ${formatDateUK(w.twelve_weeks_on)}`}${p.join_status === 'planned' ? `, joining their payroll on ${formatDateUK(p.join_date)}` : ''}`).join('')}`;
+}
+// Build 81 one-off: Thomas and Jason at MSF become Cover on their ADF terms, with the transfer fee due. Only the new fields are written:
+// pay, charge rate, weeks, invoices and documents are not touched. Once the type is set this finds nobody, so it is safe at every start.
+async function bridgeSetMsfCover() {
+  if (!pgPoolFor('clients')) return [];
+  const done = [];
+  for (const p of (await bridgePlacementsTable.list()).filter(x => x.status === 'active' && !x.assignment_type && !x.terms_set && /\bmsf\b|multi[\s-]*surface/i.test(x.company || ''))) {
+    await bridgePlacementsTable.upsert({ ...p, terms_set: 'adf', assignment_type: 'cover', client_found: 'No', margin_override: 'Yes' });
+    auditLog('system', 'updated', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `Type set to Cover, transfer fee due when they join the client payroll. Margin ${bridge.money(p.charge_value)} an hour kept as agreed with MSF (override). Charge rate unchanged at ${bridge.money(p.charge_rate)} (build 81)`);
+    if (p.charge_mode !== 'on_cost_per_hour' || parseFloat(p.charge_value) !== 3) console.warn(`Build 81: an MSF worker is not on a 3.00 margin over cost (${p.charge_mode}, ${p.charge_value}). Left as it is.`);
+    done.push(p.id);
+  }
+  if (done.length) console.log(`Build 81: ${done.length} MSF worker(s) set to Cover`);
+  return done;
+}
+setTimeout(() => bridgeSetMsfCover().catch(e => console.error('Build 81 MSF step failed:', e.message)), process.env.NODE_ENV === 'test' ? 3000 : 20000);
 
 // ---- timesheets ----
 app.get('/api/bridge/timesheets', requireDan, async (req, res) => {
@@ -26705,7 +27018,7 @@ function bridgeSheetRow(p, week, std, ot, st, extra = {}, hol = 0) {
   return {
     placement_id: p.id, week_start: week, std_hours: String(f.std), ot_hours: String(f.ot), basic: String(f.basic), overtime: String(f.overtime), gross: String(f.gross), holiday: String(f.holiday),
     emp_ni: String(f.empNi), pension: String(f.pension), cost: String(f.cost), charge_rate: String(f.charge_rate), net: String(f.net), vat: String(f.vat), total: String(f.total), margin: String(f.margin),
-    hol_mode: f.hol_mode, hol_hours: String(f.hol_hours), hol_accrued_hours: String(f.hol_accrued_hours), hol_taken_pay: String(f.hol_taken_pay), holiday_paid: String(f.holiday_paid), cash_pay: String(f.cash_pay), ...extra,
+    hol_mode: f.hol_mode, hol_hours: String(f.hol_hours), hol_accrued_hours: String(f.hol_accrued_hours), hol_taken_pay: String(f.hol_taken_pay), holiday_paid: String(f.holiday_paid), cash_pay: String(f.cash_pay), ot_charge_rate: String(f.ot_charge_rate), ...extra,
   };
 }
 app.post('/api/bridge/timesheets', requireDan, async (req, res) => {
@@ -26822,7 +27135,7 @@ async function bridgeRaiseInvoice(t, p, st, actor) {
     const rec = {
       id: number, kind: 'invoice', placement_id: p.id, timesheet_id: t.id, company: p.company, candidate_name: p.candidate_name, role: p.role, week_start: t.week_start, date: today,
       due_date: bridge.dueDateFor(today, Number.isFinite(terms) ? terms : st.terms_days), terms_days: String(Number.isFinite(terms) ? terms : st.terms_days),
-      std_hours: t.std_hours, ot_hours: t.ot_hours, charge_rate: t.charge_rate, ot_charge_mult: p.ot_charge_mult || String(st.ot_charge_mult), net: t.net,
+      std_hours: t.std_hours, ot_hours: t.ot_hours, charge_rate: t.charge_rate, ot_charge_mult: p.ot_charge_mult || String(st.ot_charge_mult), ot_charge_rate: bridge.onSchedule1(p) ? (t.ot_charge_rate || '') : '', net: t.net,
       vat_pct: String(p.vat_pct === '' || p.vat_pct == null ? st.vat_pct : p.vat_pct), vat: t.vat, total: t.total, status: 'draft', credits_number: '', reason: '',
       description: '', sent_at: '', sent_to: '', paid_at: '', payment_method: '', created_by: actor, created_at: new Date().toISOString(),
     };
@@ -26908,7 +27221,7 @@ async function bridgePdfBuffer(rec) {
     doc.font('Helvetica').fontSize(10).fillColor(DARK).text('1', 340, y).text(money(rec.net), 400, y).text(money(rec.net), 480, y);
     y += 50;
   } else {
-    const std = parseFloat(rec.std_hours) || 0, ot = parseFloat(rec.ot_hours) || 0, rate = parseFloat(rec.charge_rate) || 0, otm = parseFloat(rec.ot_charge_mult) || 1.5;
+    const std = parseFloat(rec.std_hours) || 0, ot = parseFloat(rec.ot_hours) || 0, rate = parseFloat(rec.charge_rate) || 0, otm = parseFloat(rec.ot_charge_mult) || 1.5, otRate = parseFloat(rec.ot_charge_rate) || rate * otm; // build 81: Schedule 1 overtime has its own rate
     const wk = `Temporary worker supply: ${rec.candidate_name}${rec.role ? ', ' + rec.role : ''}`;
     doc.font('Helvetica-Bold').fontSize(10).fillColor(DARK).text(wk, 60, y, { width: 270 });
     doc.font('Helvetica').fontSize(8).fillColor(LIGHT_GREY).text(`Week commencing ${formatDateUK(rec.week_start)}${isCn ? ` (credit for ${rec.credits_number})` : ''}`, 60, y + 14, { width: 270 });
@@ -26916,7 +27229,7 @@ async function bridgePdfBuffer(rec) {
     y += 42;
     if (ot > 0) {
       doc.font('Helvetica').fontSize(9).fillColor(DARK).text('Overtime', 60, y, { width: 270 });
-      doc.font('Helvetica').fontSize(10).fillColor(DARK).text(String(sign * ot), 340, y).text(money(rate * otm), 400, y).text(money(sign * ot * rate * otm), 480, y);
+      doc.font('Helvetica').fontSize(10).fillColor(DARK).text(String(sign * ot), 340, y).text(money(otRate), 400, y).text(money(sign * ot * otRate), 480, y);
       y += 28;
     }
     if (isCn && rec.reason) { doc.font('Helvetica').fontSize(8).fillColor(LIGHT_GREY).text(`Reason: ${rec.reason}`, 60, y, { width: 270 }); y += 22; }
@@ -27064,6 +27377,7 @@ app.post('/api/bridge/credit-fee-invoice', requireDan, async (req, res) => {
       if (commWas > 0 && !updated[14]) updated[13] = '';
       const sheets = getSheetsClient();
       await sheets.spreadsheets.values.update({ spreadsheetId: CLIENT_SHEET_ID, range: `${INVOICES_TAB}!A${idx + 2}:Q${idx + 2}`, valueInputOption: 'RAW', requestBody: { values: [updated] } });
+      await bridgeSkipWaitingInvoiceMail(number, `Credited by ${cnNumber}`); // build 81: a joining fee invoice that is cancelled must not go out
       auditLog(auditActorOf(req), 'credit_note', 'invoice', number, `${cnNumber}: ${reason}${commWas > 0 && !rows[idx][14] ? `. Commission of ${bridge.money(commWas)} for ${inv.consultant || 'the consultant'} removed` : ''}`);
       return bridgeNum(rec);
     });
@@ -27161,6 +27475,28 @@ async function bridgeMailPlan(pl) {
     return { ...base, label: isCn ? 'Credit note' : 'Weekly invoice', to: pl.to, cc: pl.cc || '', subject, text, name: rec.candidate_name, company: rec.company, attachments: [{ filename: `${rec.id}.pdf`, content: buf, contentType: 'application/pdf' }],
       after: async actor => { const cur = (await bridgeInvoicesTable.list()).find(i => i.id === rec.id) || rec; await bridgeInvoicesTable.upsert({ ...cur, status: ['draft', 'issued'].includes(cur.status) ? 'sent' : cur.status, sent_at: new Date().toISOString(), sent_to: pl.to }); auditLog(actor, 'emailed', 'bridge_invoice', rec.id, `to ${pl.to}`); } };
   }
+  // build 81: the Conversion Fee or Transfer Fee invoice when someone joins the client payroll
+  if (pl.mail === 'fee_invoice') {
+    const found = await findInvoice(pl.number);
+    if (!found) throw new Error('Invoice not found');
+    const inv = (await withLateCharges([found.inv]))[0], st = lc(inv.status);
+    if (st !== 'pending') throw new Error(`This invoice is already ${st === 'void' ? 'credited' : st}, so there is nothing to send`);
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === pl.placement_id) || {};
+    const payUrl = invoicePayByBankEligible(inv) ? invoicePayUrl(inv) : '';
+    const what = invIsConversion(inv) ? 'the Perm Bridge conversion fee' : 'the permanent placement fee';
+    const text = `Hi,\n\n${inv.candidateName} joined your payroll on ${formatDateUK(p.join_date || inv.date)}. Please find attached invoice ${inv.number} for ${what}.\n\nAmount due: ${formatCurrency(inv.amount)}\nDue: ${formatDateUK(inv.dueDate)} (${invoiceTermsDays(inv)} days)\n\n${payUrl ? `You can pay it in a few taps from your banking app here (Pay by Bank, secure and no card needed):\n${payUrl}\n\nOr pay by bank transfer using the details on the invoice, with ${inv.number} as the payment reference.` : `Bank details are on the invoice. Please use ${inv.number} as the payment reference.`}\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
+    return { ...base, label: invIsConversion(inv) ? 'Conversion fee invoice' : 'Transfer fee invoice', to: pl.to, subject: `Invoice ${inv.number} - ${inv.candidateName}`, text, name: inv.candidateName, company: inv.company, attachments: [{ filename: `${inv.number}.pdf`, content: await placementInvoicePdf(inv), contentType: 'application/pdf' }],
+      after: async actor => { const f = await findInvoice(inv.number); if (f && lc(f.inv.status) === 'pending') await getSheetsClient().spreadsheets.values.update({ spreadsheetId: CLIENT_SHEET_ID, range: `${INVOICES_TAB}!J${f.rowIndex + 2}`, valueInputOption: 'RAW', requestBody: { values: [['sent']] } }); auditLog(actor, 'emailed', 'invoice', inv.number, `to ${pl.to}`); } };
+  }
+  // build 81: the week 10 check-in with the client about a Trial worker
+  if (pl.mail === 'week10') {
+    const d = await bridgeLoad(), p = d.placements.find(x => x.id === pl.placement_id);
+    if (!p) throw new Error('That placement no longer exists');
+    if (p.status !== 'active' || p.join_status) throw new Error(`${p.candidate_name} is no longer on a trial with nothing decided, so this check-in is not needed. Skip it.`);
+    const today = londonToday(), salary = (bridgePermFee(p) || {}).salary, perm = bridgeJoinCalc(p, d.placements, { joinDate: today, salary });
+    const em = bridge.week10Email(p, { placements: d.placements, today, name: pl.name, sender: dan.fullName, perm: perm.errors ? null : perm });
+    return { ...base, label: 'Week 10 check-in', to: pl.to, subject: em.subject, text: em.text, name: p.candidate_name, company: p.company, after: async actor => auditLog(actor, 'emailed', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `week 10 check-in, to ${pl.to}`) };
+  }
   if (pl.mail === 'accountant') {
     const row = (await bridgeStartersTable.list()).find(x => x.id === pl.starter_id);
     if (!row || !row.submitted_at) throw new Error('The worker has not sent their starter details yet');
@@ -27236,7 +27572,7 @@ async function bridgeDocFacts(p, st) {
   const billing = await clientBillingFor(p.company).catch(() => null);
   const f = bridgePermFee(p);
   const terms = await paymentTermsDaysFor(p.company).catch(() => 30);
-  return bridgeDocs.docVars({ placement: p, billing: billing ? { ...billing, payment_terms_days: terms } : { payment_terms_days: terms }, settings: st, fee: f ? { fee: f.fee, rate: f.rate, salary: f.salary } : null, today: todayISO() });
+  return bridgeDocs.docVars({ placement: p, billing: billing ? { ...billing, payment_terms_days: terms } : { payment_terms_days: terms }, settings: st, fee: f ? { fee: f.fee, rate: f.rate, salary: f.salary } : null, today: todayISO(), breakdown: bridge.chargeBreakdown(p, st, p.charge_rate), otRate: bridge.otChargeRate(p, st) });
 }
 
 app.get('/api/bridge/documents', requireDan, async (req, res) => {
@@ -27253,16 +27589,20 @@ app.post('/api/bridge/placements/:id/documents', requireDan, async (req, res) =>
     const p = d0.placements.find(x => x.id === req.params.id);
     if (!bridgeNeed(res, p)) return;
     const b = req.body || {};
-    const kind = b.kind === 'adf' ? 'adf' : b.kind === 'contract' ? 'contract' : '';
-    if (!kind) return res.status(400).json({ error: 'Choose the contract or the ADF' });
-    const signerName = String(b.signer_name || (kind === 'adf' ? p.hours_confirm_name : p.candidate_name) || '').trim();
-    const signerEmail = String(b.signer_email || (kind === 'adf' ? p.hours_confirm_email : p.worker_email) || '').trim();
-    if (!signerName) return res.status(400).json({ error: kind === 'adf' ? 'Choose the site manager who confirms the hours and signs the ADF (edit the placement and pick them under Hours confirmed by)' : 'The worker name is missing' });
-    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(signerEmail)) return res.status(400).json({ error: kind === 'adf' ? 'The site manager needs an email address. Edit the placement and add it.' : 'Enter the worker\'s email address' });
+    const kind = ['adf', 'contract', 'confirm'].includes(b.kind) ? b.kind : '';
+    if (!kind) return res.status(400).json({ error: 'Choose the contract or the Assignment Confirmation' });
+    // build 81: the Assignment Confirmation replaces the ADF for workers on Terms v2.1. ADFs already made stay as they are
+    if (kind === 'adf' && bridge.onSchedule1(p)) return res.status(409).json({ error: 'This worker is on Terms v2.1, so the client signs the Assignment Confirmation, not the ADF.' });
+    if (kind === 'confirm' && !bridge.onSchedule1(p)) return res.status(409).json({ error: 'This worker is on the ADF, so there is no Assignment Confirmation.' });
+    const forClient = kind !== 'contract', docName = kind === 'adf' ? 'ADF' : 'Assignment Confirmation';
+    const signerName = String(b.signer_name || (forClient ? p.hours_confirm_name : p.candidate_name) || '').trim();
+    const signerEmail = String(b.signer_email || (forClient ? p.hours_confirm_email : p.worker_email) || '').trim();
+    if (!signerName) return res.status(400).json({ error: forClient ? 'Choose the site manager who confirms the hours and signs the ' + docName + ' (edit the placement and pick them under Hours confirmed by)' : 'The worker name is missing' });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(signerEmail)) return res.status(400).json({ error: forClient ? 'The site manager needs an email address. Edit the placement and add it.' : 'Enter the worker\'s email address' });
     const id = `${p.id}-${kind}`;
     const cur = (await bridgeDocsTable.list()).find(x => x.id === id);
     if (cur && (cur.status === 'signed' || cur.status === 'countersigned')) return res.status(409).json({ error: 'This has already been signed. It cannot be changed.' });
-    if (kind === 'adf' && !p.hours_confirm_name) return res.status(400).json({ error: 'Choose who confirms the hours at the client (the site manager). Edit the placement and pick them under Hours confirmed by.' });
+    if (forClient && !p.hours_confirm_name) return res.status(400).json({ error: 'Choose who confirms the hours at the client (the site manager). Edit the placement and pick them under Hours confirmed by.' });
     const vars = await bridgeDocFacts(p, d0.st);
     const now = new Date().toISOString();
     const row = { ...(cur || {}), id, placement_id: p.id, kind, token: (cur && cur.token) || crypto.randomBytes(24).toString('hex'), status: cur && cur.status === 'sent' ? 'sent' : 'draft', vars: JSON.stringify(vars), hash: bridgeDocs.docHash(kind, vars),
@@ -27282,6 +27622,7 @@ app.post('/api/bridge/placements/:id/documents', requireDan, async (req, res) =>
 function bridgeDocMailText(row, p) {
   const dan = profileOf('dan'), link = bridgeDocLink(row);
   const first = String(row.signer_name || '').split(/\s+/)[0] || 'there';
+  if (row.kind === 'confirm') return `Hi ${first},\n\nPlease read and sign the Assignment Confirmation for ${p.candidate_name}, ${p.role} at ${p.company}${p.start_date > londonToday() ? `, before they start on ${bridgeDocs.longDate(p.start_date)}` : ''}. It takes a couple of minutes:\n\n${link}\n\nIt sets out the hourly charge and what it is made of, how hours are confirmed (you are named as the hours contact), and what happens when ${p.candidate_name} joins your payroll. Call me if you would like to talk it through.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
   const text = row.kind === 'contract'
     ? `Hi ${first},\n\nPlease read and sign your temporary worker agreement for your work as ${p.role} at ${p.company}. It takes a couple of minutes and you can do it on your phone:\n\n${link}\n\nIt records the terms that have applied since you started on ${bridgeDocs.longDate(p.start_date)}. If anything is unclear, reply to this email or call me before you sign.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`
     : `Hi ${first},\n\nPlease confirm the placement of ${p.candidate_name} as ${p.role} at ${p.company} by reading and signing the assignment details form here (you are named as the person who confirms the hours):\n\n${link}\n\nIt sets out the weekly charge rate, how hours are confirmed, the plan to move ${p.candidate_name} onto your payroll, and the placement fee that applies when that happens. Call me if you would like to talk it through.\n\nKind regards,\n${dan.fullName}\nManaging Director, Live 2 Help Recruitment`;
@@ -27621,6 +27962,7 @@ async function bridgeAfterApprove(t, p, actor, req) {
     if (EMAIL_OK(to)) { const q = await bridgeMailQueue({ mail: 'invoice', number: inv.number, to, cc: '' }, req || { user: { key: 'system' } }); out.invoice_outbox = q.outbox_id || ''; }
     else out.invoice_note = 'No invoice email address for this client. Open Invoices and press Prepare email.';
   }
+  if (p.join_status === 'joined') out.closed = await bridgeJoinClose(p.id, actor).catch(e => ({ error: e.message })); // build 81: the last week is in, so any untaken holiday goes in this payroll
   out.payroll = await bridgeMaybeQueuePayroll(t.week_start, req).catch(e => ({ error: e.message }));
   return out;
 }
@@ -27745,11 +28087,12 @@ async function bridgeWeeklyStep({ daily = false } = {}) {
   if (bridgeSweepBusy) return { skipped: 'busy' };
   bridgeSweepBusy = true;
   try {
-    const out = { sweep: await bridgeSweepConfirmations() };
+    const out = { sweep: await bridgeSweepConfirmations(), joins: await bridgeJoinSweep() };
     if (daily) {
       const d = await bridgeLoad();
       const confs = await bridgeConfTable.list();
       const mt = bridgePay.mondayTasks({ today: londonToday(), placements: d.placements, timesheets: d.timesheets, confs });
+      out.week10 = await bridgeWeek10Step().catch(e => ({ error: e.message })); // build 81
       out.monday = await addAutoTasks(mt.map(t => ({ ...t, user: 'dan', priority: 'High', dueDate: todayISO() }))).catch(() => 0);
       const banners = await bridgeBannerList().catch(() => []);
       out.banners = await addAutoTasks(banners.map(b => ({ key: b.key + (b.level === 'overdue' ? '-' + todayISO() : ''), user: 'dan', title: b.text, priority: 'High', dueDate: b.payDate, context: 'Perm Bridge > Payroll.' }))).catch(() => 0);

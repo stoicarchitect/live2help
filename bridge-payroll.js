@@ -146,7 +146,7 @@ export function weekRun({ weekStart, payDate, placements, timesheets, confs, inv
 
   // what still needs doing before this week can be paid
   const warnings = [];
-  const active = (placements || []).filter(p => p.status === 'active' && p.start_date && p.start_date <= addDays(weekStart, 6));
+  const active = (placements || []).filter(p => p.status === 'active' && p.start_date && p.start_date <= addDays(weekStart, 6) && !(isISO(p.join_date) && weekStart >= p.join_date) && p.no_final_week !== 'Yes'); // build 81: not once they are on the client payroll
   active.forEach(p => {
     const t = (timesheets || []).find(x => x.placement_id === p.id && x.week_start === weekStart);
     if (!t) warnings.push({ level: 'red', text: `No hours entered for ${p.candidate_name} for this week.` });
@@ -250,7 +250,7 @@ export function mondayTasks({ today, placements, timesheets, confs }) {
   const tasks = [];
   if (dow(today) !== 1) return tasks;
   const wk = addDays(today, -7);
-  (placements || []).filter(p => p.status === 'active' && p.start_date && p.start_date <= addDays(wk, 6)).forEach(p => {
+  (placements || []).filter(p => p.status === 'active' && p.start_date && p.start_date <= addDays(wk, 6) && !(isISO(p.join_date) && wk >= p.join_date) && p.no_final_week !== 'Yes').forEach(p => {
     const t = (timesheets || []).find(x => x.placement_id === p.id && x.week_start === wk);
     if (!t) tasks.push({ key: `bridge-hours-${p.id}-${wk}`, title: `Enter last week's hours for ${p.candidate_name} (${p.company})`, context: 'Perm Bridge > Timesheets. Adding the hours prepares the confirmation emails to the site manager and the worker for you to review and send.' });
     else if (t.status === 'draft' && !confirmState(confs, t.id).allSent) tasks.push({ key: `bridge-confirm-${t.id}`, title: `Send the hours confirmation emails for ${p.candidate_name}`, context: 'Home > Emails to review. They are taken as confirmed at the Tuesday cut-off only once they have been sent.' });
