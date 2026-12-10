@@ -32,6 +32,7 @@ import { planMove, belongsTo, retarget, rekey, invoiceFollows, summaryText } fro
 import { londonToday, monthOf, readPayrollSettings, validOverride, payDateFor, payrollWatch, currentPayrollMonth, bannerFor, reminderFor, payrollPack, bridgePayroll, clawbackCheck, payrollBankCheck, payrollEmail, runRecords, monthName as payrollMonthName } from './payroll.js'; // build 64
 import { computeTargets, backwardsTargets, historicalRatios, normaliseGoal, targetsForPerson, personProgress, goalProgress, salesByLine, SERVICE_LINES, cleanLine } from './targets.js'; // build 67
 import * as growth from './growth.js'; // build 76: growth engine rules
+import * as gifts from './gifts.js'; // build 82: client gifts rules
 import * as bridge from './bridge.js'; // build 77: Perm Bridge rules
 import * as bridgeStarter from './bridge-starter.js'; // build 77.2: starter details and P45
 import * as bridgeDocs from './bridge-docs.js'; // build 77.2: Perm Bridge contract and ADF
@@ -340,6 +341,7 @@ const TABLE_GROUPS = {
   'Report Runs': 'system', // build 65
   'Mailbox Log': 'system', 'Mail Suggestions': 'system', 'Mail Do Not Log': 'system', // build 66
   'Company Settings': 'clients', 'Contact Audience': 'clients',
+  'Client Gifts': 'clients', // build 82
   'Gap Problems': 'clients', 'Gap Briefs': 'clients', 'Gap Sends': 'clients', 'Cold Sequences': 'clients', 'Cold Sends': 'clients', 'Cold Picks': 'clients', 'Mail Scan': 'clients',
   'Users': 'auth',
 };
@@ -3175,6 +3177,7 @@ app.post('/api/clients', async (req, res) => {
       .then(r => (r.rating !== 'green' ? mailDan(`Credit check for new client ${company}: ${r.rating}`, `${r.reasons.map(x => '- ' + x.text).join('\n')}\n\n${r.rating === 'red' ? 'Terms are blocked unless they are set to proforma (payment upfront).' : 'Review it in CRM, Credit check, before the terms are sent.'}`) : null))
       .catch(e => console.error('credit check on new client failed:', e.message));
 
+    giftTidy(); // build 82: a new client gets a welcome gift task
     // Once a company is a client it comes off the Lead Clients tab
     try { await removeLeadRowsForCompany(company); } catch (le) { console.error('Could not tidy the Lead Clients tab:', le.message); }
 
@@ -13412,6 +13415,7 @@ async function runDailyJob(skipBackup) {
   await step('bridgeWeekly', () => bridgeWeeklyStep({ daily: true })); // build 78: Perm Bridge hours, auto-confirm, weekly payroll reminders
   await step('checkinQueue', checkinQueueStep);
   await step('growth', growthDailyStep); // build 76: prospect holds, backfill tasks, client care, monthly credit re-check
+  await step('clientGifts', giftDailyStep); // build 82: new year list, parcels due out, follow up calls, new clients
   await step('outboxTask', async () => {
     const n = (await emailOutboxTable.list()).filter(o => o.status === 'pending').length;
     if (!n) return 0;
@@ -18375,7 +18379,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '9 Dec 2026 - build 81 (Perm Bridge Trial and Cover: margin bands, NI always in the charge, week 10, 12 and 13 alerts, joining the client payroll with the conversion or transfer fee invoiced, guarantee check, Assignment Confirmation, Terms v2.1; earlier: build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))))))))))';
+const SERVER_BUILD = '10 Dec 2026 - build 82 (Marketing, Client Gifts: one row for each parcel with items, card message, address and send date; marking it sent sets a follow up call for the account owner; tasks for the new year list, parcels due out, follow up calls and a welcome gift for each new client, closed by themselves; paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: margin bands, NI always in the charge, week 10, 12 and 13 alerts, joining the client payroll with the conversion or transfer fee invoiced, guarantee check, Assignment Confirmation, Terms v2.1; earlier: build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -28298,6 +28302,173 @@ async function bridgeHoursAnswer(req, res, status) {
 }
 app.post('/api/bridge-hours/:token/confirm', (req, res) => bridgeHoursAnswer(req, res, 'confirmed'));
 app.post('/api/bridge-hours/:token/query', (req, res) => bridgeHoursAnswer(req, res, 'queried'));
+
+
+/* ============================================================
+   Build 82: client gifts (Marketing > Client Gifts). Rules in gifts.js.
+   Each row is one parcel to one person. Marking it sent sets a follow up call for the account owner.
+   Tasks: the new year list (from 1 November), parcels due out, follow up calls, and a welcome gift for a new client.
+   Nothing here sends an email.
+   ============================================================ */
+const giftsTable = makeSimpleTable({ tab: 'Client Gifts', header: gifts.GIFT_HEADER, path: null, label: 'Client gift' });
+const giftHolidays = async () => new Set((await hrBankHolidays()).keys());
+const giftBad = m => Object.assign(new Error(m), { code: 400 });
+const giftId = () => 'gift-' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex');
+let giftChain = Promise.resolve(); // one change at a time, so two people cannot log the same parcel twice
+const giftLock = fn => { const run = giftChain.then(fn); giftChain = run.catch(() => {}); return run; };
+
+// every client once: the date it was first saved, its contacts and the account owner
+async function giftClients() {
+  const [rows, owners] = await Promise.all([readClientRows(), growthAccountOwners()]);
+  const by = new Map();
+  rows.filter(r => r && r[1]).map(rowToClient).forEach(c => {
+    const k = rfxNormCompany(c.company); if (!k) return;
+    const added = String(c.timestamp || '').slice(0, 10);
+    const e = by.get(k) || { company: String(c.company).trim(), added: '', address: '', contacts: [], owner: owners.ownerOf(c.company), dormant: owners.statusOf(c.company) === 'dormant' };
+    if (gifts.isDate(added) && (!e.added || added < e.added)) e.added = added;
+    if (!e.address && c.address) e.address = [c.address, c.postcode].filter(x => String(x || '').trim()).join(', ');
+    if (c.contactName && !e.contacts.some(x => growth.lc(x.name) === growth.lc(c.contactName))) e.contacts.push({ name: c.contactName, title: c.jobTitle, phone: c.phone });
+    by.set(k, e);
+  });
+  return [...by.values()].sort((a, b) => a.company.localeCompare(b.company));
+}
+async function giftSince() {
+  const row = (await settingsTable.list()).find(o => o.id === 'client_gifts_since');
+  if (row && gifts.isDate(row.value)) return row.value;
+  const today = londonToday();
+  if (!isPreview()) await settingsTable.upsert({ id: 'client_gifts_since', value: today, updated_by: 'system' });
+  return today;
+}
+async function giftSyncTasks() {
+  if (isPreview()) return { skipped: true };
+  const [rows, clients, since, holidays, owners] = await Promise.all([giftsTable.list(), giftClients(), giftSince(), giftHolidays(), growthAccountOwners()]);
+  const want = gifts.giftTasks({ rows, clients, today: londonToday(), since, holidays, norm: rfxNormCompany, ownerOf: c => owners.ownerOf(c) });
+  const keys = new Set(want.map(x => x.key));
+  const added = await addAutoTasks(want);
+  const closed = await closeAutoTasks(key => (key.startsWith('gift-') && !keys.has(key) ? 'Done, moved or no longer needed in Client Gifts' : ''));
+  return { added, closed: closed.length, open: want.length };
+}
+const giftDailyStep = () => giftLock(giftSyncTasks);
+function giftTidy() { if (!isPreview()) giftDailyStep().catch(e => console.error('Client gift tasks failed:', e.message)); }
+async function giftCanonical(company) {
+  const k = rfxNormCompany(company);
+  const c = (await giftClients()).find(x => rfxNormCompany(x.company) === k);
+  return c ? c.company : String(company || '').trim();
+}
+async function giftFind(id) {
+  const g = (await giftsTable.list()).find(x => x.id === id);
+  if (!g) { const e = new Error('That gift is no longer on the list'); e.code = 404; throw e; }
+  return g;
+}
+const giftStamp = (g, req) => ({ ...g, updated_by: actorOf(req), updated_at: new Date().toISOString() });
+const giftRoute = fn => async (req, res) => {
+  try { res.json(await fn(req)); }
+  catch (e) { const st = [400, 404, 409].includes(e.code) ? e.code : 500; if (st === 500) console.error('client gifts error:', e.message); res.status(st).json({ error: e.message }); }
+};
+async function giftComms(req, g, channel, summary) {
+  await commsTable.append({ id: 'cm-gift-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), timestamp: new Date().toISOString(), user: auditActorOf(req), entity_type: 'client',
+    entity_name: g.contact, company: g.company, role: '', channel, direction: 'outbound', summary, follow_up_date: '', follow_up_done: '' }).catch(e => console.error('gift comms log failed:', e.message));
+}
+
+app.get('/api/client-gifts', giftRoute(async () => {
+  const [rows, clients] = await Promise.all([giftsTable.list(), giftClients()]);
+  const today = londonToday();
+  return { data: rows, clients, today, giftYear: gifts.giftYear(today), statuses: gifts.GIFT_STATUSES, outcomes: gifts.GIFT_OUTCOMES, owners: audOwners(), preview: isPreview() };
+}));
+app.post('/api/client-gifts', giftRoute(req => giftLock(async () => {
+  const b = req.body || {};
+  const prev = b.id ? await giftFind(String(b.id)) : null;
+  const g = gifts.cleanGift(b, prev);
+  g.company = await giftCanonical(g.company);
+  if (!prev) {
+    if ((await giftsTable.list()).some(x => x.year === g.year && rfxNormCompany(x.company) === rfxNormCompany(g.company) && growth.lc(x.contact) === growth.lc(g.contact))) throw Object.assign(new Error(`${g.contact} at ${g.company} is already on the ${g.year} list`), { code: 409 });
+    Object.assign(g, { id: giftId(), created_by: actorOf(req), created_at: new Date().toISOString() });
+  }
+  const saved = await giftsTable.upsert(giftStamp(g, req));
+  auditLog(auditActorOf(req), prev ? 'updated' : 'created', 'client_gift', `${g.contact} at ${g.company}`, `${g.year}, ${g.status}`);
+  giftTidy();
+  return { ok: true, data: saved };
+})));
+app.post('/api/client-gifts/import', giftRoute(req => giftLock(async () => {
+  const b = req.body || {};
+  const list = gifts.pastedToGifts(b.text);
+  if (!list.length) throw giftBad('No people were found under the headings');
+  if (list.length > 300) throw giftBad('Paste up to 300 people at a time');
+  const have = new Set((await giftsTable.list()).map(x => `${x.year}|${rfxNormCompany(x.company)}|${growth.lc(x.contact)}`));
+  const clients = new Map((await giftClients()).map(c => [rfxNormCompany(c.company), c.company]));
+  const ready = [], skipped = [], unknown = new Set();
+  // everything is checked before anything is saved
+  list.forEach((x, i) => {
+    let g;
+    try { g = gifts.cleanGift({ ...x, year: b.year, send_on: x.send_on || b.send_on || '' }); } catch (e) { throw giftBad(`Row ${i + 1} (${x.contact}): ${e.message}`); }
+    const k = rfxNormCompany(g.company);
+    if (clients.has(k)) g.company = clients.get(k); else unknown.add(g.company);
+    const key = `${g.year}|${k}|${growth.lc(g.contact)}`;
+    if (have.has(key)) { skipped.push(g.contact); return; }
+    have.add(key); ready.push(g);
+  });
+  const now = new Date().toISOString();
+  for (const g of ready) await giftsTable.upsert(giftStamp({ ...g, id: giftId(), created_by: actorOf(req), created_at: now }, req));
+  if (ready.length) auditLog(auditActorOf(req), 'imported', 'client_gift', `${b.year} list`, `${ready.length} added, ${skipped.length} already there`);
+  giftTidy();
+  return { ok: true, added: ready.length, skipped, unknown: [...unknown] };
+})));
+app.post('/api/client-gifts/start-year', giftRoute(req => giftLock(async () => {
+  const from = Number((req.body || {}).from), to = Number((req.body || {}).to);
+  if (!Number.isInteger(from) || to !== from + 1) throw giftBad('Choose the year to copy from');
+  const add = gifts.copyForYear(await giftsTable.list(), from, to, giftId);
+  if (!add.length) throw giftBad(`There is nothing new to copy from ${from} to ${to}`);
+  const now = new Date().toISOString();
+  for (const g of add) await giftsTable.upsert(giftStamp({ ...g, created_by: actorOf(req), created_at: now }, req));
+  auditLog(auditActorOf(req), 'created', 'client_gift', `${to} list`, `${add.length} copied from ${from}`);
+  giftTidy();
+  return { ok: true, added: add.length };
+})));
+app.post('/api/client-gifts/:id/sent', giftRoute(req => giftLock(async () => {
+  const g = await giftFind(req.params.id);
+  const today = londonToday();
+  const on = String((req.body || {}).sent_on || today);
+  if (on > today) throw giftBad('The sent date cannot be in the future');
+  const want = growth.lc((req.body || {}).owner);
+  const owner = want && audOwnerOk(want) ? want : (await growthAccountOwners()).ownerOf(g.company);
+  const saved = await giftsTable.upsert(giftStamp(gifts.markSent(g, on, owner, await giftHolidays()), req));
+  await giftComms(req, g, 'post', `Client gift sent: ${gifts.itemsText(g)}`);
+  auditLog(auditActorOf(req), 'sent', 'client_gift', `${g.contact} at ${g.company}`, `${gifts.itemsText(g)}. Follow up ${gifts.ukDate(saved.follow_up_on)}`);
+  giftTidy();
+  return { ok: true, data: saved };
+})));
+app.post('/api/client-gifts/:id/follow-up', giftRoute(req => giftLock(async () => {
+  const g = await giftFind(req.params.id), b = req.body || {}, today = londonToday();
+  const note = String(b.note || '').trim().slice(0, 1000);
+  const next = gifts.followUp(g, String(b.outcome || ''), today, await giftHolidays());
+  if (note) next.notes = [g.notes, `${gifts.ukDate(today)}: ${note}`].filter(Boolean).join('\n').slice(-2000);
+  const saved = await giftsTable.upsert(giftStamp(next, req));
+  // an unanswered call is kept on the record but does not count as contact with the client
+  await giftComms(req, g, b.outcome === 'No answer' ? 'call attempt' : 'call', `Gift follow up: ${b.outcome}${note ? '. ' + note : ''}`);
+  if (!isPreview() && ['Has a hiring need', 'Wants a chat or visit'].includes(b.outcome)) {
+    const need = b.outcome === 'Has a hiring need';
+    // not a "gift-" key, so it stays open until someone has done it
+    await addAutoTasks([{ key: `giftlead-${g.id}`, user: g.follow_up_owner || 'ella', priority: 'High', dueDate: today, title: need ? `Hiring need at ${g.company}: take the brief from ${g.contact}` : `Book a chat or visit with ${g.contact} at ${g.company}`,
+      context: `From the gift follow up call on ${gifts.ukDate(today)}.${note ? '\n' + note : ''}` }]).catch(e => console.error('gift lead task failed:', e.message));
+  }
+  auditLog(auditActorOf(req), 'followed up', 'client_gift', `${g.contact} at ${g.company}`, b.outcome);
+  giftTidy();
+  return { ok: true, data: saved };
+})));
+app.post('/api/client-gifts/:id/reopen', giftRoute(req => giftLock(async () => {
+  const g = await giftFind(req.params.id);
+  const saved = await giftsTable.upsert(giftStamp(gifts.reopen(g), req));
+  auditLog(auditActorOf(req), 'put back', 'client_gift', `${g.contact} at ${g.company}`, `was ${g.status}`);
+  giftTidy();
+  return { ok: true, data: saved };
+})));
+app.delete('/api/client-gifts/:id', giftRoute(req => giftLock(async () => {
+  const g = await giftFind(req.params.id);
+  await giftsTable.remove(g.id);
+  auditLog(auditActorOf(req), 'deleted', 'client_gift', `${g.contact} at ${g.company}`, `${g.year}, ${g.status}`);
+  giftTidy();
+  return { ok: true };
+})));
 
 
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
