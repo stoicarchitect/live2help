@@ -1,0 +1,273 @@
+{
+  "slug": "r012",
+  "ref": "R012",
+  "title": "Upholsterer",
+  "location": "Dudley area",
+  "employment": "Permanent, full time",
+  "pay": {
+    "basis": "hourly"
+  },
+  "intro": "A growing furniture manufacturer in the Dudley area is looking for an Upholsterer to join its production team. You will make upholstered beds and chairs to customer order, from measuring, cutting and sewing fabric through to fitting it to the frame and checking the finished piece.",
+  "bullets": [
+    "£15.50 an hour",
+    "Monday to Thursday 7:00am to 4:30pm, Friday 7:00am to 1:30pm (42 paid hours a week)",
+    "30 minute unpaid break each day",
+    "Work to a weekly plan with daily targets, as customer deliveries are booked in advance",
+    "Overtime when needed, sometimes at short notice",
+    "Permanent, full time"
+  ],
+  "also": "This role would also suit Furniture Upholsterers, Bed or Headboard Upholsterers, Sofa Makers, Vehicle Trimmers, Sewing Machinists and Furniture Assemblers with upholstery experience.",
+  "outro": "This form takes around 8 minutes. The more detail you give, the easier it is for us to put you forward.",
+  "about": [
+    {
+      "key": "location",
+      "label": "Where do you live, and roughly how long would your journey to the Dudley area take?",
+      "sheet": "Home location and journey time to Dudley area",
+      "type": "text",
+      "hint": "For example: DY5, about 15 minutes by car"
+    },
+    {
+      "key": "commute",
+      "label": "Can you reliably get to work for a 7:00am start, Monday to Friday?",
+      "sheet": "Can reliably make a 7am start",
+      "type": "radio",
+      "options": [
+        "Yes, I drive",
+        "Yes, by public transport or lift",
+        "Not sure",
+        "No"
+      ]
+    },
+    {
+      "key": "rightToWork",
+      "label": "Do you have the right to work in the UK?",
+      "sheet": "Right to work in the UK",
+      "type": "radio",
+      "options": [
+        "Yes",
+        "No"
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "legend": "Your upholstery background",
+      "questions": [
+        {
+          "key": "currentTitleType",
+          "label": "Which best describes your current or most recent role?",
+          "sheet": "Current role type",
+          "type": "select",
+          "options": [
+            "Furniture Upholsterer",
+            "Bed or Headboard Upholsterer",
+            "Sofa Maker",
+            "Vehicle Trimmer",
+            "Sewing Machinist",
+            "Furniture Assembler or Frame Maker",
+            "Production or Factory Operative",
+            "Other"
+          ]
+        },
+        {
+          "key": "currentRole",
+          "label": "What is your current or most recent job title?",
+          "sheet": "Current or most recent job title",
+          "type": "text"
+        },
+        {
+          "key": "upholsteryYears",
+          "label": "How many years of upholstery experience do you have?",
+          "sheet": "Years of upholstery experience",
+          "type": "select",
+          "options": [
+            "None",
+            "Less than 1 year",
+            "1 - 3 years",
+            "3 - 5 years",
+            "5 - 10 years",
+            "10 years or more"
+          ]
+        },
+        {
+          "key": "upholsterySetting",
+          "label": "What type of upholstery work have you done?",
+          "sheet": "Type of upholstery work",
+          "type": "checkbox",
+          "hint": "Tick all that apply",
+          "options": [
+            "Factory production",
+            "Bespoke or workshop",
+            "Re-upholstery and repairs",
+            "Vehicle trimming",
+            "None of these yet"
+          ]
+        },
+        {
+          "key": "qualification",
+          "label": "Do you hold an upholstery or furniture qualification?",
+          "sheet": "Upholstery qualification",
+          "type": "select",
+          "options": [
+            "NVQ Level 3 or completed apprenticeship",
+            "NVQ Level 2",
+            "Currently working towards one",
+            "No formal qualification, trained on the job",
+            "Other relevant qualification",
+            "None"
+          ]
+        },
+        {
+          "key": "products",
+          "label": "What have you upholstered?",
+          "sheet": "Products upholstered",
+          "type": "checkbox",
+          "hint": "Tick all that apply",
+          "options": [
+            "Beds or bed bases",
+            "Headboards",
+            "Chairs",
+            "Recliners",
+            "Sofas",
+            "Vehicle seats or interiors",
+            "Other",
+            "None of these yet"
+          ]
+        }
+      ]
+    },
+    {
+      "legend": "Skills, tools and quality",
+      "questions": [
+        {
+          "key": "tasks",
+          "label": "Which of these can you do without supervision?",
+          "sheet": "Tasks done without supervision",
+          "type": "checkbox",
+          "hint": "Tick all that apply",
+          "options": [
+            "Measuring and marking out fabric",
+            "Cutting fabric",
+            "Machine sewing",
+            "Stapling and fitting covers to frames",
+            "Fitting springs or webbing",
+            "Fitting foam and padding",
+            "Assembling frames",
+            "Final quality inspection",
+            "None of these yet"
+          ]
+        },
+        {
+          "key": "tools",
+          "label": "Which tools do you use confidently and safely?",
+          "sheet": "Tools used confidently",
+          "type": "checkbox",
+          "hint": "Tick all that apply",
+          "options": [
+            "Staple gun",
+            "Industrial sewing machine",
+            "Fabric shears or cutting tools",
+            "Power drill or driver",
+            "Upholstery hand tools",
+            "None of these yet"
+          ]
+        },
+        {
+          "key": "movingParts",
+          "label": "Have you worked on furniture with motors or moving parts?",
+          "sheet": "Furniture with motors or moving parts",
+          "type": "radio",
+          "options": [
+            "Yes, regularly",
+            "Yes, a little",
+            "No"
+          ]
+        },
+        {
+          "key": "drawings",
+          "label": "Can you work from drawings or written specifications?",
+          "sheet": "Works from drawings or specifications",
+          "type": "radio",
+          "options": [
+            "Yes, confidently",
+            "Yes, with some support",
+            "No"
+          ]
+        },
+        {
+          "key": "quality",
+          "label": "How do you check the quality of your work, and what do you do when a piece is not right?",
+          "sheet": "How they check quality and fix faults",
+          "type": "textarea"
+        }
+      ]
+    },
+    {
+      "legend": "Pace, targets and overtime",
+      "questions": [
+        {
+          "key": "targets",
+          "label": "Have you worked to daily production targets?",
+          "sheet": "Worked to daily targets",
+          "type": "radio",
+          "options": [
+            "Yes, for over a year",
+            "Yes, under a year",
+            "No"
+          ]
+        },
+        {
+          "key": "output",
+          "label": "What would you typically complete in a day, and what was your target?",
+          "sheet": "Typical daily output and target",
+          "type": "textarea",
+          "hint": "For example: 8 headboards a day against a target of 7. If you have not worked to targets, tell us what you would complete in a normal day"
+        },
+        {
+          "key": "pressure",
+          "label": "Tell us about a time you had to hit a deadline when something went wrong.",
+          "sheet": "Example of hitting a deadline under pressure",
+          "type": "textarea",
+          "hint": "What happened, what you did and how it turned out"
+        },
+        {
+          "key": "overtime",
+          "label": "Orders have to be ready for booked deliveries, so overtime is sometimes needed at the last minute. Would you be happy to work it?",
+          "sheet": "Happy to work overtime",
+          "type": "radio",
+          "options": [
+            "Yes, including at short notice",
+            "Yes, with notice",
+            "Occasionally",
+            "No"
+          ]
+        },
+        {
+          "key": "overtimeNotice",
+          "label": "How much notice would you need to stay late?",
+          "sheet": "Notice needed to stay late",
+          "type": "select",
+          "options": [
+            "None, I can stay on the day",
+            "A few hours",
+            "The day before",
+            "Several days",
+            "I could not stay late"
+          ]
+        },
+        {
+          "key": "physical",
+          "label": "The job involves heavy lifting and standing for long periods. Are you comfortable with this?",
+          "sheet": "Comfortable with lifting and standing",
+          "type": "radio",
+          "options": [
+            "Yes",
+            "Yes, with adjustments",
+            "No",
+            "I would like to discuss this"
+          ]
+        }
+      ]
+    }
+  ]
+}
