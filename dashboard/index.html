@@ -3500,6 +3500,7 @@ function buildStageButtons(c){
     const r = subRecFor(c.name, currentRole);
     const label = !r ? 'Start the submission draft' : (r.status === 'email_built' ? 'Confirm the email was sent' : (r.status === 'approved' ? 'Build the client email' : 'Review the submission draft'));
     html += `<button class="primary" onclick="subOpenFromCard()">${label}</button>`;
+    html += `<button onclick="subBulkFromCard()">Bulk submission for this role</button>`;
     html += `<button onclick="subSkipToSubmitted()">Mark as Submitted (skip automation)</button>`;
   } else if(nextKey && stageLockedForLead(currentCompany, nextKey)){
     html += `<button class="primary" disabled title="Unlocks once ${esc(currentCompany)} has signed both agreements and moved to Clients">${esc(stageObj.label)} unlocks once ${esc(currentCompany)} is onboarded</button>`;
@@ -11035,10 +11036,124 @@ function subApprovedForRole(company, role){
 function subUpdateSendButton(){
   const btn = document.getElementById('subSendBtn');
   if(!btn) return;
-  if(boardScope.all || !currentRole || !currentCompany || !DATA[currentCompany]){ btn.style.display = 'none'; return; }
-  const n = subApprovedForRole(currentCompany, currentRole).length;
-  btn.style.display = n ? 'inline-block' : 'none';
-  btn.textContent = 'Send submissions (' + n + ')';
+  let label = 'Bulk submission';
+  if(boardScope.all || !currentRole || !currentCompany || !DATA[currentCompany]){
+    const t = subRolesWithReady().reduce((a, x) => a + x.n.total, 0);
+    if(t) label += ' (' + t + ' in Ready to Submit)';
+  }else{
+    const txt = subCountText(subCountsForRole(currentCompany, currentRole));
+    if(txt) label += ' (' + txt + ')';
+  }
+  btn.style.display = 'inline-block';
+  btn.textContent = label;
+}
+
+/* ---------- build 82.3: bulk submission (one email, one role, several candidates) ---------- */
+
+function subReadyForRole(company, role){
+  const list = (DATA[company] || {})[role];
+  return Array.isArray(list) ? list.filter(c => c.stage === 'ready_to_submit') : [];
+}
+function subStatusOf(c, role){ const r = subRecFor(c.name, role); return r ? r.status : 'none'; }
+function subIsApproved(c, role){ const s = subStatusOf(c, role); return s === 'approved' || s === 'email_built'; }
+function subCountsForRole(company, role){
+  const n = {total: 0, ready: 0, review: 0, none: 0};
+  subReadyForRole(company, role).forEach(c => {
+    n.total++;
+    const s = subStatusOf(c, role);
+    if(s === 'approved' || s === 'email_built') n.ready++; else if(s === 'draft') n.review++; else n.none++;
+  });
+  return n;
+}
+function subCountText(n){
+  const parts = [];
+  if(n.ready) parts.push(n.ready + ' ready');
+  if(n.review) parts.push(n.review + ' to review');
+  if(n.none) parts.push(n.none + ' no draft');
+  return parts.join(', ');
+}
+function subRolesWithReady(){
+  const out = [];
+  Object.keys(DATA || {}).forEach(co => Object.keys(DATA[co] || {}).forEach(role => {
+    const n = subCountsForRole(co, role);
+    if(n.total) out.push({company: co, role, n});
+  }));
+  return out.sort((a, b) => (a.company + a.role).localeCompare(b.company + b.role));
+}
+
+function subBulkStart(company, role, preselect){
+  document.getElementById('subOverlay').classList.add('visible');
+  if(!company || !role){ SUB.rolesList = subRolesWithReady(); SUB.view = 'rolepick'; subRender(); return; }
+  subBulkPick(company, role, preselect);
+}
+function subBulkPick(company, role, preselect){
+  const key = company + '||' + role;
+  if(preselect){ SUB.pickSel = {}; preselect.forEach(id => { SUB.pickSel[id] = true; }); }
+  else if(SUB.pickKey !== key || !SUB.pickSel){
+    SUB.pickSel = {};
+    subReadyForRole(company, role).forEach(c => { if(subIsApproved(c, role)) SUB.pickSel[c.id] = true; });
+  }
+  SUB.pickKey = key;
+  SUB.bulk = {company, role};
+  SUB.returnToPick = false;
+  SUB.view = 'pick';
+  subRender();
+}
+function subRolePickGo(i){ const x = (SUB.rolesList || [])[i]; if(x) subBulkPick(x.company, x.role, null); }
+
+function subRolePickHtml(){
+  const roles = SUB.rolesList || [];
+  let h = '<h2>Bulk submission</h2><div class="role-sub">Choose the role. One email goes to one client contact, for one role.</div><div class="sub-block">';
+  if(!roles.length) h += '<div class="sub-hint">Nobody is in Ready to Submit yet. Move candidates to Ready to Submit on a role board first.</div>';
+  roles.forEach((x, i) => {
+    h += '<div class="sub-check" style="align-items:center;cursor:default;"><span style="flex:1"><strong>' + esc(x.role) + '</strong> <span class="sub-hint">' +
+      esc(x.company) + ' &middot; ' + esc(subCountText(x.n)) + '</span></span><button class="sub-btn small" onclick="subRolePickGo(' + i + ')">Choose</button></div>';
+  });
+  return h + '</div><div class="sub-actions"><button class="sub-btn" onclick="subClose()">Close</button></div>';
+}
+
+function subPickHtml(){
+  const {company, role} = SUB.bulk;
+  const list = subReadyForRole(company, role);
+  const n = list.filter(c => SUB.pickSel[c.id] && subIsApproved(c, role)).length;
+  let h = '<h2>Bulk submission</h2><div class="role-sub">' + esc(role) + ' &middot; ' + esc(company) + '</div>';
+  h += '<div class="sub-block"><div class="sub-block-h">Candidates in Ready to Submit <span class="sub-hint">Tick everyone to send together in one email. A draft must be approved before it can be ticked.</span></div>';
+  if(!list.length) h += '<div class="sub-hint">Nobody for this role is in Ready to Submit. Move candidates there on the board first.</div>';
+  list.forEach(c => {
+    const s = subStatusOf(c, role), ok = s === 'approved' || s === 'email_built', id = esc(c.id);
+    let note, btn = '';
+    if(s === 'email_built') note = 'Approved - email built earlier, not confirmed';
+    else if(ok) note = 'Approved';
+    else if(s === 'draft'){ note = 'Draft awaiting review' + (SUB.pickSel[c.id] ? ' - ticked once approved' : ''); btn = '<button class="sub-btn small" onclick="subPickOpen(\'' + id + '\')">Review</button>'; }
+    else { note = 'No draft yet' + (SUB.pickSel[c.id] ? ' - ticked once approved' : ''); btn = '<button class="sub-btn small" onclick="subPickOpen(\'' + id + '\')">Generate</button>'; }
+    h += '<div class="sub-check" style="align-items:center;cursor:default;"><input type="checkbox" ' + (ok ? '' : 'disabled ') + (ok && SUB.pickSel[c.id] ? 'checked ' : '') +
+      'onchange="subPickTick(\'' + id + '\', this.checked)"><span style="flex:1"><strong>' + esc(subRef(c.name)) + '</strong> <span class="sub-hint">' + note + '</span></span>' + btn + '</div>';
+  });
+  h += '</div><div class="sub-actions sticky"><button class="sub-btn gold" ' + (n ? '' : 'disabled ') + 'onclick="subPickContinue()">Continue to the email (' + n + ')</button>' +
+    '<button class="sub-btn" onclick="subClose()">Close</button></div>' +
+    '<div class="sub-hint">Next you choose the client contact and check the email. It goes as one email with each candidate\'s submission and anonymised CV attached, and nothing sends until you review it.</div>';
+  return h;
+}
+function subPickTick(id, on){ SUB.pickSel[id] = !!on; subRender(); }
+function subPickOpen(id){
+  const {company, role} = SUB.bulk;
+  SUB.pickSel[id] = true;
+  SUB.returnToPick = true;
+  subOpen(company, role, id);
+}
+async function subBackToPick(){
+  if(SUB.view === 'review' && SUB.sub){
+    try{ subCollect(); await subPersist(); }catch(e){ showToast('Could not save the draft: ' + e.message); return; }
+  }
+  if(SUB.view === 'email'){ subCollectEmail(); SUB.keepContact = {name: SUB.contactName, to: SUB.to}; Object.keys(SUB.sel).forEach(k => { SUB.pickSel[k] = !!SUB.sel[k]; }); }
+  subBulkPick(SUB.bulk ? SUB.bulk.company : SUB.ctx.company, SUB.bulk ? SUB.bulk.role : SUB.ctx.role, null);
+}
+async function subPickContinue(){
+  const {company, role} = SUB.bulk;
+  const chosen = subReadyForRole(company, role).filter(c => SUB.pickSel[c.id] && subIsApproved(c, role));
+  if(!chosen.length){ showToast('Tick at least one approved candidate'); return; }
+  SUB.ctx = {company, role, id: chosen[0].id, name: chosen[0].name};
+  await subOpenEmail(chosen.map(c => c.id));
 }
 
 function subRenderPendingBar(){
@@ -11071,11 +11186,21 @@ function subOpenFromCard(){
 }
 
 function subOpenSendForCurrentRole(){
-  const list = subApprovedForRole(currentCompany, currentRole);
-  if(!list.length){ showToast('No approved submissions for this role yet'); return; }
-  SUB.ctx = {company: currentCompany, role: currentRole, id: list[0].c.id, name: list[0].c.name};
+  SUB.pickKey = '';
+  if(boardScope.all || !currentRole || !currentCompany || !DATA[currentCompany]) subBulkStart('', '', null);
+  else subBulkStart(currentCompany, currentRole, null);
+}
+
+function subBulkFromCard(){
+  const c = findCandidate(openCandidateId);
+  if(!c) return;
+  const company = currentCompany, role = currentRole;
+  closeModal('candModalOverlay');
+  SUB.pickKey = '';
+  subBulkPick(company, role, null);
+  SUB.pickSel[c.id] = true;
   document.getElementById('subOverlay').classList.add('visible');
-  subOpenEmail(null);
+  subRender();
 }
 
 async function subOpen(company, role, id){
@@ -11102,6 +11227,7 @@ async function subOpen(company, role, id){
 
 function subClose(){
   document.getElementById('subOverlay').classList.remove('visible');
+  SUB.returnToPick = false;
   SUB.busy = false;
   renderBoard();
   subRenderPendingBar();
@@ -11496,6 +11622,7 @@ async function subApprove(){
     const c = subCandidate(SUB.ctx);
     logActivity('submission_approved', {candidate: c ? c.name : SUB.ctx.name, role: SUB.ctx.role, company: SUB.ctx.company});
     showToast('Submission approved');
+    if(SUB.returnToPick && SUB.bulk){ SUB.pickSel[SUB.ctx.id] = true; subBulkPick(SUB.bulk.company, SUB.bulk.role, null); return; }
     subOpenEmail([SUB.ctx.id]);
   }catch(e){ showToast('Could not approve: ' + e.message); }
 }
@@ -11521,12 +11648,15 @@ async function subOpenEmail(preselect){
   try{ await Promise.all(elig.map(x => subFullDraft(x.rec))); }
   catch(e){ showToast('Could not load the drafts: ' + e.message); subClose(); return; }
   SUB.sel = {};
-  elig.forEach(x => { SUB.sel[x.c.id] = true; });
+  elig.forEach(x => { SUB.sel[x.c.id] = !preselect || preselect.includes(x.c.id); });
+  SUB.bulk = {company: ctx.company, role: ctx.role};
+  if(SUB.pickKey !== ctx.company + '||' + ctx.role){ SUB.pickKey = ctx.company + '||' + ctx.role; SUB.pickSel = Object.assign({}, SUB.sel); }
   // default contact: the one chosen when the candidate was assigned to the client
   const first = elig.find(x => !preselect || preselect.includes(x.c.id)) || elig[0];
   const contact = resolveClientContact(ctx.company, ctx.role, first.c);
   SUB.contactName = contact ? contact.name : '';
   SUB.to = contact ? (contact.email || '') : '';
+  if(SUB.keepContact){ SUB.contactName = SUB.keepContact.name; SUB.to = SUB.keepContact.to; SUB.keepContact = null; }
   SUB.emailEdited = false;
   await subComposeEmail(true);
   SUB.view = 'email';
@@ -11583,7 +11713,7 @@ function subEmailHtml(){
   const waiting = ((DATA[ctx.company] || {})[ctx.role] || []).filter(c => c.stage === 'ready_to_submit' && !all.some(x => x.c.id === c.id));
   let h = '<h2>Email to the client</h2><div class="role-sub">' + esc(ctx.role) + ' &middot; ' + esc(ctx.company) + '</div>';
 
-  h += '<div class="sub-block"><div class="sub-block-h">Candidates in this email <span class="sub-hint">Tick the ones to send together.</span></div>';
+  h += '<div class="sub-block"><div class="sub-block-h">Candidates in this email <span class="sub-hint">Tick the ones to send together. <a href="#" onclick="subBackToPick();return false;">Add others and send together</a></span></div>';
   all.forEach(x => {
     const full = SUB.full[x.rec.id];
     const hasCv = full && full._cv;
@@ -11593,7 +11723,7 @@ function subEmailHtml(){
   });
   if(waiting.length){
     h += '<div class="sub-hint" style="margin-top:8px;">Not ready yet: ' + waiting.map(c => esc(subRef(c.name)) + ' (' + (subRecFor(c.name, ctx.role) ? 'awaiting review' : 'no draft') + ')').join(', ') +
-      '. Open their card, approve the draft, then come back to add them.</div>';
+      '. <a href="#" onclick="subBackToPick();return false;">Review or generate them in the bulk list</a>, then they can go in this email too.</div>';
   }
   h += '</div>';
 
@@ -11803,6 +11933,12 @@ function subRender(){
   else if(SUB.view === 'review') subBody(subReviewHtml());
   else if(SUB.view === 'email') subBody(subEmailHtml());
   else if(SUB.view === 'confirm') subBody(subConfirmHtml());
+  else if(SUB.view === 'pick') subBody(subPickHtml());
+  else if(SUB.view === 'rolepick') subBody(subRolePickHtml());
+  if(SUB.returnToPick && (SUB.view === 'prepare' || SUB.view === 'review')){
+    const b = document.getElementById('subBody');
+    if(b) b.insertAdjacentHTML('afterbegin', '<div style="margin-bottom:10px;"><a href="#" onclick="subBackToPick();return false;">&lsaquo; Back to the bulk submission list</a></div>');
+  }
 }
 
 /* ---------- hooks into the existing dashboard ---------- */
@@ -13838,11 +13974,24 @@ function bulkBarRender(){
   bar.className = 'show';
   bar.innerHTML = '<span class="bc">' + n + ' selected</span>' +
     '<button class="gold" onclick="bulkMoveOpen()">Move</button>' +
+    '<button class="gold" onclick="bulkSubmitOpen()">Send as one submission</button>' +
     '<button class="red" onclick="bulkRejectOpen()">Reject</button>' +
     '<button onclick="bulkAssignOpen()">Assign company</button>' +
     '<button onclick="bulkTest()">Mark test</button>' +
     '<button onclick="bulkAll()">All in view</button>' +
     '<button onclick="BULK.sel={};bulkMarks();bulkBarRender()">Clear</button>';
+}
+function bulkSubmitOpen(){
+  const items = bulkItems();
+  if(!items.length) return;
+  const co = items[0].co, role = items[0].role;
+  if(items.some(x => x.co !== co || x.role !== role)){ showToast('Pick candidates from one role only. A bulk submission goes to one role.'); return; }
+  const ready = items.filter(x => x.c.stage === 'ready_to_submit');
+  if(!ready.length){ showToast('None of these are in Ready to Submit'); return; }
+  if(ready.length < items.length) showToast((items.length - ready.length) + ' not in Ready to Submit left out');
+  bulkFinish();
+  SUB.pickKey = '';
+  subBulkStart(co, role, ready.map(x => x.c.id));
 }
 function bulkAll(){ document.querySelectorAll('#board .card').forEach(function(c){ BULK.sel[c.dataset.bk] = 1; }); bulkMarks(); bulkBarRender(); }
 
@@ -18508,7 +18657,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '10 Dec 2026 - build 82.2 (Client Gifts draws each card from its message as you type, ready to save and download for print; earlier: build 82 (Marketing has a Client Gifts tab: who gets what, card messages, Mark sent, Log call, clients not on the list yet, paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: type, margin bands, charge line by line, week counter, Joining client payroll, guarantee check, Assignment Confirmation, alerts under Needs attention, Trial and Cover in KPI Reporting; earlier: build 80 (site editor: Linked contact and Entrance photo with caption, shown on the client card; interviews and packs use the site linked to the interviewer or the role contact; earlier: build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))))))))))))))))))';
+var PAGE_BUILD = '11 Dec 2026 - build 82.3 (Bulk submission button on every role board: pick everyone in Ready to Submit, review or generate drafts in the same list, then one email to one contact with all their documents; Send as one submission in Select mode and Bulk submission for this role on the candidate card; earlier: build 82.2 (Client Gifts draws each card from its message as you type, ready to save and download for print; earlier: build 82 (Marketing has a Client Gifts tab: who gets what, card messages, Mark sent, Log call, clients not on the list yet, paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: type, margin bands, charge line by line, week counter, Joining client payroll, guarantee check, Assignment Confirmation, alerts under Needs attention, Trial and Cover in KPI Reporting; earlier: build 80 (site editor: Linked contact and Entrance photo with caption, shown on the client card; interviews and packs use the site linked to the interviewer or the role contact; earlier: build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))))))))))))))))))))';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
