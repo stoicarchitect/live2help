@@ -1,0 +1,526 @@
+{
+ "issue": 3,
+ "sendDate": "2026-12-15",
+ "briefs": [
+  {
+   "sector": "Engineering and Technical",
+   "subject": "The Gap Brief: When did you last check what your engineers could earn elsewhere?",
+   "problemIds": [
+    "gp-eng-3"
+   ],
+   "content": {
+    "preheader": "The median UK pay award is 3.2%.",
+    "headline": "A better offer is out there.",
+    "headlineGold": "Would you know in time?",
+    "intro": "the engineer you trained is exactly the person a competitor wants. Here is what the latest pay picture means for keeping them.",
+    "numberValue": "3.2%",
+    "numberText": "was the **median basic pay award** across the UK economy in the three months to October 2026, according to Brightmine.",
+    "stateTitle": "1 Where things stand: pay is being compared, whether you review it or not",
+    "statePoints": [
+     "The median basic pay award was **3.2%** in the three months to October 2026.",
+     "It is an **all-sector figure** from a sample of pay deals, so engineering market rates for scarce skills can move differently.",
+     "A band set a year or two ago can drift **behind the market** without anyone deciding it should."
+    ],
+    "futureTitle": "2 What the best employers do: review pay and progression before someone resigns",
+    "futurePoints": [
+     "They **benchmark engineering pay** at least yearly, role by role rather than with one blanket figure.",
+     "They **show each engineer the next step**, with the skills and pay that go with it.",
+     "They **talk to the people most likely to be approached** before another employer does."
+    ],
+    "gapText": "3 Mind the gap: losing a trained engineer costs you the training, the knowledge and the months spent replacing them. A counter offer on resignation day is usually too late to fix the reason they looked.",
+    "maths": "A **£55,000** engineering role left empty for **12 weeks** is ==£12,692== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "When did you last benchmark engineering pay?",
+     "Who have you lost to a competitor in the last year?",
+     "What path do engineers see ahead of them here?"
+    ],
+    "checkAsk": "",
+    "myth": "If engineers were unhappy with pay they would tell us",
+    "reality": "Some will only tell you once they already have another offer in hand.",
+    "roleType": "engineers",
+    "sources": "Brightmine, pay trends November 2026 report, published 18 November 2026 (all sectors, three months to end of October 2026; not engineering-specific). Quick maths is salary only (£55,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Manufacturing and Industrial",
+   "subject": "The Gap Brief: What does a new starter's first week really look like?",
+   "problemIds": [
+    "gp-mfg-3"
+   ],
+   "content": {
+    "preheader": "Early leavers often decide before they are up to speed.",
+    "headline": "You filled the line.",
+    "headlineGold": "Will they still be there next month?",
+    "intro": "a starter who leaves in week three puts you back where you began, with the training time already spent. The first days decide a lot.",
+    "numberValue": "9%",
+    "numberText": "of UK workers surveyed said they had **no formal onboarding** when starting a role, according to HBHR research reported in October 2026.",
+    "stateTitle": "1 Where things stand: the job is often a surprise on day one",
+    "statePoints": [
+     "In a survey of 1,000 UK workers, **9% had no formal onboarding** and 12% had little or no formal training.",
+     "The survey covers **all sectors**, not manufacturing alone, but a busy shop floor leaves little room to learn by guesswork.",
+     "Candidates who have not seen the **site, pace or shift** are accepting a job they have only imagined."
+    ],
+    "futureTitle": "2 What the best employers do: show the job before the offer, then own the first week",
+    "futurePoints": [
+     "They **walk candidates round the site** before they accept, at shift time if they can.",
+     "They **give every starter a named buddy** and a written plan for week one.",
+     "They **check in at day one, week one and month one**, and act on what they hear."
+    ],
+    "gapText": "3 Mind the gap: every early leaver means recruiting and training again for the same seat. The team covering it notices, and so does output.",
+    "maths": "A **£27,000** production role left empty for **6 weeks** is ==£3,115== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "What share of starters leave within 90 days?",
+     "Do candidates visit site before accepting?",
+     "What does a first week look like?"
+    ],
+    "checkAsk": "",
+    "myth": "If they leave in the first few weeks, they were never right",
+    "reality": "Some were right for the job and were never shown it properly.",
+    "roleType": "production operatives",
+    "sources": "HBHR survey of 1,000 UK workers, as reported by People Management, 13 October 2026 (all sectors; vendor research; fieldwork dates not stated). Quick maths is salary only (£27,000 divided by 52, multiplied by 6 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Procurement and Supply Chain",
+   "subject": "The Gap Brief: Your buyers know what other teams get paid",
+   "problemIds": [
+    "gp-proc-3"
+   ],
+   "content": {
+    "preheader": "46% say a disappointing pay rise or bonus could move them.",
+    "headline": "Buyers save you money.",
+    "headlineGold": "Does their pay reflect it?",
+    "intro": "if procurement is only seen as a cost, its pay tends to follow. Your best buyers can take their skills elsewhere.",
+    "numberValue": "46%",
+    "numberText": "of UK professionals say they **would consider changing jobs** if their pay rise or bonus falls short of expectations (Robert Walters Salary Survey 2027).",
+    "stateTitle": "1 Where things stand: value that is not reported is rarely rewarded",
+    "statePoints": [
+     "**46% of professionals** would consider a move if pay or bonus disappoints. The figure covers all professions, not buyers alone.",
+     "Savings and risk avoided often stay **inside the procurement team**, so the board does not connect them to the salary budget.",
+     "Buyers can move to **competitors or other commercial functions** where their negotiating skill is valued."
+    ],
+    "futureTitle": "2 What the best employers do: put procurement's value in front of the board",
+    "futurePoints": [
+     "They **report savings, cost avoidance and supply risk** in the same language as sales and finance.",
+     "They **compare buyer pay** with other commercial roles, not only with last year.",
+     "They **set out a route to senior roles**, so progression does not require leaving."
+    ],
+    "gapText": "3 Mind the gap: a buyer who leaves takes supplier relationships and price history with them. The next negotiation starts from further back.",
+    "maths": "A **£45,000** buying role left empty for **12 weeks** is ==£10,385== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "How do you report procurement savings?",
+     "How does buyer pay compare with sales or finance?",
+     "Who has left the team in the last year?"
+    ],
+    "checkAsk": "",
+    "myth": "Buyers stay because procurement jobs are steady",
+    "reality": "Steadiness rarely wins against a better title and better pay.",
+    "roleType": "buyers",
+    "sources": "Robert Walters, UK Salary Survey 2027 (UK professionals across all disciplines, not procurement-specific). Quick maths is salary only (£45,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Sales and Business Development",
+   "subject": "The Gap Brief: What is your new seller's plan for the first 90 days?",
+   "problemIds": [
+    "gp-sales-3"
+   ],
+   "content": {
+    "preheader": "Hiring the seller is half the job.",
+    "headline": "You hired a strong seller.",
+    "headlineGold": "Where is the ramp plan?",
+    "intro": "a good hire can still spend months producing very little if nobody has set out what good looks like, and who will coach them there.",
+    "numberValue": "56%",
+    "numberText": "of sales reps are **coached rarely or never**, according to MySalesCoach's State of Sales Coaching research (UK, US, Europe and APAC; no UK-only figure).",
+    "stateTitle": "1 Where things stand: talent is left to work it out alone",
+    "statePoints": [
+     "**56% of reps** are coached rarely or never, and only 22% weekly or more.",
+     "Coaching also **falls away after the first six months**, just as targets start to bite.",
+     "Without early milestones, a slow start and a wrong hire **look the same** until it is late."
+    ],
+    "futureTitle": "2 What the best employers do: plan the first 90 days before the offer goes out",
+    "futurePoints": [
+     "They **set targets for activity, pipeline and revenue** at 30, 60 and 90 days.",
+     "They **name a coach** and protect a weekly slot for them.",
+     "They **share the plan at interview**, which helps the strongest candidates say yes."
+    ],
+    "gapText": "3 Mind the gap: months of low output and unclear performance cost you pipeline you cannot win back. A capable seller left without direction may leave before they deliver.",
+    "maths": "A **£55,000** sales role left empty for **12 weeks** is ==£12,692== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "What is the plan for a new seller's first 90 days?",
+     "How many reached quota in their first six months?",
+     "Who coaches them?"
+    ],
+    "checkAsk": "",
+    "myth": "Experienced sellers don't need onboarding",
+    "reality": "They know how to sell, but not yet your product, your buyers or your process.",
+    "roleType": "salespeople",
+    "sources": "MySalesCoach, State of Sales Coaching research, page updated December 2026 (vendor research; UK, US, Europe and APAC, no UK-specific figure). Quick maths is salary only (£55,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Accountancy and Finance",
+   "subject": "The Gap Brief: How many days does your month end really take?",
+   "problemIds": [
+    "gp-fin-3"
+   ],
+   "content": {
+    "preheader": "Just 3% use a dedicated reconciliation tool.",
+    "headline": "Month end is done.",
+    "headlineGold": "But how late are the numbers?",
+    "intro": "when the close runs on spreadsheets and rekeying, decisions wait for it. So does your finance team's evening.",
+    "numberValue": "3%",
+    "numberText": "of the large UK private companies surveyed use a **dedicated account reconciliation solution**, according to Sixthfin research published in October 2026.",
+    "stateTitle": "1 Where things stand: manual work is still holding up the close",
+    "statePoints": [
+     "Only **3%** of the companies surveyed use a dedicated solution for account reconciliation.",
+     "**96%** say close deadlines cause stress for their teams, and most close within **3 to 8 days**.",
+     "The survey covered firms with **250 or more employees**; smaller teams often carry the same work with fewer hands."
+    ],
+    "futureTitle": "2 What the best employers do: fix the process and resource the peak",
+    "futurePoints": [
+     "They **map every manual step** in the close and automate the repetitive ones first.",
+     "They **give managers a date** for their numbers and hold to it.",
+     "They **add capability before the peak**, permanent or interim, so improvement work has time to happen."
+    ],
+    "gapText": "3 Mind the gap: late numbers mean slow decisions, and a stretched team has no time to fix the process that stretches it. The close stays slow until someone has room to change it.",
+    "maths": "A **£45,000** management accountant role left empty for **10 weeks** is ==£8,654== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "How many working days does your month end take?",
+     "Which steps are still manual?",
+     "When do managers see their numbers?"
+    ],
+    "checkAsk": "",
+    "myth": "Better software will fix month end on its own",
+    "reality": "Someone still has to redesign the steps and run them.",
+    "roleType": "finance professionals",
+    "sources": "Sixthfin Report on Accounting Transformation, published 5 October 2026 via GlobeNewswire (Odoxa survey of 303 CFOs at UK private companies with 250 or more employees, 11 to 23 March 2026; vendor-commissioned). Quick maths is salary only (£45,000 divided by 52, multiplied by 10 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "IT and Technology",
+   "subject": "The Gap Brief: Who owns cyber security in your business today?",
+   "problemIds": [
+    "gp-it-3"
+   ],
+   "content": {
+    "preheader": "57% of businesses have a basic technical skills gap.",
+    "headline": "Security is everyone's job.",
+    "headlineGold": "Who actually does it?",
+    "intro": "when security is an add-on to someone's day job, the basics slip. The latest government research shows how common that is.",
+    "numberValue": "57%",
+    "numberText": "of UK businesses had a **basic technical cyber security skills gap**, up from 49% the year before (government research, September 2026).",
+    "stateTitle": "1 Where things stand: the basics are a skills problem",
+    "statePoints": [
+     "**57% of businesses** had a basic technical skills gap, an increase from 49%.",
+     "The survey was run between **August and October 2025**, so it is the latest official picture rather than a live one.",
+     "Where security sits with a **busy generalist**, testing and patching compete with everything else."
+    ],
+    "futureTitle": "2 What the best employers do: give security a named owner with time to do the job",
+    "futurePoints": [
+     "They **name one accountable person** and report security to leadership.",
+     "They **test regularly** and track what gets fixed.",
+     "They **train existing IT people** and bring in specialist skills where the gap is real."
+    ],
+    "gapText": "3 Mind the gap: an unfilled security need leaves you exposed to attack and failed audits. The cost of finding out the hard way is far harder to plan for than a hire.",
+    "maths": "A **£55,000** cyber security role left empty for **12 weeks** is ==£12,692== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "Who owns security today?",
+     "When was your last test?",
+     "What would a breach cost you?"
+    ],
+    "checkAsk": "",
+    "myth": "We are too small to need a security specialist",
+    "reality": "Size does not remove the risk, although the right answer may be part time or shared.",
+    "roleType": "IT and security specialists",
+    "sources": "Department for Science, Innovation and Technology, Cyber security skills in the UK labour market 2026, GOV.UK, published 29 September 2026 (fieldwork August to October 2025). Quick maths is salary only (£55,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Construction and Infrastructure",
+   "subject": "The Gap Brief: Is your site manager package keeping up with the travel?",
+   "problemIds": [
+    "gp-con-3"
+   ],
+   "content": {
+    "preheader": "Time away from home is part of the package too.",
+    "headline": "Your site manager is good.",
+    "headlineGold": "Who else knows it?",
+    "intro": "site managers weigh travel, time away and bonus alongside salary. A competitor only needs to get one of those right.",
+    "numberValue": "Travel",
+    "numberText": "and time away are often what a site manager is really comparing when another offer arrives.",
+    "stateTitle": "1 Where things stand: salary is only part of the offer",
+    "statePoints": [
+     "A long commute or weeks away can **outweigh a fair salary**, especially when a closer job comes up.",
+     "**Project bonuses** that are vague or paid late carry little weight in a decision to stay.",
+     "Clients often know the site manager best, so a departure is **felt on site and in the relationship**."
+    ],
+    "futureTitle": "2 What the best employers do: build the package around how the job is lived",
+    "futurePoints": [
+     "They **set out travel time, lodging and allowances** clearly before each project starts.",
+     "They **agree bonus terms in writing**, tied to things the manager can influence.",
+     "They **discuss the next project early**, including where it is and what it pays."
+    ],
+    "gapText": "3 Mind the gap: losing a site manager mid-programme can delay the work and unsettle the client. Replacing them takes time you may not have in the schedule.",
+    "maths": "A **£52,000** site manager role left empty for **10 weeks** is ==£10,000== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "Who have you lost in the last year and why?",
+     "How do you handle travel time?",
+     "What is your retention plan for key managers?"
+    ],
+    "checkAsk": "",
+    "myth": "A higher day rate is what keeps a site manager",
+    "reality": "Pay matters, but so do the miles, the nights away and what comes next.",
+    "roleType": "site managers",
+    "sources": "No current UK figure for site manager retention could be verified, so this brief uses a qualitative, number-free angle. Quick maths is salary only (£52,000 divided by 52, multiplied by 10 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Health and Social Care",
+   "subject": "The Gap Brief: Is your rota pushing good carers to leave?",
+   "problemIds": [
+    "gp-health-3"
+   ],
+   "content": {
+    "preheader": "26.9% turnover among care workers and support workers.",
+    "headline": "You keep recruiting.",
+    "headlineGold": "Why do carers keep leaving?",
+    "intro": "short staffing means long shifts, and long shifts mean more leavers. The latest sector data shows the loop can be slowed.",
+    "numberValue": "26.9%",
+    "numberText": "was the **turnover rate for care workers and support workers** in England in 2025/26, around 221,000 leavers, according to Skills for Care.",
+    "stateTitle": "1 Where things stand: turnover feeds the rota pressure that causes it",
+    "statePoints": [
+     "Turnover among care workers and support workers was **26.9%** in 2025/26.",
+     "Among **workers under 25** it was 35.5%, the highest of any age group.",
+     "Each gap is covered by extra shifts, and **continuity of care** suffers."
+    ],
+    "futureTitle": "2 What the best employers do: improve several things together",
+    "futurePoints": [
+     "Where employers combine **competitive pay, guaranteed hours, training, qualifications and full-time work**, care worker turnover falls from 34.3% to 15.3%.",
+     "They **publish rotas early** and protect rest between shifts.",
+     "They **ask leavers why**, then change what they can."
+    ],
+    "gapText": "3 Mind the gap: while recruitment only replaces leavers, the team never gets ahead. The people who stay carry the gap until some of them go too.",
+    "maths": "A **£26,000** care role left empty for **8 weeks** is ==£4,000== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "What is your staff turnover?",
+     "How often do people work extra shifts?",
+     "What do exit interviews say?"
+    ],
+    "checkAsk": "",
+    "myth": "High turnover is just part of care",
+    "reality": "Skills for Care's data shows some employers have far lower turnover than others.",
+    "roleType": "care staff",
+    "sources": "Skills for Care, The state of the adult social care sector and workforce in England 2026, October 2026 (England; data mainly 2025/26); combined-factor and under-25 figures as reported by THIIS, 26 October 2026. Quick maths is salary only (£26,000 divided by 52, multiplied by 8 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "AI and Emerging Technologies",
+   "subject": "The Gap Brief: Was your AI salary set for the role you actually need?",
+   "problemIds": [
+    "gp-ai-3"
+   ],
+   "content": {
+    "preheader": "46% of tech hiring managers go above their planned range.",
+    "headline": "The budget is signed off.",
+    "headlineGold": "Will the candidate accept it?",
+    "intro": "a salary taken from an old job grade may not match what AI skills now command. It is better to find out before the offer.",
+    "numberValue": "46%",
+    "numberText": "of UK IT and technology hiring managers **offer salaries above their planned ranges** to secure top talent, according to Robert Half.",
+    "stateTitle": "1 Where things stand: planned ranges are being tested",
+    "statePoints": [
+     "**46%** of IT and technology hiring managers go above their planned salary range to secure top talent.",
+     "**38%** pay more specifically for generative AI skills.",
+     "A budget set on a **traditional job grade** can lead to refused offers and a reopened role."
+    ],
+    "futureTitle": "2 What the best employers do: price the skills before opening the role",
+    "futurePoints": [
+     "They **test the salary against the current market** for the work the person will do.",
+     "They **agree the flexibility in advance**, so a strong candidate is not lost while approval is sought.",
+     "They **separate must-have skills** from those they can teach."
+    ],
+    "gapText": "3 Mind the gap: a refused offer sends you back to the start, with the project still waiting. Each round also teaches the market that your range is low.",
+    "maths": "A **£65,000** AI role left empty for **12 weeks** is ==£15,000== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "How was the salary for this role set?",
+     "How many offers have you lost over pay?",
+     "Is there flexibility for the right person?"
+    ],
+    "checkAsk": "",
+    "myth": "Our pay grades already cover AI roles",
+    "reality": "Grades designed for older roles may not reflect what these skills now command.",
+    "roleType": "AI specialists",
+    "sources": "Robert Half, 2027 UK Salary Guide, October 2026, and Robert Half release, 25 November 2026 (vendor survey; UK IT and technology hiring managers). Quick maths is salary only (£65,000 divided by 52, multiplied by 12 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "HR and People Management",
+   "subject": "The Gap Brief: How much of your week do employee cases take?",
+   "problemIds": [
+    "gp-hr-3"
+   ],
+   "content": {
+    "preheader": "Open single employment tribunal claims are up 48%.",
+    "headline": "Cases are piling up.",
+    "headlineGold": "What is being left undone?",
+    "intro": "when employee relations work fills the diary, hiring and development wait. The tribunal figures show why early handling matters.",
+    "numberValue": "48%",
+    "numberText": "was the annual rise in **open single employment tribunal claims**, to about 77,000 at the end of September 2026 (Ministry of Justice).",
+    "stateTitle": "1 Where things stand: disputes are taking longer to clear",
+    "statePoints": [
+     "The open caseload for single claims reached about **77,000**, up **48%** in a year.",
+     "New single claims were up **33%** on the same quarter a year earlier.",
+     "Problems that managers **miss or avoid early** tend to arrive on HR's desk later, and larger."
+    ],
+    "futureTitle": "2 What the best employers do: train managers and protect HR's time",
+    "futurePoints": [
+     "They **train line managers** to handle concerns early and record them properly.",
+     "They **track open cases and hours spent**, so the load is visible to leadership.",
+     "They **add casework capacity** when volume rises, rather than letting hiring slip."
+    ],
+    "gapText": "3 Mind the gap: every hour on a preventable case is an hour not spent hiring or developing people. The vacancies wait, and the pressure on teams grows.",
+    "maths": "A **£38,000** HR adviser role left empty for **8 weeks** is ==£5,846== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "How many cases are open?",
+     "How are managers trained?",
+     "What do they cost in time?"
+    ],
+    "checkAsk": "",
+    "myth": "Employee relations is HR's job, not the manager's",
+    "reality": "Managers are usually first to see a problem and best placed to stop it growing.",
+    "roleType": "HR professionals",
+    "sources": "Ministry of Justice, Tribunal Statistics Quarterly July to September 2026, GOV.UK, published 10 December 2026. Quick maths is salary only (£38,000 divided by 52, multiplied by 8 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Corporate and Executive",
+   "subject": "The Gap Brief: Which skill is your board missing?",
+   "problemIds": [
+    "gp-exec-3"
+   ],
+   "content": {
+    "preheader": "44% put talent shortages in their top three concerns.",
+    "headline": "There is an empty chair.",
+    "headlineGold": "Is the role clear enough to fill?",
+    "intro": "strong senior and non-executive candidates want to know what you need from them. A familiar network and a loose brief rarely reach the right one.",
+    "numberValue": "44%",
+    "numberText": "of CEOs, chairs and non-executive directors surveyed named **talent shortages** in their top three board concerns (Eton Bridge Partners, 2026).",
+    "stateTitle": "1 Where things stand: talent is a board concern that needs a board plan",
+    "statePoints": [
+     "**44%** named talent shortages as a top-three concern, the third highest.",
+     "**37%** named leadership capability and succession.",
+     "The survey covered **126 CEOs, chairs and non-executives**, so treat it as a strong signal rather than a census."
+    ],
+    "futureTitle": "2 What the best employers do: define the gap, then search beyond familiar names",
+    "futurePoints": [
+     "They **map board skills** against where the business is going.",
+     "They **write down the role, time commitment and influence** before approaching anyone.",
+     "They **look beyond existing networks** to widen the field."
+    ],
+    "gapText": "3 Mind the gap: a missing skill at the top table shows up in the decisions that are made without it. The longer the brief stays vague, the longer the seat stays wrong or empty.",
+    "maths": "A **£120,000** senior leadership role left empty for **16 weeks** is ==£36,923== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "What skills is the board missing?",
+     "How do you currently find candidates?",
+     "What do you offer them?"
+    ],
+    "checkAsk": "",
+    "myth": "Good board candidates will come through our contacts",
+    "reality": "Contacts are a start, but they tend to look like the board you already have.",
+    "roleType": "senior leaders",
+    "sources": "Eton Bridge Partners, 2026 Board and CEO Insights Report (126 CEOs, chairs and non-executive directors), as reported by People Management, 3 December 2026. Quick maths is salary only (£120,000 divided by 52, multiplied by 16 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Driving and Logistics",
+   "subject": "The Gap Brief: Where do your warehouse leavers go?",
+   "problemIds": [
+    "gp-log-3"
+   ],
+   "content": {
+    "preheader": "The warehouse down the road is your real comparison.",
+    "headline": "New starters in.",
+    "headlineGold": "Experienced pickers out.",
+    "intro": "warehouse teams compare shifts and hourly rates closely. If you don't know where people go, it is hard to know what would keep them.",
+    "numberValue": "Shifts",
+    "numberText": "and hourly pay are what warehouse staff can compare most easily with the employer next door.",
+    "stateTitle": "1 Where things stand: leaving is often an easy move",
+    "statePoints": [
+     "Repetitive work and **awkward shift patterns** give people a reason to look.",
+     "A small pay gap with a **nearby warehouse** can be enough to move.",
+     "Every new picker needs training, and **picking errors** tend to rise while they learn."
+    ],
+    "futureTitle": "2 What the best employers do: find out why people go, then compete on more than pay",
+    "futurePoints": [
+     "They **record where leavers go** and what the new job offers.",
+     "They **rotate tasks** and give as much notice of shifts as they can.",
+     "They **show a route** to team leader, stock control or equipment licences."
+    ],
+    "gapText": "3 Mind the gap: a constant churn of starters means repeated training cost and more mistakes going out of the door. Peak weeks expose it first.",
+    "maths": "A **£26,000** warehouse role left empty for **6 weeks** is ==£3,000== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "What is your warehouse turnover?",
+     "Where do leavers go?",
+     "What do you offer beyond pay?"
+    ],
+    "checkAsk": "",
+    "myth": "Warehouse turnover can't be helped",
+    "reality": "Some of it can, once you know why people leave.",
+    "roleType": "warehouse operatives",
+    "sources": "No current UK figure for warehouse staff turnover could be verified, so this brief uses a qualitative, number-free angle. Quick maths is salary only (£26,000 divided by 52, multiplied by 6 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  },
+  {
+   "sector": "Catering and Hospitality",
+   "subject": "The Gap Brief: Are you only recruiting once someone has resigned?",
+   "problemIds": [
+    "gp-hosp-1"
+   ],
+   "content": {
+    "preheader": "Rolling turnover of 63% across participating brands.",
+    "headline": "Someone has handed in notice.",
+    "headlineGold": "Who is ready to start?",
+    "intro": "if hiring begins with the resignation, every leaver leaves a gap. The team covers it, and some of them start looking too.",
+    "numberValue": "63%",
+    "numberText": "was **12-month rolling staff turnover** among the hospitality brands in Pineapple and Sona's data for Q2 2026.",
+    "stateTitle": "1 Where things stand: turnover is improving but still high",
+    "statePoints": [
+     "Rolling turnover was **63.34%** in Q2 2026, down from 66.73% a year earlier.",
+     "**29%** was the benchmark for early leavers within 90 days.",
+     "Brands keeping **general manager turnover under 50%** recorded team turnover of 52.4%, against 81.5% for the rest."
+    ],
+    "futureTitle": "2 What the best employers do: keep managers and keep a pipeline",
+    "futurePoints": [
+     "They **look after their general managers**, because team stability tends to follow.",
+     "They **keep a list of good applicants and former staff** to call before advertising.",
+     "They **give the first 90 days structure**, with a buddy and regular check-ins."
+    ],
+    "gapText": "3 Mind the gap: overtime and agency cover fill the rota for a while, then service slips and the remaining team burns out. The next resignation starts the loop again.",
+    "maths": "A **£28,000** chef or front of house role left empty for **6 weeks** is ==£3,231== of salary value that is not at work for you.",
+    "checkTitle": "How wide is your gap?",
+    "questions": [
+     "How many kitchen or front of house roles did you replace in the last six months?",
+     "How long does a vacancy stay open before someone starts?",
+     "Who covers the rota while you recruit?"
+    ],
+    "checkAsk": "",
+    "myth": "There's no point hiring until someone leaves",
+    "reality": "By then the gap has started, and the team is already covering it.",
+    "roleType": "hospitality staff",
+    "sources": "Pineapple and Sona hospitality report, as reported by HRC, 26 October 2026 (participating brands only; sample size not stated). Quick maths is salary only (£28,000 divided by 52, multiplied by 6 weeks; illustrative salary, no on-costs, agency or other costs)."
+   }
+  }
+ ]
+}
