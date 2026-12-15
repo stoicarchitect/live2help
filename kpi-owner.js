@@ -503,24 +503,76 @@ export function computeOwnerKpi(input) {
   /* ----- VAT threshold watch ----- */
   const otherSales = (input.otherSales || []).map(s => ({ ...s, d: parseDate(s.date), amount: num(s.amount) })).filter(s => within(s.d, d365, tomorrow));
   const otherTotal = sum(otherSales, s => s.amount);
-  const vat = vatWatch(last12 + otherTotal, settings);
+  // build 84: client money that came in through the bank with no invoice in the workspace (for example invoices raised before the dashboard),
+  // and income added by hand for anything the bank feed does not go back far enough to show
+  const vin = vatExtraIncome(input.bank, input.vatManual);
+  const bankIn = (a, b) => sum(vin.bank.filter(x => within(x.d, a, b)), x => x.amount);
+  const manualIn = (a, b) => sum(vin.manual.filter(x => within(x.d, a, b)), x => x.amount);
+  const bankTotal = bankIn(d365, tomorrow), manualTotal = manualIn(d365, tomorrow);
+  const vat = vatWatch(last12 + otherTotal + bankTotal + manualTotal, settings);
   vat.invoices = round2(last12); vat.otherSales = round2(otherTotal);
+  vat.bankNotInvoiced = round2(bankTotal); vat.manualIncome = round2(manualTotal);
+  vat.bankItems = vin.bank.filter(x => within(x.d, d365, tomorrow)).sort((x, y) => y.d - x.d).map(x => ({ date: iso(x.d), name: x.name, amount: round2(x.amount) }));
+  vat.manualItems = vin.manual.slice().sort((x, y) => y.d - x.d).map(x => ({ id: x.id, date: iso(x.d), client: x.client, amount: round2(x.amount), note: x.note, counted: within(x.d, d365, tomorrow) }));
+  vat.bankConnected = !!(input.bank && input.bank.connected);
+  vat.bankFrom = vin.bankFrom ? iso(vin.bankFrom) : '';
+  vat.bankCoversYear = !!vin.bankFrom && vin.bankFrom <= d365;
   vat.periodFrom = iso(d365); vat.periodTo = iso(today);
+  vat.note = 'Steering estimate from invoices raised, client payments in the bank with no invoice in the workspace, income added by hand and Talent Suite sales in the last 12 months. Confirm with the accountant before acting.';
+  // build 84: this year at a glance (top of Finance): turnover, personal transfers in, spending
+  const yearSummary = yearAtAGlance({ input, vin, yS, tomorrow, invoicedYtd: invoiced(yS, tomorrow) });
   // rolling total month by month, so the direction of travel is visible
   vat.monthly = [];
   for (let i = 11; i >= 0; i--) {
     const a = monthStart(today, -i), b = monthStart(today, -i + 1);
-    vat.monthly.push({ month: monthKey(a), amount: round2(invoiced(a, b) + sum((input.otherSales || []).filter(s => within(parseDate(s.date), a, b)), s => num(s.amount))) });
+    vat.monthly.push({ month: monthKey(a), amount: round2(invoiced(a, b) + bankIn(a, b) + manualIn(a, b) + sum((input.otherSales || []).filter(s => within(parseDate(s.date), a, b)), s => num(s.amount))) });
   }
 
   // build 63: the bank feed (balance, cash forecast, tax reserve, bank costs). Not connected means the tiles say so, with no invented numbers.
   const bk = bankKpi(input.bank, { todayISO, invoices: (input.invoices || []).filter(i => i && i.number), monthlyPayroll, commissionItems, commissionCutoffDay: input.fin && input.fin.payrollCutoff, profitYtd: profit, monthlyOverheads: overheads, ytdStartISO: iso(yS) });
   money.bank = bk.tiles; cost.bank = bk.tiles;
 
-  const out = { generatedAt: now.toISOString(), month: monthName(today), comparedWith: monthName(lmS), dayOfMonth: today.getUTCDate(), money, pipeline, clients, cost, staff, vat, settings, bank: bk.panel };
+  const out = { generatedAt: now.toISOString(), month: monthName(today), comparedWith: monthName(lmS), dayOfMonth: today.getUTCDate(), money, pipeline, clients, cost, staff, vat, settings, bank: bk.panel, yearSummary };
   out.changes = whatChanged(out);
   out.snapshot = { month: monthKey(today), takenOn: iso(today), weightedForecast: fc.weighted, outstanding: round2(outstanding), overdue: round2(overdue), openRoles: openRoles.length };
   return out;
+}
+
+/* build 84: this year at a glance for the top of Finance.
+   Turnover: invoices raised this year (net, credited ones left out), client payments in the bank with no invoice, income added by hand, Talent Suite sales.
+   Personal transfers in: money in filed as Transfer (my own money). Never counted as turnover.
+   Spending: settled payments out filed as costs, less refunds of costs. Own transfers out and director payments (dividends, drawings) are not spending. */
+export function yearAtAGlance({ input, vin, yS, tomorrow, invoicedYtd }) {
+  const bank = input.bank && input.bank.connected ? input.bank : null;
+  const rows = bank && Array.isArray(bank.rows) ? bank.rows.filter(r => r && r.status === 'SETTLED' && within(parseDate(r.date), yS, tomorrow)) : [];
+  const inYear = x => within(x.d, yS, tomorrow);
+  const bankNoInvoice = sum(vin.bank.filter(inYear), x => x.amount), manual = sum(vin.manual.filter(inYear), x => x.amount);
+  const talent = sum((input.otherSales || []).filter(s => within(parseDate(s.date), yS, tomorrow)), s => num(s.amount));
+  const turnover = invoicedYtd + bankNoInvoice + manual + talent;
+  const transfersIn = sum(rows.filter(r => r.direction === 'IN' && r.kind === 'transfer'), r => num(r.amount));
+  const director = sum(rows.filter(r => r.direction === 'OUT' && r.kind === 'cost' && r.cost_bucket === 'Director payments'), r => num(r.amount));
+  const costs = sum(rows.filter(r => r.direction === 'OUT' && r.kind === 'cost' && r.cost_bucket !== 'Director payments'), r => num(r.amount));
+  const refunds = sum(rows.filter(r => r.direction === 'IN' && r.kind === 'refund'), r => num(r.amount));
+  const spending = Math.max(0, costs - refunds);
+  return {
+    from: iso(yS), bankConnected: !!bank,
+    turnover: round2(turnover), turnoverParts: { invoices: round2(invoicedYtd), bankNoInvoice: round2(bankNoInvoice), manual: round2(manual), talentSuite: round2(talent) },
+    transfersIn: round2(transfersIn), spending: round2(spending), refunds: round2(refunds), directorPayments: round2(director),
+    made: round2(turnover - spending),
+  };
+}
+
+/* build 84: income for the VAT watch that is not an invoice in the workspace.
+   Bank: settled money in filed as Client payment that is not matched (or waiting to be matched) to an invoice, so nothing is counted twice.
+   Own transfers, refunds and Stripe payouts are never counted. Manual: entries added by hand in KPI Reporting. */
+export function vatExtraIncome(bank, manual) {
+  const rows = (bank && bank.connected && Array.isArray(bank.rows)) ? bank.rows : [];
+  const settled = rows.filter(r => r && r.status === 'SETTLED');
+  const firstDay = settled.map(r => parseDate(r.date)).filter(Boolean).sort((a, b) => a - b)[0] || null;
+  const bankItems = settled.filter(r => r.direction === 'IN' && r.kind === 'client_payment' && !['matched', 'confirmed', 'part_payment', 'confirm'].includes(lc(r.match_status)))
+    .map(r => ({ d: parseDate(r.date), amount: num(r.amount), name: r.counterparty || '' })).filter(x => x.d && x.amount > 0);
+  const manualItems = (Array.isArray(manual) ? manual : []).map(m => ({ id: m.id, d: parseDate(m.date), amount: num(m.amount), client: m.client || '', note: m.note || '' })).filter(x => x.d && x.amount > 0);
+  return { bank: bankItems, manual: manualItems, bankFrom: firstDay };
 }
 
 export function vatWatch(turnover, settings) {
@@ -664,7 +716,7 @@ export function vatAlertText(vat, level) {
     `Turnover over the last 12 months is ${g(vat.turnover12m)}, which is ${vat.pct}% of the VAT registration threshold of ${g(vat.threshold)}.`,
     `This has passed the ${level}% alert level. Headroom left before registration is required: ${g(Math.max(0, vat.headroom))}.`,
     '',
-    `Made up of invoices raised ${g(vat.invoices)} and Talent Suite sales ${g(vat.otherSales)}, from ${vat.periodFrom} to ${vat.periodTo}.`,
+    `Made up of invoices raised ${g(vat.invoices)}, client payments in the bank with no invoice in the workspace ${g(vat.bankNotInvoiced || 0)}, income added by hand ${g(vat.manualIncome || 0)} and Talent Suite sales ${g(vat.otherSales)}, from ${vat.periodFrom} to ${vat.periodTo}.`,
     '',
     'What to do: speak to the accountant about when to register and whether fees should be quoted plus VAT from now on. You must register within 30 days of the end of the month in which the 12 month total goes over the threshold.',
     '',
