@@ -1,0 +1,25 @@
+// Build 86: 2027 Growth Map data and helpers.   node scripts/test-growth-2027.mjs
+import assert from 'assert';
+import * as g from '../growth-2027.js';
+let n = 0; const eq = (a, b, m) => { assert.deepStrictEqual(a, b, m); n++; };
+const k = r => { const t = g.tagRole(r); return t ? (t.k === 'g' ? t.key : 'low') : null; };
+eq(k('Registered Nurse (RGN)'), 'nurses'); eq(k('Nursery Nurse'), 'early-years'); eq(k('Care Assistant'), 'personal-care');
+eq(k('Customer Care Assistant'), null); eq(k('Cyber Security Analyst'), 'information-security'); eq(k('HGV Class 1 Driver'), 'hgv-bus');
+eq(k('Full Stack Developer'), 'full-stack'); eq(k('Solar PV Installer'), 'solar'); eq(k('Kitchen Porter'), 'food-service');
+eq(k('Data Entry Clerk'), 'low'); eq(k('Web Developer'), 'low'); eq(k('Executive Assistant'), 'low'); eq(k('CNC Machinist'), null); eq(k(''), null);
+eq(g.adjustScore(50, { k: 'g' }), 60); eq(g.adjustScore(5, { k: 'd' }), 0); eq(g.adjustScore(95, { k: 'g' }), 100); eq(g.adjustScore(40, null), 40);
+const seeds = g.seedSearches(sec => (sec === 'IT and Technology' ? 'dan' : ''), 'now');
+eq(seeds.length, g.GROWTH_ROLES.length); eq(new Set(seeds.map(s => s.id)).size, seeds.length, 'ids unique');
+eq(seeds.every(s => s.id.startsWith('g27-') && s.location === 'UK' && s.auto_deep_dive === 'no'), true);
+eq(seeds.find(s => s.id === 'g27-nurses').owner, 'ella', 'volume track falls back to Ella');
+eq(seeds.every(s => s.keywords.split(',').length <= 8), true, 'at most 8 phrases');
+eq(g.growthSearchRunsToday({ id: 'g27-x' }, 'Tue'), false); eq(g.growthSearchRunsToday({ id: 'g27-x' }, 'Thu'), true); eq(g.growthSearchRunsToday({ id: 'rfs-1' }, 'Tue'), true);
+eq(g.pagesFor({ id: 'g27-x' }, 3), 1); eq(g.pagesFor({ id: 'other' }, 3), 3);
+eq(['micro-entity', 'full', 'small', 'dormant', '', 'unaudited-abridged'].map(g.sizeFromAccounts), ['Micro', 'Medium or larger', 'Small', null, null, 'Small']);
+eq(g.sizeWorked('Micro'), false); eq(g.sizeWorked('Small'), true);
+const p = g.advancedSearchPath(g.industryByKey('construction'), { location: 'Derby', startIndex: 100, today: '2026-12-17' });
+eq(/sic_codes=41201&sic_codes=41202/.test(p) && /incorporated_to=2024-12-17/.test(p) && /location=Derby/.test(p) && /start_index=100/.test(p), true, p);
+eq(/location=/.test(g.advancedSearchPath(g.INDUSTRIES[0], { location: 'UK wide' })), false);
+eq(g.INDUSTRIES.every(i => i.roles.every(r => g.roleByKey(r))), true, 'industries point at real roles');
+eq(g.fromChItem({ company_number: '1', company_name: ' A Ltd ', registered_office_address: { locality: 'Leeds', postal_code: 'LS1' }, sic_codes: ['62020'] }, g.INDUSTRIES[0]).locality, 'Leeds');
+console.log(`growth 2027: ${n} checks passed`);

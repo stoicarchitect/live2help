@@ -28,6 +28,7 @@ import { contactDoneReason as contactDoneReasonPure } from './attention.js'; // 
 import { createMailSync, SUGGESTION_KINDS, isClientType } from './mailsync.js'; // build 66
 import { niRatesFrom } from './employee-pay.js'; // build 70
 import { forceOwnerSender } from './owner-mail.js'; // build 73.1: owner only mail always sent from Daniel's own mailbox
+import * as g27 from './growth-2027.js'; // build 86: 2027 Growth Map (WEF growing and declining roles)
 import { planMove, belongsTo, retarget, rekey, invoiceFollows, summaryText } from './role-move.js'; // build 73.3: move a candidate to another role
 import { londonToday, monthOf, readPayrollSettings, validOverride, payDateFor, payrollWatch, currentPayrollMonth, bannerFor, reminderFor, payrollPack, bridgePayroll, clawbackCheck, payrollBankCheck, payrollEmail, runRecords, monthName as payrollMonthName } from './payroll.js'; // build 64
 import { computeTargets, backwardsTargets, historicalRatios, normaliseGoal, targetsForPerson, personProgress, goalProgress, salesByLine, SERVICE_LINES, cleanLine } from './targets.js'; // build 67
@@ -330,7 +331,7 @@ const TABLE_GROUPS = {
   'Contact Links': 'clients', 'Employees': 'hr', 'Holiday Requests': 'hr', 'Absences': 'hr', 'HR Documents': 'hr', 'Reviews': 'hr', 'Commission': 'hr',
   'BMS Documents': 'hr', 'BMS Acknowledgements': 'hr',
   'BMS Complaints': 'hr', 'BMS Breaches': 'hr', 'BMS SARs': 'hr', 'BMS Declarations': 'hr',
-  'Role Finder Searches': 'rolefinder', 'Role Finder Results': 'rolefinder', 'Agency Block List': 'rolefinder',
+  'Role Finder Searches': 'rolefinder', 'Growth Companies': 'rolefinder', 'Role Finder Results': 'rolefinder', 'Agency Block List': 'rolefinder',
   'Role Finder Dismissed': 'rolefinder', 'Competitors': 'rolefinder', 'Competitor Adverts': 'rolefinder',
   'Talent Suite Users': 'talentsuite', 'Talent Suite Orders': 'talentsuite', 'Credit Purchases': 'talentsuite',
   'Week Plans': 'planning', 'Roadmap': 'planning', 'Marketing': 'planning', 'Ad Spend': 'planning',
@@ -15833,7 +15834,7 @@ function rfxExcludes(s) { return String(s || '').split(/[,\n;]+/).map(x => x.tri
 async function rfxAdzuna(search, phrase) {
   const out = [];
   const maxDays = parseInt(search.max_days, 10) || 60;
-  for (let page = 1; page <= 3; page++) {
+  for (let page = 1; page <= g27.pagesFor(search, 3); page++) {
     const p = new URLSearchParams({
       app_id: process.env.ADZUNA_APP_ID, app_key: process.env.ADZUNA_APP_KEY,
       results_per_page: '50', what_phrase: phrase, max_days_old: String(maxDays), sort_by: 'date',
@@ -15872,7 +15873,7 @@ async function rfxAdzuna(search, phrase) {
 async function rfxReed(search, phrase) {
   const out = [];
   const auth = 'Basic ' + Buffer.from(process.env.REED_API_KEY + ':').toString('base64');
-  for (let skip = 0; skip < 300; skip += 100) {
+  for (let skip = 0; skip < g27.pagesFor(search, 3) * 100; skip += 100) {
     const p = new URLSearchParams({ keywords: phrase, resultsToTake: '100', resultsToSkip: String(skip) });
     if (!rfxLocationIsUk(search.location)) {
       p.set('locationName', search.location);
@@ -16772,7 +16773,9 @@ async function rfxRunSearchesInner({ searchId, actor, auto } = {}) {
   }
   const src = rfxSources();
   if (!src.adzuna && !src.reed) throw new Error('No job board keys are set yet. Add the Reed or Adzuna keys on Render.');
-  const searches = (await rfxSearchesTable.list()).filter(s => (searchId ? s.id === searchId : s.active !== 'no'));
+  const runDow = new Date().toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'Europe/London' });
+  // build 86: the UK wide 2027 Growth searches run automatically on Mondays and Thursdays only
+  const searches = (await rfxSearchesTable.list()).filter(s => (searchId ? s.id === searchId : s.active !== 'no' && (!auto || g27.growthSearchRunsToday(s, runDow))));
   const runSweep = !searchId;
 
   const blockSet = new Set((await rfxBlockTable.list()).map(b => rfxNormCompany(b.name)).filter(Boolean));
@@ -17125,10 +17128,20 @@ async function rfxBuildList() {
   if (!base || base.key !== baseKey || Date.now() - base.at > 600000) {
     const list = await rfxLightResults();
     const scores = rfxCompanyScores(list, settings, today);
+    // build 86: a company with any 2027 Growth advert moves up the score, one with only Low priority adverts moves down
+    const g27co = new Map();
+    list.forEach(o => {
+      const n = rfxNormCompany(o.company), t = g27.tagRole(o.role);
+      const c = g27co.get(n) || { g: false, all: true };
+      if (t && t.k === 'g') c.g = true;
+      if (!t || t.k !== 'd') c.all = false;
+      g27co.set(n, c);
+    });
     const rows = list.map(o => {
       const p = rfxPublicResult(o);
       p._n = rfxNormCompany(o.company);
-      p.score = scores.get(p._n) || 0;
+      p.g27 = g27.tagRole(o.role); // build 86: 2027 Growth or Low priority (WEF)
+      { const c = g27co.get(p._n); p.score = g27.adjustScore(scores.get(p._n) || 0, c && c.g ? { k: 'g' } : c && c.all ? { k: 'd' } : null); }
       p.in_band = rfxInBands(o, settings.bands);
       return p;
     });
@@ -17157,6 +17170,164 @@ app.get('/api/role-finder/results', async (req, res) => {
   try { res.type('application/json').send(await rfxBuildList()); }
   catch (e) { console.error('GET role finder results:', e.message); res.status(500).json({ error: e.message }); }
 });
+/* =====================================================================
+   Build 86: 2027 Growth Map (World Economic Forum, Future of Jobs Report 2027)
+   - 28 UK wide Role Finder saved searches, one per growing role, added once (marker in Settings)
+   - Company Finder: employers in the growing industries from Companies House (by SIC code),
+     micro, dormant and new companies left out, then added to the Lead Pipeline at Identified
+     with the sector, the sector owner and a "2027 Growth" note. Outreach then runs as normal.
+   ===================================================================== */
+async function g27SeedSearches() {
+  try {
+    const marks = await settingsTable.listAll();
+    if (marks.some(o => o.id === g27.SEED_MARKER)) return;
+    const owners = await growthSectorOwners().catch(() => ({}));
+    const have = new Set((await rfxSearchesTable.list()).map(s => s.id));
+    let added = 0;
+    for (const s of g27.seedSearches(sector => owners[sector] || '', rfxNow())) {
+      if (have.has(s.id)) continue;
+      await rfxSearchesTable.upsert(s);
+      added++;
+    }
+    await settingsTable.upsert({ id: g27.SEED_MARKER, value: new Date().toISOString(), updated_by: 'system' });
+    console.log(`2027 Growth: ${added} Role Finder searches added`);
+  } catch (e) { console.error('2027 Growth searches not added yet:', e.message); }
+}
+setTimeout(g27SeedSearches, 35000);
+
+const g27CompanyTable = makeSimpleTable({
+  tab: 'Growth Companies',
+  header: ['id', 'company_number', 'name', 'industry', 'sector', 'track', 'address', 'locality', 'postcode', 'created', 'sic',
+    'accounts', 'size', 'status', 'lead_id', 'owner', 'found_at', 'found_by', 'handled_by', 'handled_at', 'note'],
+  path: null,
+  label: 'Growth company',
+});
+
+const g27CursorId = (ind, loc) => `__g27cur:${ind}:${rfxSlug(loc || 'uk') || 'uk'}`;
+let g27FindRunning = false;
+
+app.get('/api/growth-2027', async (req, res) => {
+  try {
+    const [rows, results, ctx, owners] = await Promise.all([
+      g27CompanyTable.list(), rfxLightResults().catch(() => []), rfxContext().catch(() => null), growthSectorOwners().catch(() => ({})),
+    ]);
+    const hiring = new Map();
+    results.forEach(o => {
+      if (o.status === 'agency') return;
+      const t = g27.tagRole(o.role);
+      const n = rfxNormCompany(o.company);
+      const h = hiring.get(n) || { adverts: 0, growth: [] };
+      h.adverts++;
+      if (t && t.k === 'g' && !h.growth.includes(o.role) && h.growth.length < 4) h.growth.push(o.role);
+      hiring.set(n, h);
+    });
+    const companies = rows.map(r => {
+      const n = rfxNormCompany(r.name);
+      const h = hiring.get(n);
+      return { ...r, hiring: h ? h.adverts : 0, hiring_roles: h ? h.growth : [],
+        is_client: !!(ctx && ctx.clients.has(n)), is_lead: !!(ctx && ctx.leads.has(n)) && r.status !== 'added' };
+    });
+    const searches = (await rfxSearchesTable.list()).filter(g27.isGrowthSearch)
+      .map(s => ({ id: s.id, name: s.name, active: s.active, owner: s.owner, last_run: s.last_run, last_found: s.last_found }));
+    res.json({
+      source: g27.SOURCE_LINE,
+      industries: g27.INDUSTRIES.map(i => ({ key: i.key, label: i.label, sector: i.sector, track: i.track, owner: owners[i.sector] || '', roles: g27.industryRoleTitles(i), sic: i.sic })),
+      roles: g27.GROWTH_ROLES.map(r => ({ key: r.key, title: r.title, list: r.list, rank: r.rank, track: r.track, sector: r.sector })),
+      declining: g27.DECLINING_ROLES.map(d => d.title),
+      notWorked: g27.NOT_WORKED,
+      runDays: g27.GROWTH_RUN_DAYS,
+      searches, companies,
+      chReady: !!process.env.COMPANIES_HOUSE_API_KEY,
+      running: g27FindRunning,
+    });
+  } catch (e) { console.error('GET growth 2027:', e.message); res.status(500).json({ error: e.message }); }
+});
+
+// Find companies in one industry: one page of Companies House results, then the size check on up to 30 new ones
+app.post('/api/growth-2027/find', async (req, res) => {
+  if (isPreview()) return res.status(409).json({ error: 'Finding companies only works on the live workspace' });
+  if (!process.env.COMPANIES_HOUSE_API_KEY) return res.status(400).json({ error: 'The Companies House key is not set on the server' });
+  const ind = g27.industryByKey(String((req.body || {}).industry || ''));
+  if (!ind) return res.status(400).json({ error: 'Pick an industry' });
+  if (g27FindRunning) return res.status(409).json({ error: 'A search is already running, try again in a minute' });
+  g27FindRunning = true;
+  const location = String((req.body || {}).location || '').trim().slice(0, 60);
+  const actor = actorOf(req);
+  try {
+    const curId = g27CursorId(ind.key, location);
+    const marks = await settingsTable.listAll();
+    let start = parseInt((marks.find(o => o.id === curId) || {}).value || '0', 10) || 0;
+    const known = new Set((await g27CompanyTable.list()).map(r => r.company_number));
+    const ctx = await rfxContext().catch(() => ({ clients: new Set(), leads: new Set(), suppressedCompanies: new Set() }));
+    const blocked = new Set((await rfxBlockTable.list()).map(b => rfxNormCompany(b.name)).filter(Boolean));
+    const summary = { industry: ind.label, checked: 0, added: 0, small: 0, alreadyKnown: 0, pages: 0, total: null, restarted: false };
+    const now = rfxNow();
+    // up to 3 pages of 100 until 30 new companies have been size checked
+    while (summary.checked < 30 && summary.pages < 3) {
+      const page = await rfxCh(g27.advancedSearchPath(ind, { location, startIndex: start, size: 100, today: rfxToday() }));
+      const items = (page && page.items) || [];
+      summary.pages++;
+      if (page && page.hits != null) summary.total = page.hits;
+      if (!items.length) {
+        if (start > 0) { start = 0; summary.restarted = true; continue; }
+        break;
+      }
+      start += items.length;
+      for (const it of items) {
+        if (summary.checked >= 30) break;
+        const f = g27.fromChItem(it, ind);
+        const n = rfxNormCompany(f.name);
+        if (!f.company_number || !n) continue;
+        if (known.has(f.company_number) || ctx.clients.has(n) || ctx.leads.has(n) || ctx.suppressedCompanies.has(n) || blocked.has(n)) { summary.alreadyKnown++; continue; }
+        known.add(f.company_number);
+        summary.checked++;
+        let prof = null;
+        try { prof = await rfxCh('/company/' + encodeURIComponent(f.company_number)); } catch (e) { /* size unknown: skip */ }
+        const accounts = (prof && prof.accounts && prof.accounts.last_accounts && prof.accounts.last_accounts.type) || '';
+        const size = g27.sizeFromAccounts(accounts);
+        if (!g27.sizeWorked(size)) { summary.small++; continue; }
+        await g27CompanyTable.upsert({ id: 'g27c-' + f.company_number, ...f, accounts, size, status: 'new', lead_id: '', owner: '', found_at: now, found_by: actor, handled_by: '', handled_at: '', note: '' });
+        summary.added++;
+      }
+    }
+    await settingsTable.upsert({ id: curId, value: String(start), updated_by: actor });
+    res.json({ ok: true, summary });
+  } catch (e) {
+    console.error('Growth company search failed:', e.message);
+    res.status(e.status || 500).json({ error: e.message });
+  } finally { g27FindRunning = false; }
+});
+
+app.post('/api/growth-2027/companies/:id/:action', async (req, res) => {
+  if (isPreview()) return res.status(409).json({ error: 'Changes only work on the live workspace' });
+  try {
+    const action = req.params.action;
+    const r = (await g27CompanyTable.list()).find(x => x.id === req.params.id);
+    if (!r) return res.status(404).json({ error: 'Company not found' });
+    const actor = actorOf(req), now = rfxNow();
+    if (action === 'dismiss' || action === 'restore') {
+      const row = await g27CompanyTable.upsert({ ...r, status: action === 'dismiss' ? 'dismissed' : 'new', note: action === 'dismiss' ? String((req.body || {}).reason || '').slice(0, 200) : r.note, handled_by: actor, handled_at: now });
+      return res.json({ ok: true, company: row });
+    }
+    if (action !== 'add') return res.status(400).json({ error: 'Unknown action' });
+    const ctx = await rfxContext();
+    if (ctx.suppressedCompanies.has(rfxNormCompany(r.name))) return res.status(409).json({ error: 'This company is on the suppression list (opted out), so it cannot be added' });
+    const ind = g27.industryByKey(r.industry);
+    const owners = await growthSectorOwners().catch(() => ({}));
+    const owner = owners[r.sector] || (r.track === 'volume' ? 'ella' : 'dan');
+    const roles = ind ? g27.industryRoleTitles(ind) : [];
+    const lead = await lpxUpsertForCompany(r.name, {
+      stage: 'identified', address: r.address, source: 'Company Finder (2027 Growth)', result_id: r.id,
+      role_seen: roles.length ? `2027 Growth: ${roles.join(', ')}` : '2027 Growth',
+      notes: `2027 Growth (${r.track === 'volume' ? 'volume' : 'specialist'} track). ${ind ? ind.label : r.industry}, a growing field in the World Economic Forum Future of Jobs Report 2027. Companies House ${r.company_number}, size ${r.size}${r.created ? ', since ' + r.created.slice(0, 4) : ''}. Find a named contact before outreach.`,
+      owner, sector: r.sector,
+    }, actor);
+    const row = await g27CompanyTable.upsert({ ...r, status: 'added', lead_id: lead.id, owner, handled_by: actor, handled_at: now });
+    auditLog(auditActorOf(req), 'created', 'lead', r.name, 'Added from Company Finder (2027 Growth)');
+    res.json({ ok: true, lead, company: row });
+  } catch (e) { console.error('Growth company action failed:', e.message); res.status(e.status || 500).json({ error: e.message }); }
+});
+
 // build 59.3: build the list once shortly after start-up, so the first person to open Role Finder does not wait for it
 setTimeout(() => { rfxBuildList().then(() => console.log('Role Finder list ready')).catch(e => console.error('Role Finder warm-up:', e.message)); }, 20000);
 
@@ -18381,7 +18552,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '17 Dec 2026 - build 85 (Library sales and client documents: /api/library/files lists, opens, uploads and versions them, Terms, Pricing, Talent Partnership, Data Sharing Agreement and Welcome Letter built as blank PDFs from the onboarding documents, owner only documents never sent to the team, Send by email goes to Emails to review with the file attached from the sender mailbox; earlier: build 84 (VAT threshold watch also counts client payments in the bank with no invoice in the workspace and income added by hand, so invoices raised before the dashboard are included; earlier: build 83 (bank: a payer marked as Transfer (my own money) is remembered as your own account, its other unmatched payments in are filed the same way and new ones from it come in as transfers; Client payment takes it off the list; earlier: build 82.1 (the Gravesend Business Coordinator role and the Gravesend site are no longer put back to their first details when the server restarts; earlier: build 82 (Marketing, Client Gifts: one row for each parcel with items, card message, address and send date; marking it sent sets a follow up call for the account owner; tasks for the new year list, parcels due out, follow up calls and a welcome gift for each new client, closed by themselves; paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: margin bands, NI always in the charge, week 10, 12 and 13 alerts, joining the client payroll with the conversion or transfer fee invoiced, guarantee check, Assignment Confirmation, Terms v2.1; earlier: build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))))))))))))))))';
+const SERVER_BUILD = '17 Dec 2026 - build 86 (2027 Growth Map from the World Economic Forum Future of Jobs Report 2027: 28 UK wide Role Finder searches for the growing roles, added once and run automatically on Mondays and Thursdays with one page from each board; adverts tagged 2027 Growth or Low priority and company scores moved up or down by 10; Company Finder finds employers in 17 growing industries from Companies House by SIC code, leaves out micro, dormant and companies under 2 years old and anyone already known, and adds them to the Lead Pipeline at Identified with the sector, the sector owner and a 2027 Growth note; earlier: build 85 (Library sales and client documents: /api/library/files lists, opens, uploads and versions them, Terms, Pricing, Talent Partnership, Data Sharing Agreement and Welcome Letter built as blank PDFs from the onboarding documents, owner only documents never sent to the team, Send by email goes to Emails to review with the file attached from the sender mailbox; earlier: build 84 (VAT threshold watch also counts client payments in the bank with no invoice in the workspace and income added by hand, so invoices raised before the dashboard are included; earlier: build 83 (bank: a payer marked as Transfer (my own money) is remembered as your own account, its other unmatched payments in are filed the same way and new ones from it come in as transfers; Client payment takes it off the list; earlier: build 82.1 (the Gravesend Business Coordinator role and the Gravesend site are no longer put back to their first details when the server restarts; earlier: build 82 (Marketing, Client Gifts: one row for each parcel with items, card message, address and send date; marking it sent sets a follow up call for the account owner; tasks for the new year list, parcels due out, follow up calls and a welcome gift for each new client, closed by themselves; paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: margin bands, NI always in the charge, week 10, 12 and 13 alerts, joining the client payroll with the conversion or transfer fee invoiced, guarantee check, Assignment Confirmation, Terms v2.1; earlier: build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))))))))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.

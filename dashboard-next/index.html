@@ -16149,6 +16149,8 @@ async function tpReviewed(id){
 .rfx-pill.client{background:#E4EBF5;color:#274b7a;}
 .rfx-pill.lead{background:#E6F2E9;color:#2D6A3E;}
 .rfx-pill.dive{background:#1A1A1A;color:var(--gold);}
+.rfx-pill.g27{background:#1a2b4a;color:#d4af37;font-weight:600;}
+.rfx-pill.low{background:#eee;color:#888;}
 .rfx-pill.warn{background:#F7E3E1;color:#9B2C22;}
 .rfx-pill.short{background:#FBF1D9;color:#8a6a12;}
 .rfx-days{font-weight:600;color:var(--dark);font-size:14px;}
@@ -16413,6 +16415,7 @@ function rfxNorm(s){ return String(s || '').toLowerCase().replace(/&/g,' and ').
         <div id="wm76" style="margin:10px 0 4px;"></div>
         <div class="rfx-bar">
           <select id="rfxStatus" onchange="RFX.page=1;RFX.sel.clear();rfxRender()"><option value="new">To work</option><option value="shortlisted">Shortlisted</option><option value="added">Added to leads</option><option value="dismissed">Dismissed</option><option value="agency">Filtered agencies</option><option value="all">Everything</option></select>
+          <select id="rfxG27" onchange="RFX.page=1;rfxRender()" title="World Economic Forum Future of Jobs Report 2027"><option value="">All roles</option><option value="g">2027 Growth roles only</option><option value="spec">2027 Growth: specialist track</option><option value="vol">2027 Growth: volume track</option><option value="nolow">Hide Low priority roles</option></select>
           <select id="rfxRegion" onchange="RFX.page=1;rfxRender()"><option value="">All regions</option></select>
           <select id="rfxType" onchange="RFX.page=1;rfxRender()"><option value="">All role types</option></select>
           <select id="rfxBand" onchange="RFX.page=1;rfxRender()"><option value="">All salaries</option></select>
@@ -16529,8 +16532,13 @@ function rfxGroups(){
   const text = document.getElementById('rfxText').value.trim().toLowerCase();
   const hideKnown = document.getElementById('rfxHideKnown').checked;
   const diveOnly = document.getElementById('rfxDiveOnly').checked;
+  const g27f = (document.getElementById('rfxG27') || {}).value || '';
   const items = RFX.results.filter(r => {
     if(status !== 'all' && r.status !== status) return false;
+    if(g27f === 'g' && !(r.g27 && r.g27.k === 'g')) return false;
+    if(g27f === 'spec' && !(r.g27 && r.g27.k === 'g' && r.g27.track === 'specialist')) return false;
+    if(g27f === 'vol' && !(r.g27 && r.g27.k === 'g' && r.g27.track === 'volume')) return false;
+    if(g27f === 'nolow' && r.g27 && r.g27.k === 'd') return false;
     if(sid && !String(r.search_ids).split(',').includes(sid)) return false;
     if(region && r.region !== region) return false;
     if(type && r.role_type !== type) return false;
@@ -16704,6 +16712,8 @@ function rfxRender(){
       g.is_lead ? '<span class="rfx-pill lead">Already a lead</span>' : '',
       g.suppressed ? '<span class="rfx-pill warn">Opted out</span>' : '',
       g.has_dive ? '<span class="rfx-pill dive">Deep dive ready</span>' : '',
+      (() => { const gr = g.items.find(r => r.g27 && r.g27.k === 'g'); if(gr) return `<span class="rfx-pill g27" title="${esc(gr.g27.t)} - growing to 2032 (World Economic Forum)">2027 Growth</span>`;
+        const lo = g.items.length && g.items.every(r => r.g27 && r.g27.k === 'd'); return lo ? `<span class="rfx-pill low" title="${esc(g.items[0].g27.t)} - shrinking to 2032 (World Economic Forum)">Low priority</span>` : ''; })(),
       g.items.some(r => r.dive_status === 'running') ? '<span class="rfx-pill">Deep dive running</span>' : '',
       g.first_seen === RFX.today && status === 'new' ? '<span class="rfx-pill short">New today</span>' : '',
       [...g.types].slice(0, 2).map(t => `<span class="rfx-pill">${esc(t)}</span>`).join(''),
@@ -17702,7 +17712,7 @@ async function lpxSaveNew(){
 
 
 <style>
-#competitorsView{display:none;flex:1;flex-direction:column;min-height:0;}
+#competitorsView,#companyFinderView{display:none;flex:1;flex-direction:column;min-height:0;}
 #talentSuiteView{display:none;flex:1;flex-direction:column;min-height:0;}
 #talentSuiteView .row-actions{flex-wrap:wrap;justify-content:flex-end;max-width:170px;margin-left:auto;white-space:normal;}
 #talentSuiteView .row-actions button{white-space:nowrap;}
@@ -17734,7 +17744,7 @@ async function lpxSaveNew(){
 .cmp-size.Medium{background:#E4EBF5;color:#274b7a;}
 .cmp-size.Dormant,.cmp-size.Closed{background:#F7E3E1;color:#9B2C22;}
 td.cmp-link{cursor:pointer;color:var(--gold);text-decoration:underline;}
-#competitorsView.visible{display:flex;}
+#competitorsView.visible,#companyFinderView.visible{display:flex;}
 tr.cmp-row{cursor:pointer;}
 .cmp-pin{margin-right:8px;padding:3px 8px;font-size:11px;border:1px solid var(--border);background:#fff;color:var(--grey);cursor:pointer;border-radius:2px;font-family:inherit;white-space:nowrap;vertical-align:middle;}
 .cmp-pin:hover{background:var(--lightbg);}
@@ -17836,6 +17846,173 @@ function l2hPager(total, page, per, fnPage, fnPer){
     if(tab === 'competitors') cmpLoad();
   };
 })();
+
+/* ---------- Build 86: Company Finder (2027 Growth Map) ----------
+   Employers in the industries behind the World Economic Forum's fastest and largest growing jobs to 2032.
+   Found from Companies House by industry code; Add to leads puts them in the Lead Pipeline at Identified. */
+const CF = {data:null, loaded:false, busy:false, page:1, per:25};
+(function(){
+  const tabs = document.getElementById('tabs');
+  if(tabs){
+    const b = document.createElement('button');
+    b.className = 'tab-btn gh'; b.dataset.tab = 'companyFinder'; b.textContent = 'Company Finder';
+    b.onclick = () => switchTab('companyFinder');
+    tabs.appendChild(b);
+  }
+  const host = document.getElementById('funnelLeadsView');
+  if(host && host.parentNode){
+    const v = document.createElement('div');
+    v.id = 'companyFinderView';
+    v.innerHTML = `
+      <div class="view-head">
+        <div><h2>Company Finder: 2027 Growth</h2><div class="sub">Employers in the fields the World Economic Forum expects to grow fastest and most to 2032. Specialist track for higher fees, volume track for the most placements.</div></div>
+      </div>
+      <div class="view-body">
+        <div class="tile-grid" id="cfTiles"></div>
+        <div class="section-title">Find companies</div>
+        <div class="rfx-bar">
+          <select id="cfIndustry" style="min-width:280px;"></select>
+          <input id="cfLocation" placeholder="Town or county (blank for UK wide)" style="min-width:220px;">
+          <button class="gold-btn" id="cfFindBtn" onclick="cfFind()">Find companies</button>
+        </div>
+        <div id="cfIndNote" class="note-line" style="margin-top:4px;"></div>
+        <div class="section-title">Companies</div>
+        <div class="rfx-bar">
+          <select id="cfStatus" onchange="CF.page=1;cfRender()"><option value="new">To work</option><option value="added">Added to leads</option><option value="dismissed">Dismissed</option><option value="all">Everything</option></select>
+          <select id="cfTrack" onchange="CF.page=1;cfRender()"><option value="">Both tracks</option><option value="specialist">Specialist track</option><option value="volume">Volume track</option></select>
+          <select id="cfIndFilter" onchange="CF.page=1;cfRender()"><option value="">All industries</option></select>
+          <select id="cfSize" onchange="CF.page=1;cfRender()"><option value="">All sizes</option><option value="Medium or larger">Medium or larger</option><option value="Small">Small</option></select>
+          <label class="chk"><input type="checkbox" id="cfHiring" onchange="CF.page=1;cfRender()"> Hiring now only</label>
+          <input id="cfText" placeholder="Filter name or place" style="min-width:180px;" oninput="CF.page=1;cfRender()">
+        </div>
+        <div class="ops-table-wrap"><table class="ops-table" style="min-width:980px;"><thead><tr>
+          <th>Company</th><th>Industry</th><th>Size</th><th>Location</th><th>Hiring now</th><th style="text-align:right;">Actions</th>
+        </tr></thead><tbody id="cfBody"><tr><td colspan="6" class="empty-row">Loading...</td></tr></tbody></table></div>
+        <div id="cfPager"></div>
+        <div class="section-title">The 2027 Growth list</div>
+        <div id="cfLists"></div>
+        <div class="note-line" id="cfSource"></div>
+      </div>`;
+    host.parentNode.appendChild(v);
+  }
+  const _st = switchTab;
+  switchTab = function(tab){
+    _st(tab);
+    const v = document.getElementById('companyFinderView');
+    if(v) v.classList.toggle('visible', tab === 'companyFinder');
+    if(tab === 'companyFinder') cfLoad();
+  };
+})();
+
+async function cfLoad(){
+  try{
+    CF.data = await b2Api('/api/growth-2027');
+    CF.loaded = true;
+    const d = CF.data;
+    const opt = i => `<option value="${esc(i.key)}">${esc(i.label)} (${i.track === 'volume' ? 'volume' : 'specialist'})</option>`;
+    const sel = document.getElementById('cfIndustry'), cur = sel.value;
+    sel.innerHTML = '<optgroup label="Specialist track">' + d.industries.filter(i => i.track === 'specialist').map(opt).join('') + '</optgroup><optgroup label="Volume track">' + d.industries.filter(i => i.track === 'volume').map(opt).join('') + '</optgroup>';
+    if(cur) sel.value = cur;
+    sel.onchange = cfIndNote; cfIndNote();
+    const f = document.getElementById('cfIndFilter'), fc = f.value;
+    f.innerHTML = '<option value="">All industries</option>' + d.industries.map(i => `<option value="${esc(i.key)}">${esc(i.label)}</option>`).join('');
+    f.value = fc;
+    if(!d.chReady){ const b = document.getElementById('cfFindBtn'); b.disabled = true; b.title = 'The Companies House key is not set on the server'; }
+    cfRender(); cfRenderLists();
+  }catch(e){ document.getElementById('cfBody').innerHTML = `<tr><td colspan="6" class="empty-row">Could not load: ${esc(e.message)}</td></tr>`; }
+}
+
+function cfIndNote(){
+  const d = CF.data; if(!d) return;
+  const i = d.industries.find(x => x.key === document.getElementById('cfIndustry').value);
+  document.getElementById('cfIndNote').innerHTML = i ? `Growing roles here: <b>${esc(i.roles.join(', '))}</b>. Sector ${esc(i.sector)}${i.owner ? ', owner ' + esc(i.owner) : ''}. Each search checks up to 30 new companies and carries on from where the last one stopped.` : '';
+}
+
+function cfRender(){
+  const d = CF.data; if(!d) return;
+  const st = document.getElementById('cfStatus').value, tr = document.getElementById('cfTrack').value, ind = document.getElementById('cfIndFilter').value;
+  const size = document.getElementById('cfSize').value, hiringOnly = document.getElementById('cfHiring').checked;
+  const text = document.getElementById('cfText').value.trim().toLowerCase();
+  const indLabel = k => (d.industries.find(i => i.key === k) || {}).label || k;
+  const all = d.companies;
+  const todo = all.filter(c => c.status === 'new' && !c.is_client && !c.is_lead);
+  document.getElementById('cfTiles').innerHTML = [
+    {n: todo.length, l:'Companies to work', warn: todo.length > 0},
+    {n: todo.filter(c => c.hiring > 0).length, l:'Hiring now (in Role Finder)'},
+    {n: todo.filter(c => c.track === 'specialist').length, l:'Specialist track'},
+    {n: todo.filter(c => c.track === 'volume').length, l:'Volume track'},
+    {n: all.filter(c => c.status === 'added').length, l:'Added to leads'},
+    {n: (d.searches || []).filter(s => s.active !== 'no').length, l:'Growth searches in Role Finder'},
+  ].map(t => `<div class="tile ${t.warn ? 'warn' : ''}"><div class="n">${esc(t.n)}</div><div class="l">${t.l}</div></div>`).join('');
+  let list = all.filter(c => {
+    if(st !== 'all' && c.status !== st) return false;
+    if(st === 'new' && (c.is_client || c.is_lead)) return false;
+    if(tr && c.track !== tr) return false;
+    if(ind && c.industry !== ind) return false;
+    if(size && c.size !== size) return false;
+    if(hiringOnly && !c.hiring) return false;
+    if(text && !(`${c.name} ${c.address}`.toLowerCase().includes(text))) return false;
+    return true;
+  });
+  list.sort((a, b) => (b.hiring > 0) - (a.hiring > 0) || (b.size === 'Medium or larger') - (a.size === 'Medium or larger') || String(b.found_at).localeCompare(String(a.found_at)));
+  const per = CF.per, pages = Math.max(1, Math.ceil(list.length / per));
+  CF.page = Math.min(Math.max(1, CF.page), pages);
+  const shown = list.slice((CF.page - 1) * per, CF.page * per);
+  document.getElementById('cfBody').innerHTML = shown.length ? shown.map(c => {
+    const id = esc(c.id);
+    const acts = c.status === 'new' ? `<button class="gold" onclick="cfAct('${id}','add')">Add to leads</button><button onclick="cfAct('${id}','dismiss')">Dismiss</button>`
+      : c.status === 'dismissed' ? `<button onclick="cfAct('${id}','restore')">Restore</button>`
+      : `<button onclick="switchTab('leadPipeline')">Open pipeline</button>`;
+    return `<tr class="rfx-row">
+      <td class="strong">${esc(c.name)}<div><span class="rfx-pill g27">2027 Growth</span>${c.is_client ? '<span class="rfx-pill client">Client</span>' : ''}${c.is_lead ? '<span class="rfx-pill lead">Already a lead</span>' : ''}${c.status === 'added' && c.owner ? `<span class="rfx-pill">Owner ${esc(c.owner)}</span>` : ''}</div>
+        <div class="rfx-sub"><a href="https://find-and-update.company-information.service.gov.uk/company/${encodeURIComponent(c.company_number)}" target="_blank" rel="noopener">Companies House ${esc(c.company_number)}</a>${c.created ? ' - since ' + esc(c.created.slice(0,4)) : ''}</div></td>
+      <td>${esc(indLabel(c.industry))}<div class="rfx-sub">${c.track === 'volume' ? 'Volume track' : 'Specialist track'} - ${esc(c.sector)}</div></td>
+      <td>${esc(c.size || '-')}</td>
+      <td>${esc(c.locality || '-')}<div class="rfx-sub">${esc(c.postcode || '')}</div></td>
+      <td>${c.hiring ? `<span class="rfx-days hot">${c.hiring} advert${c.hiring === 1 ? '' : 's'}</span>${c.hiring_roles.length ? `<div class="rfx-sub">${esc(c.hiring_roles.join(', '))}</div>` : ''}` : '<span class="rfx-sub">Not seen</span>'}</td>
+      <td><div class="rfx-actions">${acts}</div></td></tr>`;
+  }).join('') : `<tr><td colspan="6" class="empty-row">${all.length ? 'Nothing matches these filters.' : 'No companies yet. Pick an industry and press Find companies.'}</td></tr>`;
+  document.getElementById('cfPager').innerHTML = l2hPager(list.length, CF.page, per, 'cfPage', 'cfPer');
+}
+function cfPage(p){ CF.page = p; cfRender(); }
+function cfPer(n){ CF.per = n; CF.page = 1; cfRender(); }
+
+function cfRenderLists(){
+  const d = CF.data; if(!d) return;
+  const row = (r) => `<div style="margin-bottom:3px;">${esc(r.title)} <span class="rfx-sub" style="display:inline;">${r.track === 'volume' ? 'volume' : 'specialist'} - ${esc(r.sector)}</span></div>`;
+  const fast = d.roles.filter(r => r.list === 'fastest' || r.list === 'both'), large = d.roles.filter(r => r.list === 'largest' || r.list === 'both');
+  document.getElementById('cfLists').innerHTML = `<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(260px,1fr));gap:16px;">
+    <div><b>Fastest growing</b>${fast.map(row).join('')}</div>
+    <div><b>Largest growing</b>${large.map(row).join('')}</div>
+    <div><b>Shrinking (Low priority in Role Finder)</b>${d.declining.map(t => `<div class="rfx-sub" style="margin-bottom:3px;">${esc(t)}</div>`).join('')}</div></div>`;
+  document.getElementById('cfSource').textContent = `Source: ${d.source}. Each growing role has a UK wide Role Finder search (named 2027 Growth), run automatically on ${d.runDays.join(' and ')}. Companies come from Companies House by industry code; micro and dormant companies and those under 2 years old are left out, and so is anyone already a client, lead or opted out. Not worked: ${d.notWorked.join(', ')}.`;
+}
+
+async function cfFind(){
+  if(CF.busy) return;
+  const industry = document.getElementById('cfIndustry').value, location = document.getElementById('cfLocation').value.trim();
+  const b = document.getElementById('cfFindBtn');
+  CF.busy = true; b.disabled = true; b.textContent = 'Searching Companies House...';
+  try{
+    const j = await b2Post('/api/growth-2027/find', {industry, location});
+    const s = j.summary;
+    showToast(`${s.industry}: ${s.added} new compan${s.added === 1 ? 'y' : 'ies'} added, ${s.small} too small, ${s.alreadyKnown} already known${s.restarted ? ' (back to the start of the list)' : ''}`);
+    document.getElementById('cfStatus').value = 'new';
+    await cfLoad();
+  }catch(e){ showToast('Could not search: ' + e.message); }
+  finally{ CF.busy = false; b.disabled = false; b.textContent = 'Find companies'; }
+}
+
+async function cfAct(id, action){
+  try{
+    const j = await b2Post(`/api/growth-2027/companies/${encodeURIComponent(id)}/${action}`, {});
+    const c = CF.data.companies.find(x => x.id === id);
+    if(c && j.company) Object.assign(c, j.company);
+    cfRender();
+    if(action === 'add') showToastActions(`${c ? c.name : 'Company'} added to the Lead Pipeline at Identified`, [{label:'Open pipeline', fn: () => switchTab('leadPipeline')}]);
+    else showToast(action === 'dismiss' ? 'Dismissed' : 'Restored');
+  }catch(e){ showToast('Could not do that: ' + e.message); }
+}
 
 /* ---------- Talent Suite (Career Toolkit users) ---------- */
 const TSU = {list: [], orders: [], loaded: false, selO: new Set(), selU: new Set(), shownO: [], shownU: []};
@@ -18693,7 +18870,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '17 Dec 2026 - build 85 (Library: new Sales and client documents tab first, with Preview, Download, Download as PDF for Word files, Send by email through Emails to review, Copy web link, earlier versions, and Add document or new version for Daniel Brown; documents that show what we charge are marked Owner only and hidden from the team; the old Documents tab is now Team documents; earlier: build 84 (This year at a glance at the top of Finance: turnover, personal transfers in, spending, made less spent; VAT threshold watch: bank payments with no invoice and income added by hand are counted and listed, with a warning when the bank history does not cover the 12 months; earlier: build 83 (Bank: Transfer (my own money) now stays showing on a payment in after the page reloads; the payer is remembered as your own account, listed under Your own accounts with Remove; earlier: build 82.3 (Bulk submission button on every role board: pick everyone in Ready to Submit, review or generate drafts in the same list, then one email to one contact with all their documents; Send as one submission in Select mode and Bulk submission for this role on the candidate card; earlier: build 82.2 (Client Gifts draws each card from its message as you type, ready to save and download for print; earlier: build 82 (Marketing has a Client Gifts tab: who gets what, card messages, Mark sent, Log call, clients not on the list yet, paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: type, margin bands, charge line by line, week counter, Joining client payroll, guarantee check, Assignment Confirmation, alerts under Needs attention, Trial and Cover in KPI Reporting; earlier: build 80 (site editor: Linked contact and Entrance photo with caption, shown on the client card; interviews and packs use the site linked to the interviewer or the role contact; earlier: build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))))))))))))))))))))))) preview';
+var PAGE_BUILD = '17 Dec 2026 - build 86 (Company Finder tab under Lead Generation: 2027 Growth industries from the World Economic Forum list, Find companies, Add to leads, Dismiss, hiring now from Role Finder; Role Finder shows 2027 Growth and Low priority tags with a filter; earlier: build 85 (Library: new Sales and client documents tab first, with Preview, Download, Download as PDF for Word files, Send by email through Emails to review, Copy web link, earlier versions, and Add document or new version for Daniel Brown; documents that show what we charge are marked Owner only and hidden from the team; the old Documents tab is now Team documents; earlier: build 84 (This year at a glance at the top of Finance: turnover, personal transfers in, spending, made less spent; VAT threshold watch: bank payments with no invoice and income added by hand are counted and listed, with a warning when the bank history does not cover the 12 months; earlier: build 83 (Bank: Transfer (my own money) now stays showing on a payment in after the page reloads; the payer is remembered as your own account, listed under Your own accounts with Remove; earlier: build 82.3 (Bulk submission button on every role board: pick everyone in Ready to Submit, review or generate drafts in the same list, then one email to one contact with all their documents; Send as one submission in Select mode and Bulk submission for this role on the candidate card; earlier: build 82.2 (Client Gifts draws each card from its message as you type, ready to save and download for print; earlier: build 82 (Marketing has a Client Gifts tab: who gets what, card messages, Mark sent, Log call, clients not on the list yet, paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: type, margin bands, charge line by line, week counter, Joining client payroll, guarantee check, Assignment Confirmation, alerts under Needs attention, Trial and Cover in KPI Reporting; earlier: build 80 (site editor: Linked contact and Entrance photo with caption, shown on the client card; interviews and packs use the site linked to the interviewer or the role contact; earlier: build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))))))))))))))))))))))) preview';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -18852,7 +19029,7 @@ function buildTagApply(){
   const GROUPS41 = [
     {key:'today', label:'Today', sect:'Work', tabs:['home','notifications']},
     {key:'crm', label:'CRM', tabs:['crmAccounts','audience','clients','leadClients','leadPipeline','clientHealth','clientComms','coldCalls','referrals','funnelLeads']},
-    {key:'prospecting', label:'Lead Generation', tabs:['roleFinder','competitors']},
+    {key:'prospecting', label:'Lead Generation', tabs:['roleFinder','companyFinder','competitors']},
     {key:'recruitment', label:'Recruitment', tabs:['candidates','candidatePool','talentSuite','roles','interviews','placements','comms','feedback']},
     {key:'actions', label:'Actions', tabs:['tasks','week','roadmap']},
     {key:'results', label:'Results', tabs:['kpi','forecast','team','sourcing']},
@@ -18863,7 +19040,7 @@ function buildTagApply(){
     {key:'admin', label:'Admin', tabs:['invoices','gdpr','audit'], adminOnly:true},
   ];
   const TAB_LABELS = {crmAccounts:'Accounts', audience:'Audience', clients:'Clients', leadClients:'Lead clients', leadPipeline:'Pipeline', clientHealth:'Client health',
-    clientComms:'Client comms', coldCalls:'Cold calls', referrals:'Referrals', funnelLeads:'Funnel leads', roleFinder:'Role Finder', competitors:'Competitors',
+    clientComms:'Client comms', coldCalls:'Cold calls', referrals:'Referrals', funnelLeads:'Funnel leads', roleFinder:'Role Finder', companyFinder:'Company Finder', competitors:'Competitors',
     candidates:'Candidate pipeline', candidatePool:'Talent pool', talentSuite:'Talent Suite', roles:'Roles', interviews:'Interviews', placements:'Placements', comms:'Candidate comms',
     feedback:'Client feedback', tasks:'Tasks', kpi:'KPIs and targets', forecast:'Forecast', team:'Team performance', sourcing:'Sourcing and costs',
     hr:'People', library:'Documents', week:'This week', roadmap:'Roadmap', marketing:'Marketing', gapBriefs:'Gap Briefs', coldOutreach:'Cold Outreach', clientGifts:'Client Gifts', permBridge:'Perm Bridge', templates:'Email templates', invoices:'Invoices', gdpr:'Data and GDPR', audit:'Audit trail', home:'Overview', notifications:'Notifications'};
