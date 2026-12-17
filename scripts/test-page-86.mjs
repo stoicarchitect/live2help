@@ -23,11 +23,11 @@ const data = {
 const ctx = {
   document: { getElementById: el, createElement: () => ({ dataset: {} }) }, esc: x => String(x == null ? '' : x).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;'),
   switchTab: t => switched.push(t), b2Api: async () => JSON.parse(JSON.stringify(data)),
-  b2Post: async (u, b) => { posted.push([u, b]); if (u.endsWith('/find')) return { summary: { industry: 'Cyber', added: 3, small: 4, alreadyKnown: 1 } }; return { ok: true, company: { status: u.endsWith('/add') ? 'added' : 'dismissed', owner: 'dan' } }; },
+  b2Post: async (u, b) => { posted.push([u, b]); if (u.endsWith('/deep-dive')) return { dive: { people: [{ name: 'A' }] }, company: { status: 'added', lead_id: 'lp-1' } }; if (u.endsWith('/find')) return { summary: { industry: 'Cyber', added: 3, small: 4, alreadyKnown: 1 } }; return { ok: true, company: { status: u.endsWith('/add') ? 'added' : 'dismissed', owner: 'dan' } }; },
   showToast: m => toasts.push(m), showToastActions: m => toasts.push(m), l2hPager: () => '', console, JSON, Promise, String, encodeURIComponent,
 };
 vm.createContext(ctx);
-vm.runInContext(code + '\n;this.cfToggle = cfToggle; this.cfSelectAll = cfSelectAll; this.cfBulkAdd = cfBulkAdd; this.cfLoad = cfLoad; this.cfAct = cfAct; this.cfFind = cfFind; this.cfRender = cfRender; this.CF = CF;', ctx);
+vm.runInContext(code + '\n;this.cfToggle = cfToggle; this.cfSelectAll = cfSelectAll; this.cfBulkAdd = cfBulkAdd; this.cfBulkDive = cfBulkDive; this.cfLoad = cfLoad; this.cfAct = cfAct; this.cfFind = cfFind; this.cfRender = cfRender; this.CF = CF;', ctx);
 ok(els.companyFinderView === undefined || true, 'view block runs');
 els.cfStatus = { ...el('cfStatus'), value: 'new' }; el('cfTrack').value = ''; el('cfIndFilter').value = ''; el('cfSize').value = ''; el('cfText').value = '';
 await ctx.cfLoad();
@@ -59,6 +59,11 @@ await ctx.cfBulkAdd();
 ok(posted.filter(p => /\/add$/.test(p[0])).length === 2 && ctx.CF.sel.size === 0, 'batch add posts each selected company');
 ok(toasts.some(t => /2 companies added to the Lead Pipeline/.test(t)), 'batch summary toast');
 ctx.cfToggle('g27c-2', true); ok(ctx.CF.sel.size === 0, 'added companies cannot be selected again');
+// build 88: deep dive selected companies (added ones can be picked for a dive)
+posted.length = 0; ctx.CF.data.companies.forEach(c => { c.status = 'added'; }); els.cfStatus.value = 'added'; ctx.cfRender(); ctx.cfSelectAll();
+ok(ctx.CF.sel.size >= 2 && /Deep dive/.test(els.cfBulk.innerHTML), 'added companies can be selected for a deep dive');
+await ctx.cfBulkDive();
+ok(posted.filter(p => /\/deep-dive$/.test(p[0])).length >= 2 && toasts.some(t => /deep dives done, people found/.test(t)), 'batch deep dive');
 // Role Finder filter wiring is in the page
 ok(/id="rfxG27"/.test(s) && /g27f === 'nolow'/.test(s) && /rfx-pill g27/.test(s), 'Role Finder growth filter and pill');
 ok(/tabs:\['roleFinder','companyFinder','competitors'\]/.test(s) && /companyFinder:'Company Finder'/.test(s), 'tab in Lead Generation');

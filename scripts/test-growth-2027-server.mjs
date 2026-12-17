@@ -49,6 +49,24 @@ try {
   ok(r.status === 200 && j.company.status === 'added' && j.lead && j.lead.id, 'added to leads: ' + JSON.stringify(j).slice(0, 300));
   const lead = (await pool.query("select * from st_lead_pipeline where company = 'Acme Cyber Ltd'")).rows[0];
   ok(lead && lead.stage === 'identified' && lead.sector === 'IT and Technology' && lead.owner === 'dan' && /Company Finder/.test(lead.source) && /2027 Growth/.test(lead.notes), 'lead at Identified with sector, owner and note');
+  // build 88: deep dive on a lead with no advert, then use a contact
+  // the Role Finder Results tab exists on the live sheet; make it here so the test does not reach Google
+  const hdr = ['id', 'search_ids', 'source', 'source_id', 'company', 'role', 'location', 'salary', 'posted_date', 'first_seen', 'last_seen', 'url', 'description', 'status', 'dismiss_reason', 'agency_flag', 'agency_reason', 'company_number', 'sic', 'dive_status', 'dive_json', 'dive_at', 'lead_id', 'handled_by', 'notes', 'key', 'role_type', 'region', 'sal_min', 'sal_max'];
+  await pool.query("insert into grid_tabs (spreadsheet, title, sheet_id, row_count, col_count, frozen) values ('test-tracker-sheet', 'Role Finder Results', 4343, 1000, 30, 0) on conflict do nothing");
+  await pool.query("insert into grid_rows (spreadsheet, title, r, cells) values ('test-tracker-sheet', 'Role Finder Results', 1, $1) on conflict do nothing", [hdr]);
+  r = await fetch(base + `/api/lead-pipeline/${lead.id}/deep-dive`, { method: 'POST', headers: H, body: '{}' });
+  j = await r.json();
+  ok(r.status === 200 && j.dive && j.dive.company && j.dive.company.name === 'Acme Cyber Ltd', 'lead deep dive runs without an advert: ' + JSON.stringify(j).slice(0, 300));
+  await settle(6000);
+  j = await (await fetch(base + `/api/lead-pipeline/${lead.id}/dive`, { headers: H })).json();
+  ok(j.dive && j.dive.company.name === 'Acme Cyber Ltd', 'saved dive read back');
+  j = await (await fetch(base + '/api/role-finder/results', { headers: H })).json();
+  ok(!(j.data || []).some(x => x.source === 'Lead dive'), 'lead dive record not listed in Role Finder');
+  r = await fetch(base + `/api/lead-pipeline/${lead.id}/use-contact`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'Sam Lee', title: 'HR Manager', email: 'sam.lee@acme.test', email_status: 'found on website' }) });
+  j = await r.json();
+  ok(r.status === 200 && j.data.contact_name === 'Sam Lee' && j.data.email === 'sam.lee@acme.test' && j.data.email_status === 'found', 'contact set on the lead');
+  r = await fetch(base + `/api/lead-pipeline/${lead.id}/use-contact`, { method: 'POST', headers: H, body: JSON.stringify({ name: 'X', email: 'not an email' }) });
+  ok(r.status === 400, 'bad email refused');
   r = await fetch(base + '/api/growth-2027/companies/g27c-123/dismiss', { method: 'POST', headers: H, body: JSON.stringify({ reason: 'test' }) });
   ok((await r.json()).company.status === 'dismissed', 'dismiss');
   // a search Daniel Brown deletes stays deleted after a restart

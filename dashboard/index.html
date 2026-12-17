@@ -16410,11 +16410,13 @@ function rfxNorm(s){ return String(s || '').toLowerCase().replace(/&/g,' and ').
         <div><h2>Lead Pipeline</h2><div class="sub" id="lpxSummary">Every lead client, from first find to signed terms.</div></div>
         <div class="head-actions">
           <input id="lpxText" placeholder="Filter companies" oninput="lpxRender()" style="padding:9px 10px;border:1px solid var(--border);border-radius:2px;font-family:inherit;font-size:13px;">
+          <button class="cancel" id="lpxSelBtn" style="padding:9px 14px;border:1px solid var(--border);background:#fff;border-radius:2px;font-family:inherit;font-size:13px;cursor:pointer;" onclick="lpxSelToggleMode()">Select</button>
           <button class="gold-btn" onclick="lpxOpenNew()">+ Add lead</button>
         </div>
       </div>
       <div class="view-body">
         <div class="tile-grid" id="lpxTiles"></div>
+        <div class="rfx-bar" id="lpxSelBar"></div>
         <div class="lpx-board" id="lpxBoard"></div>
         <div class="lpx-more" id="lpxLostToggle" onclick="LPX.showLost=!LPX.showLost;lpxRender()"></div>
         <div class="lpx-board" id="lpxLostBoard" style="display:none;"></div>
@@ -16870,7 +16872,7 @@ function rfxOpenSettings(){
       <div class="rfx-confirm" style="margin-top:16px;"><input type="checkbox" id="rfxSwOn" ${sw.enabled ? 'checked' : ''}><span><b>Automatic daily search</b><br><span class="rfx-sub">Searches the job boards every morning, finished by 7am UK time. The job board searches are free.</span></span></div>
       <div class="rfx-confirm"><input type="checkbox" id="rfxSwDive" ${sw.autoDive ? 'checked' : ''}><span><b>Automatic deep dives</b> on the top
         <select id="rfxSwDiveN" style="width:auto;padding:3px 6px;display:inline-block;">${[1,2,3,4,5,8,10].map(n => `<option ${Number(sw.diveCount) === n ? 'selected' : ''}>${n}</option>`).join('')}</select> companies each morning<br>
-        <span class="rfx-sub">This is the only part that uses AI credit: roughly 5p per deep dive (from build 79). A company with a deep dive in the last 30 days reuses it for free. Automatic and manual deep dives share the monthly limit below. Deep dives run this month so far: ${dives}, resetting on ${rfxRenewDate()}. The exact cost per deep dive is under Usage, AI spend.</span></span></div>
+        <span class="rfx-sub">This is the only part that uses AI credit: roughly 2p per deep dive (from build 88). A company with a deep dive in the last 30 days reuses it for free. Automatic and manual deep dives share the monthly limit below. Deep dives run this month so far: ${dives}, resetting on ${rfxRenewDate()}. The exact cost per deep dive is under Usage, AI spend.</span></span></div>
       <label>Monthly deep dive limit (automatic and manual together, no daily limit)</label>
       <div style="display:flex;align-items:center;gap:10px;"><input type="number" id="rfxSwCap" min="1" max="1000" value="${esc(sw.monthlyCap || c.diveMonthlyCap || 100)}" style="width:120px;" oninput="document.getElementById('rfxSwCapCost').textContent='Most it can cost: about £' + ((parseInt(this.value,10)||0) * 0.3).toFixed(0) + ' a month'"><span class="rfx-sub" id="rfxSwCapCost">Most it can cost: about £${((sw.monthlyCap || c.diveMonthlyCap || 100) * 0.3).toFixed(0)} a month</span></div>
       <label>Salary bands</label>
@@ -17370,8 +17372,10 @@ async function lpxLoad(){
 function lpxCard(l){
   const today = new Date().toISOString().slice(0,10);
   const due = l.next_followup && l.next_followup <= today;
-  return `<div class="lpx-card ${l.is_client ? 'client' : ''}" draggable="true" ondragstart="LPX.dragId='${esc(l.id)}'" onclick="lpxOpen('${esc(l.id)}')">
-    <div class="co">${esc(l.company)}</div>
+  const sm = LPX.selMode, on = sm && LPX.sel && LPX.sel.has(l.id);
+  return `<div class="lpx-card ${l.is_client ? 'client' : ''}" ${on ? 'style="outline:2px solid #d4af37;"' : ''} draggable="${sm ? 'false' : 'true'}" ondragstart="LPX.dragId='${esc(l.id)}'" onclick="${sm ? `lpxSelCard('${esc(l.id)}')` : `lpxOpen('${esc(l.id)}')`}">
+    <div class="co">${sm ? `<input type="checkbox" ${on ? 'checked' : ''} style="pointer-events:none;margin-right:6px;">` : ''}${esc(l.company)}</div>
+    ${!l.email && !['converted','lost','archived'].includes(l.stage) ? '<div class="rfx-sub" style="color:#b07a00;">No contact email yet</div>' : ''}
     ${l.contact_name ? `<div>${esc(l.contact_name)}${l.job_title ? ', ' + esc(l.job_title) : ''}</div>` : ''}
     <div class="rfx-sub">${l.calls ? l.calls + ' contact' + (l.calls === 1 ? '' : 's') + (l.last_call ? ', last ' + esc(rfxFmt(l.last_call)) : '') : 'Not contacted yet'}</div>
     ${l.next_followup ? `<div class="rfx-sub ${due ? 'due' : ''}">Follow up ${esc(rfxFmt(l.next_followup))}</div>` : ''}
@@ -17426,6 +17430,8 @@ function lpxRender(){
   const lb = document.getElementById('lpxLostBoard');
   lb.style.display = LPX.showLost && lost.length ? 'flex' : 'none';
   lb.innerHTML = LPX.showLost ? lpxColumn('lost', lost.filter(l => l.stage === 'lost')) + lpxColumn('archived', lost.filter(l => l.stage === 'archived')) : '';
+  lpxSelBar();
+  { const b = document.getElementById('lpxSelBtn'); if(b) b.textContent = LPX.selMode ? 'Done selecting' : 'Select'; }
   document.getElementById('lpxSummary').textContent = `${LPX.list.length} lead client${LPX.list.length === 1 ? '' : 's'} - every company from Lead Clients and Role Finder, from first find to signed terms.`;
 }
 
@@ -17465,6 +17471,7 @@ function lpxOpen(id){
       <div class="two-col"><div><label>Website</label><input id="lpxWeb" value="${esc(l.website || '')}"></div><div><label>Address</label><input id="lpxAddr" value="${esc(l.address || '')}"></div></div>
       <label>Notes</label><textarea class="rfx-ta" id="lpxNotes">${esc(l.notes || '')}</textarea>
       ${contacts ? `<label>Contacts on Lead Clients</label><div class="rfx-list">${contacts}</div>` : ''}
+      <label>Find a contact</label><div class="rfx-list"><button class="cancel" id="ldvBtn" onclick="ldvRun('${esc(l.id)}', !!LDV.dive && LDV.lead && LDV.lead.id === '${esc(l.id)}')">Deep dive: find a contact</button><div id="ldvHost" style="margin-top:6px;"><span class="rfx-sub">Loading...</span></div></div>
       <label>Activity</label><div class="rfx-list">${l.calls ? `${l.calls} logged contact${l.calls === 1 ? '' : 's'}, last ${esc(rfxFmt(l.last_call))}${l.last_outcome ? ' (' + esc(l.last_outcome) + ')' : ''}` : 'No calls logged yet'}${l.next_followup ? `<br>Next follow-up ${esc(rfxFmt(l.next_followup))}` : ''}${l.live_roles && l.live_roles.length ? '<br>Live adverts: ' + l.live_roles.map(esc).join(', ') : ''}</div>
       ${hist ? `<label>Stage history</label><div class="lpx-hist">${hist}</div>` : ''}
       ${l.is_client ? '' : `<label>Onboarding</label><div class="rfx-list">${lpxOnbLine(l)}</div>`}
@@ -17475,6 +17482,8 @@ function lpxOpen(id){
       </div>
     </div>`;
   document.getElementById('lpxModal').classList.add('visible');
+  LDV.dive = null; LDV.lead = l;
+  if(l.virtual){ const h = document.getElementById('ldvHost'); if(h) h.innerHTML = ldvPanel(l, null); } else ldvLoadInto(l);
 }
 
 // build 49.1: a lead is onboarded from the Terms stage, and only becomes a client once both agreements are signed
@@ -17811,6 +17820,97 @@ function l2hPager(total, page, per, fnPage, fnPer){
   };
 })();
 
+/* ---------- Build 88: deep dive for any lead, Pipeline select mode ----------
+   A lead without an advert (Company Finder, candidate employer or referee prospect, added by hand) gets a deep dive,
+   and Use this contact puts the person found on the lead so outreach and spec sends can start. */
+const LDV = {busy:new Set()};
+function ldvPanel(lead, dive){
+  if(!dive) return `<div class="rfx-sub">No deep dive yet. It finds the directors, the people who hire, the website, switchboard and email pattern (about 2p, counted in the monthly deep dive limit; free if the company was dived in the last 30 days).</div>`;
+  const c = dive.company || {};
+  const people = (dive.people || []).slice(0, 10);
+  const stat = s => ({'found on website':'Found on website', published:'Published', pattern:'From the email pattern', guess:'Guess - check before using'}[s] || '');
+  const plist = people.length ? people.map((p, i) => `<div class="rfx-row" style="padding:6px 0;border-bottom:1px solid var(--border);">
+      <b>${esc(p.name || '')}</b>${p.title ? ', ' + esc(p.title) : ''}${p.relevance ? `<div class="rfx-sub">${esc(p.relevance)}</div>` : ''}
+      <div class="rfx-sub">${p.email ? esc(p.email) + (stat(p.email_status) ? ' - ' + stat(p.email_status) : '') : 'No email found'}${p.phone ? ' - ' + esc(p.phone) : ''}${p.linkedin_url ? ` - <a href="${esc(p.linkedin_url)}" target="_blank" rel="noopener">LinkedIn</a>` : ''}</div>
+      <button class="gold-btn" style="margin-top:4px;padding:5px 10px;font-size:12px;" onclick="ldvUse('${esc(lead.id)}', ${i})">Use this contact</button></div>`).join('') : '<div class="rfx-sub">No named people found. Try the switchboard or the general email below.</div>';
+  const emails = (dive.emails || []).slice(0, 6).map(e => esc(e.email)).join(', ');
+  return `<div class="rfx-sub">Deep dive ${esc(rfxFmt(dive.at || ''))}${dive.reused ? ' (saved deep dive reused for free)' : ''}</div>
+    ${c.website ? `<div><a href="${esc(/^https?:/i.test(c.website) ? c.website : 'https://' + c.website)}" target="_blank" rel="noopener">${esc(c.website)}</a>${c.switchboard ? ' - ' + esc(c.switchboard) : ''}</div>` : (c.switchboard ? `<div>${esc(c.switchboard)}</div>` : '')}
+    ${c.summary ? `<div class="rfx-sub" style="margin:4px 0;">${esc(c.summary)}</div>` : ''}
+    ${plist}
+    ${emails ? `<div class="rfx-sub" style="margin-top:6px;">Other emails: ${emails}</div>` : ''}
+    ${dive.gatekeeper && dive.gatekeeper.script ? `<div class="rfx-sub" style="margin-top:6px;"><b>Gatekeeper:</b> ${esc(dive.gatekeeper.script)}</div>` : ''}`;
+}
+async function ldvLoadInto(lead){
+  const host = document.getElementById('ldvHost'); if(!host) return;
+  try{ const j = await b2Api('/api/lead-pipeline/' + encodeURIComponent(lead.id) + '/dive'); LDV.dive = j.dive; LDV.lead = lead; host.innerHTML = ldvPanel(lead, j.dive); ldvButton(lead, !!j.dive); }
+  catch(e){ host.innerHTML = `<div class="rfx-sub">${esc(e.message)}</div>`; }
+}
+function ldvButton(lead, has){
+  const b = document.getElementById('ldvBtn'); if(!b) return;
+  b.textContent = LDV.busy.has(lead.id) ? 'Deep dive running...' : has ? 'Refresh deep dive' : 'Deep dive: find a contact';
+  b.disabled = LDV.busy.has(lead.id);
+}
+async function ldvRun(leadId, refresh){
+  const lead = LPX.list.find(x => x.id === leadId);
+  if(!lead) return;
+  if(lead.virtual){ try{ await lpxSave(lead, {}); }catch(e){ showToast('Save the lead first: ' + e.message); return; } }
+  LDV.busy.add(lead.id); ldvButton(lead, false);
+  try{
+    const j = await b2Post('/api/lead-pipeline/' + encodeURIComponent(lead.id) + '/deep-dive', {refresh: !!refresh});
+    LDV.dive = j.dive; LDV.lead = lead;
+    const host = document.getElementById('ldvHost');
+    if(host && LPX.current && LPX.current.id === lead.id) host.innerHTML = ldvPanel(lead, j.dive);
+    showToast(`Deep dive ready for ${lead.company}`);
+  }catch(e){ showToast('Deep dive failed: ' + e.message); }
+  finally{ LDV.busy.delete(lead.id); if(LPX.current && LPX.current.id === lead.id) ldvButton(lead, !!LDV.dive); }
+}
+async function ldvUse(leadId, i){
+  const lead = LPX.list.find(x => x.id === leadId) || LDV.lead;
+  const p = LDV.dive && (LDV.dive.people || [])[i];
+  if(!lead || !p) return;
+  if(p.email_status === 'guess' && !confirm(`${p.email} is a guess, not a found address. Cold outreach will not use a guessed address until it is checked. Save it anyway?`)) return;
+  try{
+    const j = await b2Post('/api/lead-pipeline/' + encodeURIComponent(lead.id) + '/use-contact', {name: p.name, title: p.title, email: p.email, email_status: p.email_status, phone: p.phone});
+    Object.assign(lead, j.data);
+    if(typeof lpxRender === 'function') lpxRender();
+    if(LPX.current && LPX.current.id === lead.id) lpxOpen(lead.id);
+    showToast(`${p.name} is now the contact for ${lead.company}${p.email && p.email_status !== 'guess' ? '. They can be picked for the cold batch.' : ''}`);
+  }catch(e){ showToast('Could not save the contact: ' + e.message); }
+}
+
+// Pipeline select mode: tick cards, then deep dive them in one go
+LPX.sel = new Set(); LPX.selMode = false;
+function lpxSelCard(id){ if(LPX.sel.has(id)) LPX.sel.delete(id); else LPX.sel.add(id); lpxRender(); }
+function lpxSelToggleMode(){ LPX.selMode = !LPX.selMode; if(!LPX.selMode) LPX.sel.clear(); lpxRender(); }
+function lpxSelBar(){
+  const bar = document.getElementById('lpxSelBar'); if(!bar) return;
+  const noContact = LPX.list.filter(l => !l.email && !['converted','lost','archived'].includes(l.stage));
+  bar.innerHTML = LPX.selMode ? `<b>${LPX.sel.size} selected</b>
+    <button class="gold-btn" ${LPX.sel.size ? '' : 'disabled'} id="lpxDiveSel" onclick="lpxDiveSelected()">Deep dive ${LPX.sel.size || ''} selected</button>
+    <a class="tpl-link" onclick="lpxSelNoContact()">Select all open leads with no contact email (${noContact.length})</a>
+    <a class="tpl-link" onclick="LPX.sel.clear();lpxRender()">Clear</a>
+    <span class="rfx-sub">Tap cards to tick them. About 2p each, free if dived in the last 30 days.</span>` : '';
+}
+function lpxSelNoContact(){ LPX.list.filter(l => !l.email && !['converted','lost','archived'].includes(l.stage)).forEach(l => LPX.sel.add(l.id)); lpxRender(); }
+async function lpxDiveSelected(){
+  const ids = [...LPX.sel]; if(!ids.length) return;
+  let done = 0, found = 0; const failed = [];
+  const btn = document.getElementById('lpxDiveSel');
+  for(const id of ids){
+    const l = LPX.list.find(x => x.id === id); if(!l) continue;
+    if(btn){ btn.disabled = true; btn.textContent = `Deep dive ${done + failed.length + 1} of ${ids.length}...`; }
+    try{
+      if(l.virtual) await lpxSave(l, {});
+      const j = await b2Post('/api/lead-pipeline/' + encodeURIComponent(l.id) + '/deep-dive', {});
+      done++; if(j.dive && (j.dive.people || []).length) found++;
+      LPX.sel.delete(id);
+    }catch(e){ failed.push(`${l.company}: ${e.message}`); if(/limit/i.test(e.message)) break; }
+  }
+  lpxRender();
+  showToast(`${done} deep dive${done === 1 ? '' : 's'} done, people found at ${found}${failed.length ? `. Not done: ${failed.slice(0, 2).join('; ')}` : ''}. Open each lead to pick the contact.`);
+}
+
 /* ---------- Build 86: Company Finder (2027 Growth Map) ----------
    Employers in the industries behind the World Economic Forum's fastest and largest growing jobs to 2032.
    Found from Companies House by industry code; Add to leads puts them in the Lead Pipeline at Identified. */
@@ -17924,7 +18024,7 @@ function cfRender(){
   CF.page = Math.min(Math.max(1, CF.page), pages);
   const shown = list.slice((CF.page - 1) * per, CF.page * per);
   // build 87: select several companies and add them to leads in one go (only companies still To work can be picked)
-  const pickable = new Set(list.filter(c => c.status === 'new' && !c.is_client && !c.is_lead).map(c => c.id));
+  const pickable = new Set(list.filter(c => (c.status === 'new' && !c.is_client && !c.is_lead) || c.status === 'added').map(c => c.id));
   [...CF.sel].forEach(id => { if(!pickable.has(id)) CF.sel.delete(id); });
   CF.shownPick = shown.filter(c => pickable.has(c.id)).map(c => c.id);
   CF.pickable = [...pickable];
@@ -17932,14 +18032,16 @@ function cfRender(){
   if(sp){ sp.checked = CF.shownPick.length > 0 && CF.shownPick.every(id => CF.sel.has(id)); sp.disabled = !CF.shownPick.length; }
   document.getElementById('cfBulk').innerHTML = CF.sel.size ? `<b>${CF.sel.size} selected</b>
     <button class="gold-btn" id="cfBulkAdd" onclick="cfBulkAdd()">Add ${CF.sel.size} to leads</button>
+    <button class="gold-btn" id="cfBulkDive" onclick="cfBulkDive()" title="Adds them to leads first if needed, then finds a contact. About 2p each">Deep dive ${CF.sel.size}</button>
     <button class="cancel" style="padding:8px 12px;border:1px solid var(--border);background:#fff;border-radius:2px;font-family:inherit;font-size:13px;cursor:pointer;" onclick="cfBulkDismiss()">Dismiss selected</button>
     ${pickable.size > CF.sel.size ? `<a class="tpl-link" onclick="cfSelectAll()">Select all ${pickable.size} matching</a>` : ''}
     <a class="tpl-link" onclick="CF.sel.clear();cfRender()">Clear</a>` : '';
   document.getElementById('cfBody').innerHTML = shown.length ? shown.map(c => {
     const id = esc(c.id);
-    const acts = c.status === 'new' ? `<button class="gold" onclick="cfAct('${id}','add')">Add to leads</button><button onclick="cfAct('${id}','dismiss')">Dismiss</button>`
+    const diveBtn = `<button onclick="cfDive('${id}')" ${CF.diving && CF.diving.has(c.id) ? 'disabled' : ''}>${CF.diving && CF.diving.has(c.id) ? 'Diving...' : c.dived ? 'View contact' : 'Deep dive'}</button>`;
+    const acts = c.status === 'new' ? `<button class="gold" onclick="cfAct('${id}','add')">Add to leads</button>${diveBtn}<button onclick="cfAct('${id}','dismiss')">Dismiss</button>`
       : c.status === 'dismissed' ? `<button onclick="cfAct('${id}','restore')">Restore</button>`
-      : `<button onclick="switchTab('leadPipeline')">Open pipeline</button>`;
+      : `${diveBtn}<button onclick="cfOpenLead('${id}')">Open lead</button>`;
     return `<tr class="rfx-row">
       <td>${pickable.has(c.id) ? `<input type="checkbox" ${CF.sel.has(c.id) ? 'checked' : ''} onclick="cfToggle('${id}', this.checked)">` : ''}</td>
       <td class="strong">${esc(c.name)}<div><span class="rfx-pill g27">2027 Growth</span>${c.is_client ? '<span class="rfx-pill client">Client</span>' : ''}${c.is_lead ? '<span class="rfx-pill lead">Already a lead</span>' : ''}${c.status === 'added' && c.owner ? `<span class="rfx-pill">Owner ${esc(c.owner)}</span>` : ''}</div>
@@ -17977,7 +18079,44 @@ async function cfBulk(action){
   const msg = `${done} compan${done === 1 ? 'y' : 'ies'} ${what}${failed.length ? `, ${failed.length} not done (${failed.slice(0, 2).join('; ')})` : ''}`;
   if(action === 'add' && done) showToastActions(msg, [{label:'Open pipeline', fn: () => switchTab('leadPipeline')}]); else showToast(msg);
 }
-function cfBulkAdd(){ return cfBulk('add'); }
+function cfBulkAdd(){ CF.sel.forEach(id => { const c = CF.data.companies.find(x => x.id === id); if(c && c.status === 'added') CF.sel.delete(id); }); return cfBulk('add'); }
+// build 88: deep dive from Company Finder (adds to leads first), single or batch
+CF.diving = new Set();
+async function cfDive(id){
+  const c = CF.data.companies.find(x => x.id === id); if(!c) return;
+  if(c.dived && c.lead_id) return cfOpenLead(id);
+  CF.diving.add(id); cfRender();
+  try{
+    const j = await b2Post(`/api/growth-2027/companies/${encodeURIComponent(id)}/deep-dive`, {});
+    Object.assign(c, j.company || {}, {dived: true});
+    const n = ((j.dive && j.dive.people) || []).length;
+    showToastActions(`${c.name}: ${n} ${n === 1 ? 'person' : 'people'} found`, [{label:'Pick the contact', fn: () => cfOpenLead(id)}]);
+  }catch(e){ showToast('Deep dive failed: ' + e.message); }
+  finally{ CF.diving.delete(id); cfRender(); }
+}
+async function cfBulkDive(){
+  const ids = [...CF.sel]; if(!ids.length || CF.busy) return;
+  CF.busy = true; let done = 0, found = 0; const failed = [];
+  const btn = document.getElementById('cfBulkDive');
+  for(const id of ids){
+    const c = CF.data.companies.find(x => x.id === id);
+    if(btn) btn.textContent = `Deep dive ${done + failed.length + 1} of ${ids.length}...`;
+    try{
+      const j = await b2Post(`/api/growth-2027/companies/${encodeURIComponent(id)}/deep-dive`, {});
+      if(c) Object.assign(c, j.company || {}, {dived: true});
+      done++; if(((j.dive && j.dive.people) || []).length) found++; CF.sel.delete(id);
+    }catch(e){ failed.push(`${c ? c.name : id}: ${e.message}`); if(/limit/i.test(e.message)) break; }
+  }
+  CF.busy = false; cfRender();
+  showToastActions(`${done} deep dive${done === 1 ? '' : 's'} done, people found at ${found}${failed.length ? `. Not done: ${failed.slice(0, 2).join('; ')}` : ''}. Pick each contact in the Pipeline.`, [{label:'Open pipeline', fn: () => switchTab('leadPipeline')}]);
+}
+async function cfOpenLead(id){
+  const c = CF.data.companies.find(x => x.id === id);
+  switchTab('leadPipeline');
+  try{ if(typeof lpxLoad === 'function') await lpxLoad(); }catch(e){}
+  const l = c && LPX.list.find(x => x.id === c.lead_id || rfxNorm(x.company) === rfxNorm(c.name));
+  if(l) lpxOpen(l.id);
+}
 function cfBulkDismiss(){ return cfBulk('dismiss'); }
 function cfPer(n){ CF.per = n; CF.page = 1; cfRender(); }
 
@@ -18874,7 +19013,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '17 Dec 2026 - build 87 (Company Finder: tick several companies, or Select all matching, then Add to leads or Dismiss selected in one go; earlier: build 86 (Company Finder tab under Lead Generation: 2027 Growth industries from the World Economic Forum list, Find companies, Add to leads, Dismiss, hiring now from Role Finder; Role Finder shows 2027 Growth and Low priority tags with a filter; earlier: build 85 (Library: new Sales and client documents tab first, with Preview, Download, Download as PDF for Word files, Send by email through Emails to review, Copy web link, earlier versions, and Add document or new version for Daniel Brown; documents that show what we charge are marked Owner only and hidden from the team; the old Documents tab is now Team documents; earlier: build 84 (This year at a glance at the top of Finance: turnover, personal transfers in, spending, made less spent; VAT threshold watch: bank payments with no invoice and income added by hand are counted and listed, with a warning when the bank history does not cover the 12 months; earlier: build 83 (Bank: Transfer (my own money) now stays showing on a payment in after the page reloads; the payer is remembered as your own account, listed under Your own accounts with Remove; earlier: build 82.3 (Bulk submission button on every role board: pick everyone in Ready to Submit, review or generate drafts in the same list, then one email to one contact with all their documents; Send as one submission in Select mode and Bulk submission for this role on the candidate card; earlier: build 82.2 (Client Gifts draws each card from its message as you type, ready to save and download for print; earlier: build 82 (Marketing has a Client Gifts tab: who gets what, card messages, Mark sent, Log call, clients not on the list yet, paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: type, margin bands, charge line by line, week counter, Joining client payroll, guarantee check, Assignment Confirmation, alerts under Needs attention, Trial and Cover in KPI Reporting; earlier: build 80 (site editor: Linked contact and Entrance photo with caption, shown on the client card; interviews and packs use the site linked to the interviewer or the role contact; earlier: build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))))))))))))))))))))))))';
+var PAGE_BUILD = '17 Dec 2026 - build 88 (Pipeline: Select mode to tick cards and Deep dive selected, Select all open leads with no contact email, No contact email yet on cards, Find a contact section on every lead with the deep dive and Use this contact; Company Finder: Deep dive on each row and for the ticked companies, Open lead; earlier: build 87 (Company Finder: tick several companies, or Select all matching, then Add to leads or Dismiss selected in one go; earlier: build 86 (Company Finder tab under Lead Generation: 2027 Growth industries from the World Economic Forum list, Find companies, Add to leads, Dismiss, hiring now from Role Finder; Role Finder shows 2027 Growth and Low priority tags with a filter; earlier: build 85 (Library: new Sales and client documents tab first, with Preview, Download, Download as PDF for Word files, Send by email through Emails to review, Copy web link, earlier versions, and Add document or new version for Daniel Brown; documents that show what we charge are marked Owner only and hidden from the team; the old Documents tab is now Team documents; earlier: build 84 (This year at a glance at the top of Finance: turnover, personal transfers in, spending, made less spent; VAT threshold watch: bank payments with no invoice and income added by hand are counted and listed, with a warning when the bank history does not cover the 12 months; earlier: build 83 (Bank: Transfer (my own money) now stays showing on a payment in after the page reloads; the payer is remembered as your own account, listed under Your own accounts with Remove; earlier: build 82.3 (Bulk submission button on every role board: pick everyone in Ready to Submit, review or generate drafts in the same list, then one email to one contact with all their documents; Send as one submission in Select mode and Bulk submission for this role on the candidate card; earlier: build 82.2 (Client Gifts draws each card from its message as you type, ready to save and download for print; earlier: build 82 (Marketing has a Client Gifts tab: who gets what, card messages, Mark sent, Log call, clients not on the list yet, paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: type, margin bands, charge line by line, week counter, Joining client payroll, guarantee check, Assignment Confirmation, alerts under Needs attention, Trial and Cover in KPI Reporting; earlier: build 80 (site editor: Linked contact and Entrance photo with caption, shown on the client card; interviews and packs use the site linked to the interviewer or the role contact; earlier: build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1))))))))))))))))))))))))))))))))))))))';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
