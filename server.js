@@ -33,6 +33,7 @@ import { londonToday, monthOf, readPayrollSettings, validOverride, payDateFor, p
 import { computeTargets, backwardsTargets, historicalRatios, normaliseGoal, targetsForPerson, personProgress, goalProgress, salesByLine, SERVICE_LINES, cleanLine } from './targets.js'; // build 67
 import * as growth from './growth.js'; // build 76: growth engine rules
 import * as gifts from './gifts.js'; // build 82: client gifts rules
+import * as libFiles from './library-files.js'; // build 85: Library sales and client documents
 import * as bridge from './bridge.js'; // build 77: Perm Bridge rules
 import * as bridgeStarter from './bridge-starter.js'; // build 77.2: starter details and P45
 import * as bridgeDocs from './bridge-docs.js'; // build 77.2: Perm Bridge contract and ADF
@@ -342,6 +343,7 @@ const TABLE_GROUPS = {
   'Mailbox Log': 'system', 'Mail Suggestions': 'system', 'Mail Do Not Log': 'system', // build 66
   'Company Settings': 'clients', 'Contact Audience': 'clients',
   'Client Gifts': 'clients', // build 82
+  'Library Files': 'records', // build 85
   'Gap Problems': 'clients', 'Gap Briefs': 'clients', 'Gap Sends': 'clients', 'Cold Sequences': 'clients', 'Cold Sends': 'clients', 'Cold Picks': 'clients', 'Mail Scan': 'clients',
   'Users': 'auth',
 };
@@ -18379,7 +18381,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '15 Dec 2026 - build 84 (VAT threshold watch also counts client payments in the bank with no invoice in the workspace and income added by hand, so invoices raised before the dashboard are included; earlier: build 83 (bank: a payer marked as Transfer (my own money) is remembered as your own account, its other unmatched payments in are filed the same way and new ones from it come in as transfers; Client payment takes it off the list; earlier: build 82.1 (the Gravesend Business Coordinator role and the Gravesend site are no longer put back to their first details when the server restarts; earlier: build 82 (Marketing, Client Gifts: one row for each parcel with items, card message, address and send date; marking it sent sets a follow up call for the account owner; tasks for the new year list, parcels due out, follow up calls and a welcome gift for each new client, closed by themselves; paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: margin bands, NI always in the charge, week 10, 12 and 13 alerts, joining the client payroll with the conversion or transfer fee invoiced, guarantee check, Assignment Confirmation, Terms v2.1; earlier: build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach)))))))))))))))))))))))';
+const SERVER_BUILD = '17 Dec 2026 - build 85 (Library sales and client documents: /api/library/files lists, opens, uploads and versions them, Terms, Pricing, Talent Partnership, Data Sharing Agreement and Welcome Letter built as blank PDFs from the onboarding documents, owner only documents never sent to the team, Send by email goes to Emails to review with the file attached from the sender mailbox; earlier: build 84 (VAT threshold watch also counts client payments in the bank with no invoice in the workspace and income added by hand, so invoices raised before the dashboard are included; earlier: build 83 (bank: a payer marked as Transfer (my own money) is remembered as your own account, its other unmatched payments in are filed the same way and new ones from it come in as transfers; Client payment takes it off the list; earlier: build 82.1 (the Gravesend Business Coordinator role and the Gravesend site are no longer put back to their first details when the server restarts; earlier: build 82 (Marketing, Client Gifts: one row for each parcel with items, card message, address and send date; marking it sent sets a follow up call for the account owner; tasks for the new year list, parcels due out, follow up calls and a welcome gift for each new client, closed by themselves; paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: margin bands, NI always in the charge, week 10, 12 and 13 alerts, joining the client payroll with the conversion or transfer fee invoiced, guarantee check, Assignment Confirmation, Terms v2.1; earlier: build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))))))))))))))))';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -21690,6 +21692,12 @@ async function outboxRender(o) {
     return { ...item, payload: p, sender: m.sender, hasFeedbackLink: m.hasFeedbackLink };
   }
   if (o.kind === 'ella_report') return reportsEllaOutboxItem(o, p);
+  if (o.kind === 'library_mail') { // build 85
+    const plan = await libMailPlan(p);
+    const item = { key: 'library_mail', label: 'Library document', to: o.to, from: plan.sp.email ? `${plan.sp.fullName} <${plan.sp.email}>` : `Live 2 Help Recruitment <${MAIL_SENDER}>`, subject: p.subject, text: p.text, attachmentNames: plan.attachmentNames };
+    item.hash = onbEmailHash(item);
+    return { ...item, payload: p, plan };
+  }
   if (o.kind === 'bridge_mail') {
     const plan = await bridgeMailPlan(p);
     const item = { key: 'bridge_mail', label: plan.label + (plan.cc ? ` (Cc ${plan.cc})` : ''), to: plan.to, from: `${profileOf('dan').fullName} <${plan.from}>`, subject: plan.subject, text: plan.text, attachmentNames: plan.attachments.map(a => a.filename) };
@@ -21701,7 +21709,7 @@ async function outboxRender(o) {
 // build 65: Ella's performance report waits here for Daniel Brown to add a note and send it. Nobody else can see, open, skip or send it.
 function ownerOnly(req) { return isAdmin(req) && !(req.user && req.user.va); }
 // build 81: Perm Bridge emails (invoices, fees, payroll, contracts) are read and sent by Daniel Brown only, like the rest of Perm Bridge
-const outboxOwnerOnly = o => o.kind === 'ella_report' || o.kind === 'bridge_mail';
+const outboxOwnerOnly = o => o.kind === 'ella_report' || o.kind === 'bridge_mail' || (o.kind === 'library_mail' && (() => { try { return !!JSON.parse(o.payload || '{}').owner; } catch (e) { return true; } })()); // build 85: a priced document stays with Daniel Brown
 app.get('/api/outbox', async (req, res) => {
   try {
     const all = (await emailOutboxTable.list()).filter(o => !outboxOwnerOnly(o) || ownerOnly(req));
@@ -21787,6 +21795,16 @@ app.post('/api/outbox/:id/send', async (req, res) => {
       const info = await emailTransporter.sendMail({ from: plan.from, to: plan.to, cc: plan.cc || undefined, subject: plan.subject, text: plan.text, attachments: plan.attachments, headers: plan.headers });
       await bridgeMailLog(me, plan, info);
       await plan.after(auditActorOf(req));
+    }
+    else if (o.kind === 'library_mail') { // build 85: from the person who prepared it, with the document attached
+      const counts = await mailCounts(me);
+      if (counts.today >= MAIL_DAILY_LIMIT) return res.status(429).json({ error: `Today's limit of ${MAIL_DAILY_LIMIT} emails through Microsoft 365 has been reached. Try again tomorrow.` });
+      const { sp, file } = it.plan;
+      const fromAddr = sp.email || MAIL_SENDER;
+      const info = await engineMail.send({ route: 'm365', from: fromAddr, fromName: sp.email ? sp.fullName : 'Live 2 Help Recruitment', replyTo: fromAddr, to: o.to, subject: it.subject, text: it.text, kind: 'library',
+        user: me, attachments: [{ filename: file.name, content: file.buf.toString('base64'), contentType: file.mime }], meta: { ref: 'library', company: o.company || '' } });
+      const now = new Date().toISOString();
+      await mailLogTable.append({ id: 'em-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), at: now, day: rfxToday(), user: me, from: fromAddr, to: o.to, cc: '', subject: it.subject, kind: 'library', company: o.company || '', role: '', entity: o.name, attachments: file.name, message_id: String((info && info.messageId) || '').replace(/[<>]/g, ''), status: 'sent', event_at: now, ref: 'library' }).catch(() => {});
     }
     else if (o.kind === 'ella_report') {
       const sent = await reportsSendElla(o, it, me);
@@ -28534,6 +28552,168 @@ app.delete('/api/client-gifts/:id', giftRoute(req => giftLock(async () => {
   giftTidy();
   return { ok: true };
 })));
+
+/* ============================================================
+   Build 85: Library > Sales and client documents. Rules in library-files.js.
+   System documents (Terms, Pricing, Talent Partnership, Data Sharing Agreement, Welcome Letter) are built
+   as blank PDFs from /onboarding-docs, so the Library always has the current wording.
+   Drive documents live in Live2Help > Library. Uploading a new file makes the next version; old ones are kept.
+   Audience 'owner' (anything showing what we charge) is Daniel Brown only, on the server, never sent to anyone else.
+   Send by email writes the email to Emails to review with the file attached. Nothing goes until it is read and sent.
+   ============================================================ */
+const LIBRARY_FOLDER_ID = process.env.LIBRARY_FOLDER_ID || '1dtO7tEviV14GJ6WZ9TdAOTx6weaZ1KP1';
+const libraryTable = makeSimpleTable({ tab: 'Library Files', header: libFiles.LIBRARY_HEADER, path: null, label: 'Library file', seed: libFiles.DRIVE_SEED });
+const libBad = (m, code = 400) => Object.assign(new Error(m), { code });
+let libChain = Promise.resolve();
+const libLock = fn => { const run = libChain.then(fn); libChain = run.catch(() => {}); return run; };
+function libSystemDocs() {
+  return libFiles.SYSTEM_DOCS.map(d => {
+    const raw = ONB_DOC_RAW[d.key] || '';
+    let meta = {}; try { meta = onbDocs.parseDoc(raw).meta || {}; } catch (e) { meta = {}; }
+    const ver = /^version\s/i.test(String(meta.version || '')) ? String(meta.version).replace(/^version\s+/i, '') : '';
+    return { ...d, source: 'system', file_name: d.name + '.pdf', mime: 'application/pdf', version: ver || 'Current', updated_at: '', updated_by: 'system', history: '[]', archived: 'FALSE', public_url: d.public_url || '' };
+  }).filter(d => ONB_DOC_RAW[d.key]);
+}
+async function libAll() {
+  const rows = (await libraryTable.list()).filter(r => r && r.id && !libFiles.isTrue(r.archived)).map(r => ({ ...r, source: 'drive' }));
+  return [...libSystemDocs(), ...rows];
+}
+async function libFind(id, admin) {
+  const d = (await libAll()).find(x => x.id === id);
+  if (!libFiles.canSee(d, admin)) throw libBad('Document not found', 404);
+  return d;
+}
+// The file itself: { buf, name, mime }. A Word file can also come back as a PDF (Drive converts a temporary copy).
+async function libFileOf(d, { version, pdf } = {}) {
+  if (d.source === 'system') {
+    const raw = ONB_DOC_RAW[d.key];
+    const { meta, blocks } = onbDocs.parseDoc(onbDocs.fillPlaceholders(raw, libFiles.blankVars(raw)));
+    const buf = await onbDocs.buildDocPdf({ PDFDocument, logo: onbLogo(), meta, blocks, sign: null });
+    return { buf, name: libFiles.safeFileName(d.name, 'pdf'), mime: 'application/pdf' };
+  }
+  let f = { file_id: d.file_id, file_name: d.file_name, mime: d.mime };
+  if (version && String(version) !== String(d.version)) {
+    const h = libFiles.parseHistory(d.history).find(x => String(x.version) === String(version));
+    if (!h) throw libBad('That version is not kept', 404);
+    f = h;
+  }
+  const read = async drive => {
+    const meta = await drive.files.get({ fileId: f.file_id, fields: 'name,mimeType' });
+    const mime = String(meta.data.mimeType || f.mime || 'application/octet-stream');
+    if (mime.startsWith('application/vnd.google-apps')) {
+      const r = await drive.files.export({ fileId: f.file_id, mimeType: 'application/pdf' }, { responseType: 'arraybuffer' });
+      return { buf: Buffer.from(r.data), mime: 'application/pdf', ext: 'pdf' };
+    }
+    const r = await drive.files.get({ fileId: f.file_id, alt: 'media' }, { responseType: 'arraybuffer' });
+    return { buf: Buffer.from(r.data), mime, ext: libFiles.extOf(f.file_name || meta.data.name, mime) };
+  };
+  let out;
+  try { out = await read(getUploadDriveClient()); } catch (e) { out = await read(getDriveClient()); }
+  const ver = version && String(version) !== String(d.version) ? ` v${version}` : '';
+  if (pdf && out.ext === 'docx') {
+    const up = getUploadDriveClient();
+    const tmp = await up.files.create({ requestBody: { name: `tmp library convert ${Date.now()}`, mimeType: 'application/vnd.google-apps.document', parents: [LIBRARY_FOLDER_ID] },
+      media: { mimeType: out.mime, body: Readable.from(out.buf) }, fields: 'id' });
+    try {
+      const r = await up.files.export({ fileId: tmp.data.id, mimeType: 'application/pdf' }, { responseType: 'arraybuffer' });
+      return { buf: Buffer.from(r.data), name: libFiles.safeFileName(d.name + ver, 'pdf'), mime: 'application/pdf' };
+    } finally { up.files.delete({ fileId: tmp.data.id }).catch(() => {}); }
+  }
+  return { buf: out.buf, name: libFiles.safeFileName(d.name + ver, out.ext), mime: out.mime };
+}
+async function libUpload(file, name) {
+  const buf = Buffer.from(String(file.base64 || ''), 'base64');
+  if (!buf.length) throw libBad('Choose a file to upload');
+  if (buf.length > 10 * 1024 * 1024) throw libBad('Keep the file under 10MB');
+  const ext = libFiles.extOf(file.name, file.type);
+  const fileName = libFiles.safeFileName(name, ext);
+  const created = await getUploadDriveClient().files.create({ requestBody: { name: fileName, parents: [LIBRARY_FOLDER_ID] },
+    media: { mimeType: String(file.type || 'application/octet-stream'), body: Readable.from(buf) }, fields: 'id,name,mimeType' });
+  return { id: created.data.id, name: fileName, mime: String(created.data.mimeType || file.type || '') };
+}
+const libRoute = fn => async (req, res) => {
+  try { res.json(await fn(req)); }
+  catch (e) {
+    if (e.previewBlocked) return res.status(403).json({ error: e.message });
+    if (!e.code) console.error('library error:', e.message);
+    res.status(e.code || 500).json({ error: e.code ? e.message : friendlyDriveError(e) });
+  }
+};
+app.get('/api/library/files', libRoute(async req => {
+  const admin = isAdmin(req);
+  const docs = (await libAll()).filter(d => libFiles.canSee(d, admin)).map(d => libFiles.docOut(d, admin)).sort(libFiles.sortDocs);
+  return { data: docs, groups: libFiles.LIBRARY_GROUPS, canManage: admin };
+}));
+app.get('/api/library/files/:id/file', async (req, res) => {
+  try {
+    const admin = isAdmin(req);
+    const d = await libFind(req.params.id, admin);
+    if (req.query.v && !admin) throw libBad('Document not found', 404);
+    const f = await libFileOf(d, { version: req.query.v, pdf: req.query.format === 'pdf' });
+    res.setHeader('Content-Type', f.mime);
+    res.setHeader('Content-Disposition', `${req.query.download === '1' ? 'attachment' : 'inline'}; filename="${f.name.replace(/"/g, '')}"`);
+    res.setHeader('Cache-Control', 'private, no-store');
+    res.end(f.buf);
+  } catch (e) {
+    if (!e.code) console.error('library file error:', e.message);
+    res.status(e.code || 500).json({ error: e.code ? e.message : friendlyDriveError(e) });
+  }
+});
+app.post('/api/library/files', requireAdmin, libRoute(req => libLock(async () => {
+  const b = req.body || {};
+  const m = libFiles.validMeta(b); if (m.error) throw libBad(m.error);
+  if (!b.file || !b.file.base64) throw libBad('Choose a file to upload');
+  const up = await libUpload(b.file, m.name);
+  const row = { id: 'lib-' + Date.now().toString(36) + crypto.randomBytes(2).toString('hex'), ...m, file_id: up.id, file_name: up.name, mime: up.mime, version: '1',
+    updated_at: new Date().toISOString(), updated_by: actorOf(req), history: '[]', archived: 'FALSE', sort: '50' };
+  const saved = await libraryTable.upsert(row);
+  auditLog(auditActorOf(req), 'added', 'library document', row.name, row.audience === 'owner' ? 'owner only' : 'everyone');
+  return { ok: true, data: libFiles.docOut(saved, true) };
+})));
+app.post('/api/library/files/:id', requireAdmin, libRoute(req => libLock(async () => {
+  const b = req.body || {};
+  const row = (await libraryTable.list()).find(x => x.id === req.params.id && !libFiles.isTrue(x.archived));
+  if (!row) { const sys = libFiles.SYSTEM_DOCS.some(x => x.id === req.params.id); throw libBad(sys ? 'This document is built from the onboarding documents in the code, so it always matches what clients sign. Ask for a change to the wording instead.' : 'Document not found', sys ? 400 : 404); }
+  const m = libFiles.validMeta({ ...row, ...b }); if (m.error) throw libBad(m.error);
+  let next = { ...row, ...m };
+  if (b.file && b.file.base64) {
+    const up = await libUpload(b.file, m.name);
+    next = libFiles.nextVersion(next, up, actorOf(req), new Date().toISOString());
+  }
+  const saved = await libraryTable.upsert(next);
+  auditLog(auditActorOf(req), b.file ? 'new version' : 'updated', 'library document', saved.name, b.file ? 'v' + saved.version : '');
+  return { ok: true, data: libFiles.docOut(saved, true) };
+})));
+app.post('/api/library/files/:id/archive', requireAdmin, libRoute(req => libLock(async () => {
+  const row = (await libraryTable.list()).find(x => x.id === req.params.id);
+  if (!row) throw libBad('Document not found', 404);
+  await libraryTable.upsert({ ...row, archived: 'TRUE', updated_at: new Date().toISOString(), updated_by: actorOf(req) });
+  auditLog(auditActorOf(req), 'archived', 'library document', row.name, 'file kept in Drive');
+  return { ok: true };
+})));
+// Send by email: written to Emails to review from the sender's own mailbox, with the document attached
+app.post('/api/library/files/:id/email', libRoute(async req => {
+  const admin = isAdmin(req);
+  const d = await libFind(req.params.id, admin);
+  const b = req.body || {};
+  const to = mailAddrs(b.to);
+  if (!to.length || to.some(x => !onbEmailOk(x))) throw libBad('Add a valid email address to send to');
+  const me = actorOf(req), sp = profileOf(me);
+  const dflt = libFiles.defaultEmail(d, sp.fullName);
+  const subject = libFiles.cleanName(b.subject || dflt.subject, 250);
+  const text = String(b.text || dflt.text).replace(/\r\n/g, '\n').slice(0, 8000);
+  const ob = await outboxAdd({ kind: 'library_mail', company: libFiles.cleanName(b.company || ''), name: d.name, to: to.join(', '), subject,
+    payload: { doc_id: d.id, version: d.version || '', owner: d.audience === 'owner', sender: me, pdf: !!b.pdf, subject, text } });
+  auditLog(auditActorOf(req), 'email prepared', 'library document', d.name, to.join(', '));
+  return { ok: true, outbox_id: ob.id };
+}));
+async function libMailPlan(p) {
+  const d = (await libAll()).find(x => x.id === p.doc_id);
+  if (!d) throw new Error('That document is no longer in the Library. Skip this email.');
+  const sp = profileOf(p.sender || 'dan');
+  const f = await libFileOf(d, { pdf: p.pdf });
+  return { doc: d, sp, file: f, attachmentNames: [f.name] };
+}
 
 
 app.listen(PORT, () => console.log(`Server running on port ${PORT}`));
