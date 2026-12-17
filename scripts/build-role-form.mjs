@@ -488,11 +488,13 @@ ${def.sections.map(s => `      <fieldset>
 `;
 }
 
-// Build 76.3: every role form asks for the current employer and the reason for leaving, in About you.
+// Build 76.3: every role form asks for the current employer and the reason for leaving, in About you (build 89: and the job title there).
 // The labels are fixed because the server reads them by label to log the employer as a prospect.
 export const STANDARD_ABOUT = [
   { key: 'current_employer', label: 'Who is your current or most recent employer?', sheet: 'Current employer', type: 'text', max: 200,
     hint: 'If you are not working at the moment, put your most recent employer' },
+  // build 89: the title they hold there, so the company can be approached about that role
+  { key: 'current_job_title', label: 'What is your job title there?', sheet: 'Job title at current employer', type: 'text', max: 120, required: false },
   { key: 'reason_for_leaving', label: 'Why are you looking to leave, or why did you leave?', sheet: 'Reason for leaving', type: 'textarea', max: 1000 },
 ];
 function withStandardQuestions(def) {

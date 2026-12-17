@@ -33,6 +33,7 @@ import { planMove, belongsTo, retarget, rekey, invoiceFollows, summaryText } fro
 import { londonToday, monthOf, readPayrollSettings, validOverride, payDateFor, payrollWatch, currentPayrollMonth, bannerFor, reminderFor, payrollPack, bridgePayroll, clawbackCheck, payrollBankCheck, payrollEmail, runRecords, monthName as payrollMonthName } from './payroll.js'; // build 64
 import { computeTargets, backwardsTargets, historicalRatios, normaliseGoal, targetsForPerson, personProgress, goalProgress, salesByLine, SERVICE_LINES, cleanLine } from './targets.js'; // build 67
 import * as growth from './growth.js'; // build 76: growth engine rules
+import * as so from './spec-outreach.js'; // build 89: spec outreach to candidate employer and referee leads
 import * as gifts from './gifts.js'; // build 82: client gifts rules
 import * as libFiles from './library-files.js'; // build 85: Library sales and client documents
 import * as bridge from './bridge.js'; // build 77: Perm Bridge rules
@@ -346,6 +347,7 @@ const TABLE_GROUPS = {
   'Client Gifts': 'clients', // build 82
   'Library Files': 'records', // build 85
   'Gap Problems': 'clients', 'Gap Briefs': 'clients', 'Gap Sends': 'clients', 'Cold Sequences': 'clients', 'Cold Sends': 'clients', 'Cold Picks': 'clients', 'Mail Scan': 'clients',
+  'Spec Outreach': 'clients', // build 89
   'Users': 'auth',
 };
 const SIMPLE_TABLES = []; // every makeSimpleTable table, for import, copy back and the nightly backup
@@ -2656,7 +2658,8 @@ async function handleRoleFormApplication(req, res, slug) {
       // build 76.3: current employer and reason for leaving are standard questions on every role form
       const ansOf = re => (answers.find(a => re.test(a.label)) || {}).value || '';
       const curEmp = ansOf(/^current (or most recent )?employer$/i), whyLeave = ansOf(/^reason for leaving$/i);
-      if (curEmp) await growthCapture({ name: cleanName, email, role: vacancy, company: String(role.company || '').trim(), employer: curEmp, reason: whyLeave, source: 'Candidate employer' }).catch(e => console.error('employer capture failed:', e.message));
+      const curTitle = ansOf(/^job title at current employer$/i); // build 89
+      if (curEmp) await growthCapture({ name: cleanName, email, role: vacancy, company: String(role.company || '').trim(), employer: curEmp, reason: whyLeave, title: curTitle, source: 'Candidate employer' }).catch(e => console.error('employer capture failed:', e.message));
     } catch (poolErr) {
       console.error('Could not create pool record for application:', poolErr.message);
     }
@@ -2843,7 +2846,7 @@ app.post('/api/applications/:role', async (req, res) => {
       location,
       salaryExpectation,
       // build 76.3: current employer and reason for leaving ride in the notes column (this tab has a fixed layout)
-      [additionalInfo || '', req.body.currentEmployer ? 'Current employer: ' + String(req.body.currentEmployer).slice(0, 200) : '', req.body.reasonForLeaving ? 'Reason for leaving: ' + String(req.body.reasonForLeaving).slice(0, 1000) : ''].filter(Boolean).join('\n\n'),
+      [additionalInfo || '', req.body.currentEmployer ? 'Current employer: ' + String(req.body.currentEmployer).slice(0, 200) : '', req.body.currentJobTitle ? 'Job title at current employer: ' + String(req.body.currentJobTitle).slice(0, 120) : '', req.body.reasonForLeaving ? 'Reason for leaving: ' + String(req.body.reasonForLeaving).slice(0, 1000) : ''].filter(Boolean).join('\n\n'),
       '',        // Company - assigned by Ella
       '',        // Contact - assigned by Ella
       'applied', // Status
@@ -2874,7 +2877,7 @@ app.post('/api/applications/:role', async (req, res) => {
       if (saved) await attachCvToPool(poolId, saved);
       await stampPoolSource(poolId, req.body);
       await mergeTalentPoolOnApplication(poolId, email, phone, roleName);
-      if (req.body.currentEmployer) await growthCapture({ name, email, role: roleName, company: '', employer: req.body.currentEmployer, reason: req.body.reasonForLeaving, source: 'Candidate employer' }).catch(e => console.error('employer capture failed:', e.message));
+      if (req.body.currentEmployer) await growthCapture({ name, email, role: roleName, company: '', employer: req.body.currentEmployer, reason: req.body.reasonForLeaving, title: req.body.currentJobTitle, source: 'Candidate employer' }).catch(e => console.error('employer capture failed:', e.message));
     } catch (poolErr) {
       console.error('Could not create pool record for application:', poolErr.message);
     }
@@ -14066,7 +14069,8 @@ const MATCH_SCORE_BATCH = 8;
 
 const poolCvIndexTable = makeSimpleTable({
   tab: 'Pool CV Index',
-  header: ['id', 'cv_file_id', 'status', 'town', 'postcode', 'lat', 'lng', 'titles', 'skills', 'profile', 'indexed_at', 'employer', 'past_employers'], // build 76.3: employers from the same read
+  header: ['id', 'cv_file_id', 'status', 'town', 'postcode', 'lat', 'lng', 'titles', 'skills', 'profile', 'indexed_at', 'employer', 'past_employers', // build 76.3: employers from the same read
+    'employer_title', 'past_titles', 'titles_read'], // build 89: the job title held at each employer (past_titles in the same order as past_employers)
   path: null,
   label: 'CV index',
 });
@@ -14157,7 +14161,8 @@ const CVINDEX_SYSTEM = `You read a candidate's CV for a UK recruitment agency an
 - Use ONLY what the CV says. Never invent.
 - town: the candidate's home town or city if shown (for example "Stoke-on-Trent"). postcode: their full home postcode only if it appears on the CV. Leave blank if not shown. Do not use an employer's address.
 - profile: about 250 words of plain factual text covering current and recent job titles, employers, sectors, systems and tools, key responsibilities, measurable achievements, qualifications and seniority. Do NOT include the person's name, email, phone number or street address. No em dashes.
-- current_employer: the company in the most recent job on the CV, exactly as written (blank if none). previous_employers: up to 5 earlier companies, most recent first. Company names only.`;
+- current_employer: the company in the most recent job on the CV, exactly as written (blank if none). previous_employers: up to 5 earlier companies, most recent first. Company names only.
+- current_job_title: the job title in that most recent job (blank if none). previous_job_titles: the job title held at each of previous_employers, in exactly the same order (one per employer; the latest title if they had several there).`;
 const CVINDEX_TOOL = {
   name: 'save_cv_profile',
   description: 'Return the searchable profile of the CV.',
@@ -14172,6 +14177,9 @@ const CVINDEX_TOOL = {
       // build 76.3: employers, read in the same call (no extra AI call)
       current_employer: { type: 'string', description: 'The employer in the most recent role on the CV, as written. Empty if not shown.' },
       previous_employers: { type: 'array', items: { type: 'string' }, description: 'Up to 5 earlier employers, most recent first.' },
+      // build 89: the job title at each employer, read in the same call
+      current_job_title: { type: 'string', description: 'The job title in the most recent role on the CV. Empty if not shown.' },
+      previous_job_titles: { type: 'array', items: { type: 'string' }, description: 'The job title held at each of previous_employers, same order and same length.' },
     },
     required: ['town', 'postcode', 'recent_titles', 'key_skills', 'profile'],
   },
@@ -14185,7 +14193,7 @@ async function indexOneCv(p) {
     const fileName = meta.data.name || p.cvFileName || 'CV';
     const kind = cvKind(fileName, meta.data.mimeType || '');
     if (!['pdf', 'docx', 'gdoc'].includes(kind) || Number(meta.data.size || 0) > 12 * 1024 * 1024) {
-      return { ...base, status: 'unreadable', town: '', postcode: '', lat: '', lng: '', titles: '', skills: '', profile: '', employer: '', past_employers: '' };
+      return { ...base, status: 'unreadable', town: '', postcode: '', lat: '', lng: '', titles: '', skills: '', profile: '', employer: '', past_employers: '', employer_title: '', past_titles: '' };
     }
     const dl = await downloadCv({ fileId: p.cvFileId, kind });
     const cvDoc = { kind: dl.kind, buffer: dl.buffer, text: dl.kind === 'docx' ? docxToText(dl.buffer) : '' };
@@ -14198,12 +14206,24 @@ async function indexOneCv(p) {
       titles: (out.recent_titles || []).join('; ').slice(0, 400), skills: (out.key_skills || []).join('; ').slice(0, 800),
       profile: String(out.profile || '').slice(0, 4000),
       employer: growth.cleanEmployer(out.current_employer).slice(0, 120),
-      past_employers: (out.previous_employers || []).map(growth.cleanEmployer).filter(Boolean).slice(0, 5).join('; ').slice(0, 400),
+      ...cvIndexEmployers(out), titles_read: 'yes',
     };
   } catch (e) {
     console.error('CV index failed for', p.id, e.message);
-    return { ...base, status: 'failed', town: '', postcode: '', lat: '', lng: '', titles: '', skills: '', profile: '', employer: '', past_employers: '' };
+    indexOneCv.lastError = e.message; // build 89: lets the target role backfill stop at the Anthropic spend limit
+    return { ...base, status: 'failed', town: '', postcode: '', lat: '', lng: '', titles: '', skills: '', profile: '', employer: '', past_employers: '', employer_title: '', past_titles: '' };
   }
+}
+// build 89: past employers and the title held at each, kept in step (an employer that is cleaned away takes its title with it)
+function cvIndexEmployers(out) {
+  const emps = Array.isArray(out.previous_employers) ? out.previous_employers : [];
+  const titles = Array.isArray(out.previous_job_titles) ? out.previous_job_titles : [];
+  const pairs = emps.map((e, i) => [growth.cleanEmployer(e), so.cleanTitle(titles[i]).replace(/;/g, ',')]).filter(p => p[0]).slice(0, 5);
+  return {
+    past_employers: pairs.map(p => p[0].replace(/;/g, ',')).join('; ').slice(0, 400),
+    employer_title: so.cleanTitle(out.current_job_title).slice(0, 80),
+    past_titles: pairs.map(p => p[1]).join('; ').slice(0, 400),
+  };
 }
 
 /* ---------- AI ranking ---------- */
@@ -15719,7 +15739,9 @@ const lpxTable = makeSimpleTable({
   header: ['id', 'company', 'stage', 'contact_name', 'job_title', 'email', 'email_status', 'phone', 'website', 'address',
     'source', 'result_id', 'role_seen', 'notes', 'lost_reason', 'owner', 'created_at', 'updated_at', 'history',
     // build 76.3: candidate employer and referee company prospects (held while the candidate is in process)
-    'hold', 'hold_reason', 'candidate_ref', 'sector'],
+    'hold', 'hold_reason', 'candidate_ref', 'sector',
+    // build 89: the role spec outreach and the deep dive aim at (cv: the candidate's title there, applied: the role they applied for, manual: typed in)
+    'target_role', 'target_role_from'],
   path: null,
   label: 'Lead',
 });
@@ -17380,7 +17402,8 @@ async function leadDiveEnsureResult(lead) {
   const ex = all.find(x => x.id === id);
   const gc = (await g27CompanyTable.list().catch(() => [])).find(c => c.lead_id === lead.id || rfxNormCompany(c.name) === rfxNormCompany(lead.company));
   const titles = g27.growthTitlesFromSeen(lead.role_seen);
-  const role = titles.length ? titles.slice(0, 2).join(', ') : String(lead.role_seen || '').split(' - ')[0].trim() || 'Hiring';
+  // build 89: a candidate employer or referee lead dives on its target role
+  const role = so.cleanTitle(lead.target_role) || (titles.length ? titles.slice(0, 2).join(', ') : String(lead.role_seen || '').split(' - ')[0].trim() || 'Hiring');
   const row = {
     ...(ex || {}), id, search_ids: '', source: LEAD_DIVE_SOURCE, source_id: lead.id, company: lead.company, role,
     location: (gc && gc.locality) || String(lead.address || '').split(',').slice(-2).join(',').trim(),
@@ -17867,6 +17890,7 @@ async function runMorningChain() {
   await step('invoiceReminders', sendInvoiceReminders);
   await step('reports', reportsMorningStep); // build 65
   await step('mailsync', mailsyncMorningStep); // build 66
+  await step('specOutreach', () => specOutDaily({ actor: 'system' })); // build 89: target roles, contact dives, the day's spec outreach queue
   const dow = new Date().toLocaleDateString('en-GB', { weekday: 'short', timeZone: 'Europe/London' });
   if (dow === 'Mon') await step('weeklyAutoScore', growthAutoScore); // build 79.4: fresh Pool match scores before the digest
   if (dow === 'Mon') await step('weeklyDigest', async () => ({ sent: await mailDan('Your Live 2 Help week at a glance', await buildDigest()) }));
@@ -17977,6 +18001,11 @@ app.post('/api/lead-pipeline', async (req, res) => {
     ['stage', 'contact_name', 'job_title', 'email', 'email_status', 'phone', 'website', 'address', 'source', 'role_seen', 'notes', 'lost_reason', 'owner'].forEach(k => { if (b[k] !== undefined) fields[k] = String(b[k]); });
     const n = rfxNormCompany(company);
     const existing = (await lpxTable.list()).find(l => rfxNormCompany(l.company) === n);
+    // build 89: a target role typed in is kept (the CV read never replaces it); clearing it lets the CV read fill it again
+    if (b.target_role !== undefined) {
+      const tr = so.cleanTitle(b.target_role);
+      if (tr !== String((existing && existing.target_role) || '')) Object.assign(fields, { target_role: tr, target_role_from: tr ? 'manual' : '' });
+    }
     // build 49.1: moving forward needs the right details for that stage
     if (fields.stage && onbGatesOn()) {
       const from = existing ? existing.stage : 'identified';
@@ -18682,7 +18711,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '17 Dec 2026 - build 88.1 (deep dives stop with a clear message when the Anthropic account has reached its spending limit, instead of saving an empty dive; a dive whose web research failed is never reused as a saved dive; earlier: build 88 (deep dive for any lead without an advert: Company Finder companies and leads, candidate employer and referee prospects, any Pipeline lead, run on a hidden Role Finder record so the limit and 30 day free reuse are shared; Use this contact puts a person from the dive on the lead (guessed addresses kept as guesses); Company Finder deep dive adds the company to leads first; cheaper deep dives: write up on Haiku 5.5 with Sonnet 5.5 as fallback, 2 web searches and 2 page reads (about 2p, was about 5p); earlier: build 87 (2027 Growth in outreach: nine 2027 Growth problems, one per growing sector, added once to the Problem chart for Gap Briefs and cold outreach; Company Finder leads get a 2027 Growth first email naming the growing roles and the World Economic Forum report, open with their sector 2027 Growth problem and are never told they were advertising; an advert for a growing role adds one line about the trend; earlier: build 86 (2027 Growth Map from the World Economic Forum Future of Jobs Report 2027: 28 UK wide Role Finder searches for the growing roles, added once and run automatically on Mondays and Thursdays with one page from each board; adverts tagged 2027 Growth or Low priority and company scores moved up or down by 10; Company Finder finds employers in 17 growing industries from Companies House by SIC code, leaves out micro, dormant and companies under 2 years old and anyone already known, and adds them to the Lead Pipeline at Identified with the sector, the sector owner and a 2027 Growth note; earlier: build 85 (Library sales and client documents: /api/library/files lists, opens, uploads and versions them, Terms, Pricing, Talent Partnership, Data Sharing Agreement and Welcome Letter built as blank PDFs from the onboarding documents, owner only documents never sent to the team, Send by email goes to Emails to review with the file attached from the sender mailbox; earlier: build 84 (VAT threshold watch also counts client payments in the bank with no invoice in the workspace and income added by hand, so invoices raised before the dashboard are included; earlier: build 83 (bank: a payer marked as Transfer (my own money) is remembered as your own account, its other unmatched payments in are filed the same way and new ones from it come in as transfers; Client payment takes it off the list; earlier: build 82.1 (the Gravesend Business Coordinator role and the Gravesend site are no longer put back to their first details when the server restarts; earlier: build 82 (Marketing, Client Gifts: one row for each parcel with items, card message, address and send date; marking it sent sets a follow up call for the account owner; tasks for the new year list, parcels due out, follow up calls and a welcome gift for each new client, closed by themselves; paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: margin bands, NI always in the charge, week 10, 12 and 13 alerts, joining the client payroll with the conversion or transfer fee invoiced, guarantee check, Assignment Confirmation, Terms v2.1; earlier: build 80.1 (Business Coordinator role added as R011 (R010 was in use), form at /apply/r011/; earlier: build 80 (client sites can be linked to a contact and carry an entrance photo printed in the Site Pack under Finding the Entrance; the interview form and pack builder pick the site linked to the interviewer or the role contact; Venesta Gravesend office added with the entrance photo and linked to Gary Edkins; R010 Business Coordinator (Sales and Projects) added for Venesta; earlier: build 79.5 (Quarterly Targets placed so far counted from the pipeline: Start Date to Month 1 with a start date in the quarter, credited to the invoice consultant, else who moved them, else the account owner, so offer portal and emailed acceptances count; earlier: build 79.4 (weekly automatic Pool matches on Role Finder adverts and leads every Monday before the digest, on Haiku 5.5, only new or changed candidates, capped at £2 a week; open client roles left out of the weekly report; earlier: build 79.3 (weekly match report also looks at worked Role Finder adverts, where Pool matches and spec sends happen, skips lost leads, and explains an empty week; earlier: build 79.2 (Pay by Bank on weekly Perm Bridge invoices: link on the PDF and in the email, the same payment page, paid automatically by the Stripe webhook, refunds put it back to unpaid; credited invoices show as cancelled on the pay page; earlier: build 79.1 (Perm Bridge payroll email to the accountant: no employer NI amount, says the Employment Allowance covers it; pay file has no Employer NI or internal cost column; earlier: build 79 (AI cost cut: deep dives search and read on Haiku 5.5 and are written up on Sonnet 5.5 from short notes, with Sonnet 4.6 as the fallback; 3 web searches and 3 page reads per deep dive; a company with a deep dive in the last 30 days reuses it for free unless refreshed; outreach drafts on Haiku 5.5; AI spend prices updated and cost per deep dive shown; earlier: build 78.4 (Perm Bridge invoices and credit notes: the address is filled in from the original invoice, sent shows as sent, credited invoices show as Credited with the credit note and no commission, every invoice including Perm Bridge weeks is on the Admin Invoices tab and counted in the KPIs, business health, digest and targets, with Perm Bridge worker cost taken off profit; earlier: build 78.3 (Edit on a Perm Bridge week that is not yet confirmed; adding a week prepares the confirmation emails without opening them, so the week can be checked first; editing after the emails went starts the confirmations again with fresh links; deleting a week skips its waiting emails; earlier: build 78.2 (pay frequency on each Perm Bridge placement, weekly or monthly: weekly workers go in the weekly Perm Bridge payroll on Fridays, monthly workers in the monthly team payroll; the contract, the hours email to the worker and the new starter email to the accountant say which; earlier: build 78.1 (hours confirmation shows hours worked not including unpaid breaks, and anyone who disagrees enters the hours actually worked; Accept their hours approves the week with those hours and invoices it; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker with a secure Confirm or Query link; the site manager confirming approves the week; anyone not answering by 17:00 on the Tuesday is taken as confirmed and noted (only once their email was sent, with a day of grace for late emails); a query holds the week; approval raises the invoice and writes its email to Emails to review; weekly payroll email to the accountant with the pay file for the Friday after, written to Emails to review once the week is confirmed; sending it records the run and stamps the weeks; mark paid; payslips added and emailed to the worker after review; accountant fee per weekly run; Today banner, Monday tasks and pay day alerts; bridge pay no longer goes in the monthly payroll; earlier: build 77.6 (accountant details in Payroll settings, bank details on starter details, accrued holiday default, permanent placement fee invoice raised from the card once a worker moves to permanent, normal fee bands and payment terms; earlier: build 77.1 (Perm Bridge contract and ADF signed online by secure link with typed or drawn signature, document hash, countersign and PDF; bridge pay joins the monthly payroll pack and mark as sent; invoice to is a contact of the client; one drop down to cancel any invoice; earlier: build 77.0 (Perm Bridge: temp to perm placements paid weekly, timesheets approved by the client, weekly invoices and credit notes on the shared L2H number sequence, credit a placement fee invoice, move to the client payroll, accountant pay file, charge rate set per hour on cost or pay, percentage or fixed; credited (void) invoices left out of unpaid, overdue and revenue; earlier: build 74.1 (rejection emails leave out the sector and future opportunity wording when those are blank; earlier: build 74 (growth engine, plan 76.1 to 76.6: placed candidates protected for 12 months after start with a badge, release by hand with a reason, left out of Pool matches, spec sends, the weekly match report and the screened candidates line in cold emails, in process candidates left out of spec sends; owner order contact, company, sector owner, then Daniel Brown, with sector owners in Settings; only Daniel Brown approves Gap Briefs and sends cold batches, still from the owner mailbox, with one approvals list; Dormant client status; current employer and reason for leaving on role forms and read from CVs, referee companies, all logged as prospects at Identified and held while the candidate is in process, backfill pitch task at Start Date; Week 1 asks what else is coming up, Month 1 asks for the hiring forecast, the client feedback link rides in both instead of a separate email, Day 80 guarantee check-in from Daniel Brown, client check-ins go from the account owner mailbox, a client reply mentioning a new role makes a task, quarterly forecast task, 60 days without contact is At risk with a task; weekly match report in the Monday digest and on Role Finder; Companies House credit check on new clients and before terms, red blocks terms unless proforma, amber needs Daniel Brown, monthly re-check; earlier: build 73 (Pay by Bank invoice checkout moved to allowed_payment_method_types for Stripe API 2026-09-30.endive, falls back to bank details if Stripe leaves Pay by Bank out; payroll reminder emails and the Monday brief carry a signed one-click Mark as sent link with a confirm page; earlier: build 72.7 (start details email opens the first day page directly, handover logo made for white paper; build 72.6 (handover pack: correct Ella email, client-side unknowns left out (date of birth, phone, address, emergency contact stay required), logo proportions fixed, job title can be changed; build 72.5 (sent emails greyed out on the offer card; build 72.4 (email to Dan and Ella when a candidate sends their details, compliance record updated from the form; build 72.3 (moving a form candidate to Offer no longer leaves them showing in both stages, the old Applications row is hidden and kept in step; build 72.2 (candidate Google review request email and client testimonial request; build 72.1 (client handover email trimmed to the handover and support wording, Google review link removed from client emails, new candidate feedback request with a star rating and permission to share, approved feedback served at /api/testimonials for the website; build 72.0 (candidates get one secure online link: accept or decline the offer with a typed or drawn signature and get a signed PDF, send their details with right to work photos saved to their record, confirm their first day, and the client taps to confirm the handover pack; reminders and tasks run from the daily job; build 71.5 (the offer letter drops per annum when the salary is an hourly rate; build 71.4 (the first offer letter and offer email leave out the address and the line manager when they are not known yet, and show the start date as To be confirmed; build 71.3 (the start date in the offer documents is picked from a calendar and is no longer lost; build 71.2 (offer letter salary keeps pence and hourly rates; build 71.1 sends as office@ and clients@ directly; build 71.0 (every email now sends through Microsoft 365 and Brevo is gone; offer documents build with jszip; a candidate reply accepting an offer sent from the dashboard moves the card to Start Date and adds the information request and handover tasks; earlier: build 70.6 (Catering and Hospitality added as the 13th sector, with six starter Gap Brief problems and search words for Suggest sectors; built on server build 70; earlier: build 70 (pension status and employer NI exempt per person in the payroll pack, payroll email and cost reports, employer NI calculated for anyone not exempt, auto-enrolment due warnings; built on server build 67.4; earlier: build 67 (targets that set themselves from the annual goal, service line reporting, role and client profitability, owner routes under /api/targets and a counts only /api/targets/mine for Ella; built on server build 66.4.1; 67.1 adds the month targets to the monthly report for Ella; 67.2 targets catch up from what is still to sell in the goal year; 67.3 chase and call tasks close once the contact is logged and Needs attention can be dismissed or snoozed; 67.4 cold sending resumes properly after a bounce pause, only bounces after the resume count, the pause email lists the bounced addresses, guessed email addresses cannot be chosen for cold outreach))))))))))))))))))))))))))))';
+const SERVER_BUILD = '17 Dec 2026 - build 89 (spec outreach: target role on candidate employer and referee leads from the CV read or the role form, else the role applied for; one-off CV re-read for existing leads; weekday queue of up to 5 spec emails with 2 or 3 anonymised profiles matched on the target role, approved by Daniel Brown, from the account owner mailbox, follow ups day 4 and 9, stop on reply, interested reply makes the contact Warm; up to 5 automatic deep dives a day on leads with no contact; Spec Outreach tab and KPI tiles)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -24208,6 +24237,7 @@ async function coldScanMailbox(owner, since, ctx) {
   const out = { owner, scanned: 0, hard: 0, soft: 0, policy: 0, replies: 0, stops: 0, moved: 0, ignored: 0 };
   if (!mailbox) return out;
   const sentTo = new Set(ctx.sends.filter(x => lc(x.owner) === lc(owner) && x.status === 'sent').map(x => lc(x.email)));
+  (ctx.specRows || []).filter(r => lc(r.owner) === lc(owner) && r.sent_at).forEach(r => sentTo.add(lc(r.contact_email))); // build 89
   const seqBy = new Map(ctx.seqs.map(s => [lc(s.email), s]));
   let url = `/users/${encodeURIComponent(mailbox)}/mailFolders/inbox/messages?$filter=${encodeURIComponent('receivedDateTime ge ' + since)}&$orderby=${encodeURIComponent('receivedDateTime desc')}&$top=50&$select=id,subject,from,receivedDateTime,bodyPreview,body`;
   let folderId = '';
@@ -24234,7 +24264,7 @@ async function coldScanMailbox(owner, since, ctx) {
         const n = { email, owner, company: (seq && seq.company) || '', name: (seq && seq.name) || '', reason, code: cls.code, subject };
         const row = { id, kind, email, owner, company: n.company, seq_id: seq ? seq.id : '', reason, code: cls.code, subject: subject.slice(0, 160), detected_at: rfxNow(), status: kind === 'bounce-hard' ? 'active' : 'logged', cleared_by: '', cleared_at: '' };
         await mailScanTable.upsert(row); ctx.scan.push(row); ctx.seen.add(id);
-        if (kind === 'bounce-hard') { await coldHardBounce(n, seq); out.hard++; ctx.touched.add(lc(owner)); }
+        if (kind === 'bounce-hard') { await coldHardBounce(n, seq); await specOutBounced(email).catch(() => {}); out.hard++; ctx.touched.add(lc(owner)); }
         else if (kind === 'bounce-soft') out.soft++;
         else {
           out.policy++;
@@ -24248,7 +24278,12 @@ async function coldScanMailbox(owner, since, ctx) {
       }
       // a reply from someone in an active sequence
       const seq = seqBy.get(fromAddr);
-      if (!seq || lc(seq.owner) !== lc(owner) || seq.stage !== 'Active') continue;
+      if (!seq || lc(seq.owner) !== lc(owner) || seq.stage !== 'Active') {
+        // build 89: a reply to spec outreach stops its follow ups (an interested reply makes the contact Warm)
+        const sr = (ctx.specRows || []).find(r => lc(r.contact_email) === fromAddr && lc(r.owner) === lc(owner) && r.stage === 'Active');
+        if (sr) { const k = await specOutOnReply(sr, m, owner, mailbox, ctx).catch(e => { console.error('spec reply failed:', e.message); return ''; }); if (k) out[k] = (out[k] || 0) + 1; }
+        continue;
+      }
       const id = coldScanId('reply', mailbox + '|' + m.id);
       if (ctx.seen.has(id)) continue;
       if (Date.parse(m.receivedDateTime) < Date.parse(String(seq.started_at).slice(0, 10) + 'T00:00:00Z')) continue;
@@ -24306,9 +24341,9 @@ async function coldScanAll({ since, actor } = {}) {
   coldScanState.running = true;
   const memT0 = Date.now(), memAt = process.memoryUsage();
   try {
-    const [sends, seqs, scan] = await Promise.all([coldSendsTable.list().catch(() => []), coldSeqTable.list().catch(() => []), mailScanTable.list().catch(() => [])]);
-    const ctx = { sends, seqs, scan, seen: new Set(scan.map(r => r.id)), touched: new Set() };
-    const owners = [...new Set(sends.map(x => lc(x.owner)).filter(Boolean))].filter(o => profileOf(o).email);
+    const [sends, seqs, scan, specRows] = await Promise.all([coldSendsTable.list().catch(() => []), coldSeqTable.list().catch(() => []), mailScanTable.list().catch(() => []), specOutTable.list().catch(() => [])]);
+    const ctx = { sends, seqs, scan, specRows, seen: new Set(scan.map(r => r.id)), touched: new Set() };
+    const owners = [...new Set(sends.map(x => lc(x.owner)).concat(specRows.filter(r => r.sent_at).map(r => lc(r.owner))).filter(Boolean))].filter(o => profileOf(o).email); // build 89: spec outreach mailboxes too
     const from = since || coldDaysAgoISO(3);
     const results = [];
     coldScanState.needsPermission = false; coldScanState.error = '';
@@ -24394,6 +24429,13 @@ async function coldRemind() {
     total += b.items.length;
     lines.push(`- ${o.name}: ${nNew} new and ${nFol} follow-up, sending from ${profileOf(o.key).email}`);
     out.reminded.push(o.key);
+  }
+  // build 89: spec outreach waiting for approval goes in the same reminder
+  const specDue = (await specOutTable.list().catch(() => [])).filter(r => so.dueStep(r, rfxToday()) > 0);
+  if (specDue.length) {
+    const nNew = specDue.filter(r => r.stage === 'Queued').length;
+    lines.push(`- Spec outreach: ${nNew} new (anonymised profiles attached) and ${specDue.length - nNew} follow-up. Open Lead Generation > Spec Outreach.`);
+    total += specDue.length;
   }
   if (!total) return out;
   try {
@@ -26160,7 +26202,7 @@ const poolReleasesTable = makeSimpleTable({
 });
 const candidateEmployersTable = makeSimpleTable({
   tab: 'Candidate Employers',
-  header: ['id', 'name', 'email', 'role', 'company', 'employer', 'reason_for_leaving', 'source', 'updated_at'],
+  header: ['id', 'name', 'email', 'role', 'company', 'employer', 'reason_for_leaving', 'source', 'updated_at', 'job_title'], // build 89: their title there
   path: null,
   label: 'Candidate employer',
 });
@@ -26240,7 +26282,7 @@ async function growthAccountOwners() {
 const growthSigFor = k => { const p = profileOf(k); return [p.fullName, p.title, 'Live 2 Help Recruitment', p.email, p.phone, 'www.live2helprecruitment.co.uk'].filter(Boolean).join('\n'); };
 
 /* ---------- 76.3 prospect capture ---------- */
-async function growthEnsureProspect({ employer, source, candidate, role, client, held }) {
+async function growthEnsureProspect({ employer, source, candidate, role, client, held, target }) {
   const company = growth.cleanEmployer(employer);
   if (!company || isPreview()) return { skipped: 'no company' };
   const n = rfxNormCompany(company);
@@ -26258,6 +26300,7 @@ async function growthEnsureProspect({ employer, source, candidate, role, client,
     const refs = String(existing.candidate_ref || '').split(' | ').filter(Boolean);
     if (!refs.includes(ref)) refs.push(ref);
     const patch = { ...existing, candidate_ref: refs.slice(-6).join(' | '), updated_at: rfxNow() };
+    if (so.shouldReplaceTarget(existing, target)) Object.assign(patch, { target_role: target.role, target_role_from: target.from }); // build 89
     // only a lead still at Identified or Contacted is held; one already in conversation is left alone
     if (held && ['identified', 'contacted'].includes(existing.stage)) Object.assign(patch, { hold, hold_reason: holdReason });
     await lpxTable.upsert(patch);
@@ -26271,23 +26314,27 @@ async function growthEnsureProspect({ employer, source, candidate, role, client,
     id: rfxId('lp'), company, stage: 'identified', contact_name: '', job_title: '', email: '', email_status: '', phone: '', website: '', address: '',
     source, result_id: '', role_seen: '', notes: `${source} of ${ref}. Logged by the growth engine.`, lost_reason: '', owner,
     created_at: now, updated_at: now, history: lpxHistory('', 'identified', 'system'), hold, hold_reason: holdReason, candidate_ref: ref, sector,
+    target_role: (target && target.role) || '', target_role_from: (target && target.role && target.from) || '', // build 89
   });
   auditLog('system', 'created', 'lead', company, `${source}: ${ref}${held ? ' (held)' : ''}`);
   return { created: lead.id };
 }
 
 // Records an employer for a candidate (from a form, the CV index, or a referee) and makes the prospect
-async function growthCapture({ name, email, role, company, employer, reason, source }) {
+async function growthCapture({ name, email, role, company, employer, reason, source, title }) {
   const emp = growth.cleanEmployer(employer);
   if (!name || !emp) return { skipped: true };
   const id = 'ce-' + crypto.createHash('sha1').update([source, lc(email) || growth.normName(name), rfxNormCompany(emp)].join('|')).digest('hex').slice(0, 14);
   const prev = (await candidateEmployersTable.list().catch(() => [])).find(x => x.id === id) || {};
   await candidateEmployersTable.upsert({ ...prev, id, name, email: lc(email), role: role || prev.role || '', company: company || prev.company || '', employer: emp,
-    reason_for_leaving: String(reason || prev.reason_for_leaving || '').slice(0, 1000), source, updated_at: rfxNow() });
+    reason_for_leaving: String(reason || prev.reason_for_leaving || '').slice(0, 1000), source, updated_at: rfxNow(),
+    job_title: so.cleanTitle(title) || prev.job_title || '' });
   if (!(await growthOn())) return { recorded: true }; // the employer is kept; prospects start once the growth engine is on
   const st = await growthStatus(true);
   const s = st.lookup({ name, email });
-  return growthEnsureProspect({ employer: emp, source, candidate: name, role, client: company, held: growth.holdFor(s).held });
+  // build 89: aim at the title they held there, else the role they applied for
+  const target = so.targetRole({ formTitle: source === 'Candidate employer' ? (so.cleanTitle(title) || prev.job_title) : '', appliedRole: role });
+  return growthEnsureProspect({ employer: emp, source, candidate: name, role, client: company, held: growth.holdFor(s).held, target });
 }
 
 // Daily: holds follow the candidate, backfill tasks at Start Date, CV index employers captured
@@ -26308,7 +26355,7 @@ async function growthCaptureStep() {
     const k = (lc(p.email) || growth.normName(p.name)) + '|' + rfxNormCompany(i.employer);
     if (known.has(k)) continue;
     known.add(k);
-    const r = await growthCapture({ name: p.name, email: p.email, role: p.role, company: p.company, employer: i.employer, reason: '', source: 'Candidate employer' }).catch(e => ({ error: e.message }));
+    const r = await growthCapture({ name: p.name, email: p.email, role: p.role, company: p.company, employer: i.employer, reason: '', title: i.employer_title, source: 'Candidate employer' }).catch(e => ({ error: e.message }));
     if (r && r.created) out.captured++;
   }
   // holds follow the candidate
@@ -26648,7 +26695,7 @@ app.put('/api/growth/sector-owners', async (req, res) => {
 // 76.2 everything waiting for Daniel Brown's approval, and which mailbox it will send from
 app.get('/api/growth/approvals', async (req, res) => {
   try {
-    if (!ownerOnly(req)) return res.json({ canApprove: false, count: 0, gap: [], cold: [] });
+    if (!ownerOnly(req)) return res.json({ canApprove: false, count: 0, gap: [], cold: [], spec: null });
     const today = gapTodayUK();
     const draft = (await gapBriefsTable.list()).filter(b => b.status === 'Draft' && String(b.send_date) >= today);
     const gap = [];
@@ -26665,7 +26712,10 @@ app.get('/api/growth/approvals', async (req, res) => {
         cold.push({ owner: o.key, name: o.name, from: profileOf(o.key).email, count: bt.items.length, firstTouch: nNew, followUps: bt.items.length - nNew, paused: !!bt.paused });
       } catch (e) { /* one owner failing does not hide the rest */ }
     }
-    res.json({ canApprove: true, count: gap.length + cold.reduce((n, c) => n + c.count, 0), gap, cold, sendHour: GAP_SEND_HOUR });
+    // build 89: spec outreach waiting for approval
+    const specDue = (await specOutTable.list().catch(() => [])).filter(r => so.dueStep(r, gapTodayUK()) > 0);
+    const spec = specDue.length ? { count: specDue.length, firstTouch: specDue.filter(r => r.stage === 'Queued').length, followUps: specDue.filter(r => r.stage !== 'Queued').length } : null;
+    res.json({ canApprove: true, count: gap.length + cold.reduce((n, c) => n + c.count, 0) + (spec ? spec.count : 0), gap, cold, spec, sendHour: GAP_SEND_HOUR });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 // 76.2 Dormant (or back to Active)
@@ -26733,6 +26783,7 @@ app.get('/api/growth/kpis', async (req, res) => {
       backfill: { total: tasks.length, due: due.length, done: done.length, overdue: overdue.length, open: tasks.length - done.length },
       prospects: { total: leads.length, month: leads.filter(l => String(l.created_at).slice(0, 7) === month).length, held: leads.filter(l => l.hold === 'yes').length,
         employer: leads.filter(l => l.source === 'Candidate employer').length, referee: leads.filter(l => l.source === 'Referee company').length },
+      spec: so.stats(await specOutTable.list().catch(() => []), { today: rfxToday() }), // build 89
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -26776,6 +26827,490 @@ app.post('/api/credit/payment-mode', async (req, res) => {
     auditLog(auditActorOf(req), 'updated', 'payment_mode', company, mode || 'standard terms');
     res.json({ ok: true, mode: mode || 'standard' });
   } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* ======================================================================
+   Build 89: spec outreach to candidate employer and referee leads (Lead Generation > Spec Outreach).
+   Rules live in spec-outreach.js (pure, tested by scripts/test-spec-outreach.mjs).
+   - Target role on each candidate employer and referee lead: the title the candidate held there (CV read or role form),
+     else the role they applied for. A one-off backfill re-reads the CVs behind existing leads (about 0.1p each).
+   - Each weekday morning: up to 5 automatic deep dives on leads with no contact (candidate employer leads first),
+     then up to 5 new spec emails queued for leads with a checked contact email that are not held.
+     The talent pool is matched on the target role (top 2 or 3, Haiku 5.5, at most 16 people scored per lead).
+   - Nothing sends until Daniel Brown approves it (Spec Outreach tab or the approvals pop-up). Each email goes from the
+     account owner's own mailbox with the anonymised profiles attached. Follow ups day 4 and day 9, stop on reply.
+   - Replies are picked up by the cold outreach mailbox scan: an interested reply makes the contact Warm.
+   - Every AI step stops cleanly at the Anthropic spend limit (build 88.1) and carries on the next day.
+   ====================================================================== */
+const specOutTable = makeSimpleTable({
+  tab: 'Spec Outreach',
+  header: ['id', 'lead_id', 'company', 'contact_name', 'contact_email', 'owner', 'role', 'role_from', 'sector', 'candidates', 'subject', 'text', 'stage', 'step',
+    'queued_at', 'sent_at', 'last_sent_at', 'next_due', 'closed_at', 'outcome', 'note', 'message_id', 'approved_by', 'updated_by', 'updated_at'],
+  path: null,
+  label: 'Spec outreach',
+});
+const SPEC_OUT_PATH = '/api/spec-outreach/daily';
+const SPEC_OUT_MODEL = process.env.SPEC_OUTREACH_MODEL || 'claude-haiku-5-5';
+const SPEC_OUT_SCORE_MAX = 16;          // people scored per lead (cheap model)
+const SPEC_OUT_TRIES = 10;              // leads matched per run at most
+const SPEC_OUT_REREAD = 40;             // CVs re-read per run for the target role backfill
+const SPEC_OUT_NOMATCH_DAYS = 14;       // a lead with no good match is tried again after this
+const SPEC_OUT_DOCX = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+const specOutState = { running: false, last: null };
+const specOutAiStop = msg => /usage limits|credit balance|billing|spending limit|monthly AI budget/i.test(String(msg || ''));
+const specOutOpen = r => ['Queued', 'Active'].includes(r.stage);
+function specOutCands(r) { try { const v = JSON.parse(r.candidates || '[]'); return Array.isArray(v) ? v : []; } catch (e) { return []; } }
+async function specOutSetting(id) { return ((await settingsTable.list().catch(() => [])).find(o => o.id === id) || {}).value || ''; }
+
+// The people a lead came from (never put forward to their own employer, never named)
+async function specOutSourcePeople(lead, emps) {
+  const n = rfxNormCompany(lead.company);
+  const people = (emps || []).filter(e => rfxNormCompany(e.employer) === n).map(e => ({ name: e.name, email: e.email, role: e.role, title: e.job_title, source: e.source }));
+  String(lead.candidate_ref || '').split(' | ').forEach(r => { const nm = r.replace(/\s*\(.*$/, '').trim(); if (nm && !people.some(p => growth.normName(p.name) === growth.normName(nm))) people.push({ name: nm, email: '' }); });
+  return people;
+}
+
+/* ---------- 1. Target roles (and the one-off CV re-read) ---------- */
+async function specOutTargets({ reread = 0, actor = 'system' } = {}) {
+  const out = { updated: 0, reread: 0, pending: 0, stopped: '' };
+  const [leads, emps, idxRows, poolRows] = await Promise.all([lpxTable.list(), candidateEmployersTable.list().catch(() => []), poolCvIndexTable.list().catch(() => []), readPoolRowsQuick().catch(() => [])]);
+  const idxById = new Map(idxRows.map(o => [o.id, o]));
+  const pool = poolRows.filter(r => r && r[0]).map(r => { const p = rowToPoolEntry(r); p.cvFileId = r[11] || ''; return p; }).filter(p => lc(p.erased) !== 'yes');
+  const poolOf = person => pool.filter(p => (person.email && lc(p.email) === lc(person.email)) || growth.normName(p.name) === growth.normName(person.name));
+  let budget = reread;
+  for (const lead of leads.filter(l => so.SOURCES.includes(l.source) && !['lost', 'archived', 'converted'].includes(l.stage))) {
+    if (lc(lead.target_role_from) === 'manual') continue;
+    const people = await specOutSourcePeople(lead, emps);
+    let cvTitle = '', formTitle = '', applied = '';
+    for (const person of people) {
+      formTitle = formTitle || (person.source === 'Candidate employer' ? so.cleanTitle(person.title) : '');
+      applied = applied || so.cleanTitle(person.role);
+      for (const p of poolOf(person)) {
+        let idx = idxById.get(p.id);
+        const stale = p.cvFileId && (!idx || idx.cv_file_id !== p.cvFileId || (idx.status === 'ok' && idx.titles_read !== 'yes'));
+        if (stale && !out.stopped) {
+          if (budget <= 0 || !API_KEY) { out.pending++; }
+          else {
+            budget--;
+            indexOneCv.lastError = '';
+            const row = await indexOneCv({ ...p, cvFileId: p.cvFileId });
+            if (row.status === 'ok') { await bulkUpsert(poolCvIndexTable, [row]); idxById.set(p.id, row); idx = row; out.reread++; }
+            else if (row.status === 'unreadable' && !(idx && idx.status === 'ok')) { await bulkUpsert(poolCvIndexTable, [row]); idxById.set(p.id, row); idx = row; } // not a PDF or Word file: no title to read, do not try again
+            else if (specOutAiStop(indexOneCv.lastError)) { out.stopped = 'Anthropic spending limit reached'; out.pending++; }
+            else out.pending++;
+          }
+        } else if (stale) out.pending++;
+        cvTitle = cvTitle || so.titleAt(idx, lead.company, rfxNormCompany);
+      }
+    }
+    if (!applied) applied = so.appliedRolesFromRef(lead.candidate_ref).pop() || '';
+    const target = so.targetRole({ cvTitle, formTitle, appliedRole: applied });
+    if (so.shouldReplaceTarget(lead, target)) {
+      await lpxTable.upsert({ ...lead, target_role: target.role, target_role_from: target.from, updated_at: rfxNow() });
+      out.updated++;
+    }
+  }
+  if (!out.pending && !out.stopped) await settingsTable.upsert({ id: 'spec89_backfill', value: 'done ' + rfxToday(), updated_by: actor }).catch(() => {});
+  return out;
+}
+
+/* ---------- 3. Contacts: automatic deep dives ---------- */
+async function specOutDivedAt() {
+  const results = await rfxResultsTable.list().catch(() => []);
+  const by = new Map(results.filter(r => r.source === LEAD_DIVE_SOURCE).map(r => [r.id, r]));
+  return l => { const r = by.get(leadDiveResultId(l.id)); return r && r.dive_status === 'done' ? String(r.dive_at || '').slice(0, 10) : ''; };
+}
+async function specOutDives(actor = 'system') {
+  const today = rfxToday(), key = 'spec89_dives_' + today;
+  const used = parseInt(await specOutSetting(key), 10) || 0;
+  const out = { done: 0, contacts: 0, used, cap: so.DIVES_PER_DAY, stopped: '', errors: [] };
+  const left = so.DIVES_PER_DAY - used;
+  if (left <= 0 || !API_KEY) return out;
+  const list = so.needsContact(await lpxTable.list(), { divedAt: await specOutDivedAt(), today });
+  for (const lead of so.diveTargets(list, left)) {
+    try {
+      const dive = await leadDiveRun(lead, actor, false);
+      out.done++; out.used++;
+      await settingsTable.upsert({ id: key, value: String(out.used), updated_by: actor });
+      const pick = so.pickDiveContact(dive);
+      const fresh = (await lpxTable.list()).find(l => l.id === lead.id) || lead;
+      if (pick && !so.emailChecked(fresh)) {
+        const ctx = await rfxContext().catch(() => ({ suppressedEmails: new Set() }));
+        if (!ctx.suppressedEmails.has(lc(pick.email))) {
+          await lpxTable.upsert({ ...fresh, contact_name: pick.name, job_title: pick.title || '', email: lc(pick.email), email_status: 'found', updated_at: rfxNow(),
+            notes: [fresh.notes, `${rfxToday()}: contact ${pick.name} picked automatically from the deep dive (address ${pick.email_status}).`].filter(Boolean).join('\n').slice(0, 4000) });
+          auditLog('system', 'updated', 'lead', lead.company, 'Contact picked from automatic deep dive: ' + pick.name);
+          out.contacts++;
+        }
+      }
+    } catch (e) {
+      if (e.aiBudget || specOutAiStop(e.message)) { out.stopped = 'Anthropic spending limit reached'; break; }
+      if (e.limit) { out.stopped = e.message; break; }
+      out.errors.push(`${lead.company}: ${e.message}`.slice(0, 200));
+    }
+  }
+  return out;
+}
+
+/* ---------- 2. Pool match on the target role ---------- */
+async function specOutMatch(lead, shared) {
+  const role = so.cleanTitle(lead.target_role);
+  const company = lead.company;
+  const { emps, st, empMap } = shared;
+  const sourcePeople = await specOutSourcePeople(lead, emps);
+  const [poolRaw, idxRows, scoreRows] = await Promise.all([readPoolRows(), poolCvIndexTable.list().catch(() => []), poolMatchTable.list().catch(() => [])]);
+  const idxMap = new Map(idxRows.map(o => [o.id, o]));
+  // where the job is: the lead's address, else the town of the candidate it came from (they worked there)
+  let origin = { ok: false, label: '' };
+  const g = lead.address ? await geocodeUK('', String(lead.address)).catch(() => null) : null;
+  if (g) origin = { ok: true, lat: g.lat, lng: g.lng, label: lead.address };
+  if (!origin.ok) {
+    for (const sp of sourcePeople) {
+      const p = poolRaw.filter(r => r && r[0]).map(rowToPoolEntry).find(x => (sp.email && lc(x.email) === lc(sp.email)) || growth.normName(x.name) === growth.normName(sp.name));
+      const ix = p && idxMap.get(p.id);
+      if (ix && ix.lat !== '' && !isNaN(parseFloat(ix.lat))) { origin = { ok: true, lat: parseFloat(ix.lat), lng: parseFloat(ix.lng), label: ix.town || 'candidate home town' }; break; }
+    }
+  }
+  const roleCtx = { title: role, location: origin.label || '', requirements: '', jobDescription: `A speculative approach to ${company}. Put forward people who have done, or could step straight into, a ${role} role.` };
+  const roleHash = sha1(JSON.stringify([roleCtx.title, roleCtx.location, roleCtx.jobDescription]));
+  const ctx = { role: { location: origin.label || '' }, roleCtx, roleHash, origin, poolRaw, idxMap, scoreRows, protect: st };
+  let v = buildMatchView(company, role, ctx);
+  const key = v.key;
+  const toScore = v.scorable.filter(i => i._p.cvFileId).slice(0, SPEC_OUT_SCORE_MAX);
+  for (let i = 0; i < toScore.length; i += MATCH_SCORE_BATCH) {
+    const batch = toScore.slice(i, i + MATCH_SCORE_BATCH);
+    const map = await scoreBatch(roleCtx, batch.map(x => ({ p: x._p, idx: x._idx })), SPEC_OUT_MODEL);
+    const now = new Date().toISOString();
+    const rows = [];
+    batch.forEach(x => {
+      const r = map.get(String(x.id)); if (!r) return;
+      const prev = scoreRows.find(o => o.role_key === key && o.pool_id === x.id);
+      rows.push({ id: `${key}|${x.id}`, role_key: key, pool_id: x.id, score: String(Math.max(0, Math.min(100, Math.round(Number(r.score) || 0)))),
+        reason: String(r.reason || '').slice(0, 300), negative: r.negative ? 'TRUE' : 'FALSE', negative_reason: r.negative ? String(r.negative_reason || '').slice(0, 200) : '',
+        strengths: (r.strengths || []).slice(0, 3).join('; ').slice(0, 300), input_hash: x._hash, scored_at: now, shortlisted: prev ? prev.shortlisted : 'FALSE' });
+    });
+    await bulkUpsert(poolMatchTable, rows);
+    ctx.scoreRows = [...ctx.scoreRows.filter(o => !(o.role_key === key && rows.some(x => x.pool_id === o.pool_id))), ...rows];
+  }
+  if (toScore.length) { v = buildMatchView(company, role, ctx); auditLog('system', 'pool_ai_ranked', 'pool', `${role} - ${company} (spec outreach)`, `${toScore.length} ranked`); }
+  const items = [...v.within, ...v.unknown].filter(i => i.ai !== null).map(i => ({
+    poolId: i.id, name: i.name, email: i.email, score: i.combined !== null ? i.combined : i.ai, negative: i.negative, hasCv: !!i._p.cvFileId,
+    employers: empMap.of(i._p), strengths: i.strengths, reason: i.reason, titles: i._idx ? i._idx.titles : '',
+  }));
+  return { ...so.pickCandidates(items, { company, exclude: sourcePeople, norm: rfxNormCompany }), scored: toScore.length, origin: origin.label };
+}
+
+/* ---------- 2. The daily queue ---------- */
+async function specOutBuildQueue(actor = 'system') {
+  const today = rfxToday();
+  const out = { added: 0, tried: 0, noMatch: 0, slots: 0, ready: 0, stopped: '', errors: [] };
+  const [rows, leads, specSends, sup, emps, comps, coldSeqs] = await Promise.all([specOutTable.list().catch(() => []), lpxTable.list(), specSendsTable.list().catch(() => []), rfxContext().catch(() => null),
+    candidateEmployersTable.list().catch(() => []), growthAccountOwners(), coldSeqTable.list().catch(() => [])]);
+  const inCold = new Set(coldSeqs.filter(q => q.stage === 'Active').map(q => lc(q.email))); // never two sequences to one person at once
+  out.slots = so.queueSlots({ pending: rows.filter(r => r.stage === 'Queued').length, sentToday: so.stats(rows, { today }).sentToday });
+  const suppressed = new Set([...((sup && sup.suppressedEmails) || []), ...((sup && sup.suppressedCompanies) || [])]);
+  const openOutreach = new Set(rows.filter(specOutOpen).map(r => rfxNormCompany(r.company)));
+  const lastSpec = so.lastSpecByCompany({ outreach: rows, specSends, norm: rfxNormCompany });
+  const recentNoMatch = new Set(rows.filter(r => r.stage === 'No match' && so.daysBetween(r.queued_at, today) !== null && so.daysBetween(r.queued_at, today) < SPEC_OUT_NOMATCH_DAYS).map(r => r.lead_id));
+  const rank = s => (s === 'Candidate employer' ? 0 : 1);
+  const ready = leads.filter(l => !so.whyNotLead(l, { today, lastSpec, openOutreach, suppressed, norm: rfxNormCompany }) && !recentNoMatch.has(l.id) && !inCold.has(lc(l.email)))
+    .sort((a, b) => rank(a.source) - rank(b.source) || String(a.created_at || '').localeCompare(String(b.created_at || '')));
+  out.ready = ready.length;
+  if (!out.slots || !ready.length) return out;
+  if (!API_KEY) { out.stopped = 'The AI key is not set on the server'; return out; }
+  const st = await growthStatus(true);
+  const shared = { emps, st, empMap: await growthEmployersMap(st) };
+  for (const lead of ready) {
+    if (out.added >= out.slots || out.tried >= SPEC_OUT_TRIES) break;
+    out.tried++;
+    let m;
+    try { m = await specOutMatch(lead, shared); }
+    catch (e) { if (e.aiBudget || specOutAiStop(e.message)) { out.stopped = 'Anthropic spending limit reached'; break; } out.errors.push(`${lead.company}: ${e.message}`.slice(0, 200)); continue; }
+    // every profile must be ready to attach (made once per CV, then reused)
+    const picked = [];
+    for (const c of m.picked) {
+      try { const p = await poolEntryById(c.poolId); if (!p) continue; await specAnonymisedCv(p, 'system'); picked.push(c); }
+      catch (e) { if (e.aiBudget || specOutAiStop(e.message)) { out.stopped = 'Anthropic spending limit reached'; break; } }
+    }
+    if (out.stopped) break;
+    const owner = audOwnerOk(lead.owner) ? lc(lead.owner) : comps.ownerOf(lead.company, lead.sector);
+    if (!picked.length) {
+      await specOutTable.upsert({ id: 'so-nm-' + lead.id, lead_id: lead.id, company: lead.company, owner, role: lead.target_role, role_from: lead.target_role_from, stage: 'No match', step: '0',
+        queued_at: today, note: `No one in the talent pool scored ${so.MIN_SCORE} or more for ${lead.target_role} (${m.scored} scored${m.origin ? ', near ' + m.origin : ''}). Tried again after ${SPEC_OUT_NOMATCH_DAYS} days.`,
+        updated_by: actor, updated_at: rfxNow() });
+      out.noMatch++; continue;
+    }
+    const cands = picked.map((c, i) => ({ ...c, alias: 'Candidate ' + String.fromCharCode(65 + i) }));
+    const o = profileOf(owner);
+    const mail = so.firstEmail({ role: lead.target_role, company: lead.company, contactName: lead.contact_name, owner: { fullName: o.fullName, title: o.title, phone: GAP_CLIENT_PHONE }, candidates: cands });
+    await specOutTable.upsert({
+      id: rfxId('so'), lead_id: lead.id, company: lead.company, contact_name: lead.contact_name || '', contact_email: lc(lead.email), owner, role: lead.target_role, role_from: lead.target_role_from || '',
+      sector: lead.sector || '', candidates: JSON.stringify(cands.map(c => ({ poolId: c.poolId, alias: c.alias, name: c.name, email: c.email || '', score: c.score, reason: String(c.reason || '').slice(0, 200), strengths: c.strengths, titles: String(c.titles || '').slice(0, 200) }))).slice(0, 8000),
+      subject: mail.subject, text: mail.text, stage: 'Queued', step: '0', queued_at: today, sent_at: '', last_sent_at: '', next_due: '', closed_at: '', outcome: '', note: '', message_id: '', approved_by: '',
+      updated_by: actor, updated_at: rfxNow(),
+    });
+    out.added++;
+  }
+  return out;
+}
+
+// The weekday morning step (also run by hand from the tab)
+async function specOutDaily({ actor = 'system', force = false } = {}) {
+  if (isPreview()) return { skipped: 'preview' };
+  if (!force && !coldIsWeekday()) return { skipped: 'weekend' };
+  if (specOutState.running) return { skipped: 'already running' };
+  specOutState.running = true;
+  const started = rfxNow();
+  try {
+    const out = await aiCtx.run({ path: SPEC_OUT_PATH, user: actor }, async () => {
+      const r = { at: started };
+      const step = async (k, fn) => { try { r[k] = await fn(); } catch (e) { r[k] = { error: e.message }; } };
+      await step('targets', () => specOutTargets({ reread: SPEC_OUT_REREAD, actor }));
+      await step('dives', () => specOutDives(actor));
+      await step('targets2', () => specOutTargets({ reread: 0, actor })); // contacts found by the dives can be queued straight away
+      await step('queue', () => specOutBuildQueue(actor));
+      r.stopped = [r.targets, r.dives, r.queue].map(x => x && x.stopped).filter(Boolean)[0] || '';
+      r.finished = rfxNow();
+      return r;
+    });
+    specOutState.last = out;
+    await settingsTable.upsert({ id: 'spec89_last', value: JSON.stringify(out).slice(0, 4000), updated_by: actor }).catch(() => {});
+    console.log('Spec outreach:', JSON.stringify({ targets: out.targets, dives: out.dives && { done: out.dives.done, contacts: out.dives.contacts, stopped: out.dives.stopped }, queue: out.queue && { added: out.queue.added, noMatch: out.queue.noMatch, ready: out.queue.ready, stopped: out.queue.stopped } }));
+    return out;
+  } finally { specOutState.running = false; }
+}
+
+/* ---------- Sending (Daniel Brown approves) ---------- */
+async function specOutAttachments(row, actor) {
+  const files = [];
+  for (const c of specOutCands(row)) {
+    const p = await poolEntryById(c.poolId);
+    if (!p) continue;
+    const cv = await specAnonymisedCv(p, actor);
+    const buf = await buildDocx('cv', { role_title: `${c.alias} - ${row.role}`, sections: cv.sections }, { role: row.role, contactLine: contactLineFor(row.owner) });
+    files.push({ alias: c.alias, filename: `${c.alias} Anonymised CV ${String(row.role || '').replace(/[^A-Za-z0-9 \-]+/g, ' ').trim()}.docx`.replace(/\s+/g, ' '), content: buf.toString('base64'), contentType: SPEC_OUT_DOCX });
+  }
+  return files;
+}
+async function specOutSend(items, actor) {
+  if (isPreview()) return { preview: true, note: 'Preview workspace: nothing is sent from here' };
+  const h = gapHourUK();
+  if (!coldIsWeekday() || h < COLD_SEND_FROM_HOUR || h >= COLD_SEND_TO_HOUR) throw Object.assign(new Error(`Spec outreach can be sent Monday to Friday between ${COLD_SEND_FROM_HOUR}:00 and ${COLD_SEND_TO_HOUR}:00 UK time.`), { status: 409 });
+  const today = rfxToday();
+  const res = { sent: 0, skipped: 0, failed: 0, stopped: '', errors: [], notes: [] };
+  const [rows0, leads] = await Promise.all([specOutTable.list(), lpxTable.list()]);
+  let firstLeft = so.DAILY_CAP - so.stats(rows0, { today }).sentToday;
+  const st = await growthStatus(true);
+  const paused = await coldPausedOwners();
+  for (const w of (items || []).slice(0, 40)) {
+    const row = (await specOutTable.list()).find(r => r.id === String(w.id || ''));
+    const step = so.dueStep(row, today);
+    if (!row || !step) { res.skipped++; continue; }
+    const lead = leads.find(l => l.id === row.lead_id) || {};
+    const who = row.company;
+    if (paused.has(lc(row.owner))) { res.skipped++; res.notes.push(`${who}: sending from ${row.owner}'s mailbox is paused after bounces`); continue; }
+    if (step === 1) {
+      if (firstLeft <= 0) { res.skipped++; res.notes.push(`${who}: today's limit of ${so.DAILY_CAP} new spec emails is reached`); continue; }
+      if (lead.hold === 'yes') { await specOutTable.upsert({ ...row, note: 'Held: the candidate is in process there. Waiting.', updated_at: rfxNow() }); res.skipped++; res.notes.push(`${who}: held while the candidate is in process`); continue; }
+      // anyone placed or put in process since the queue was built is taken out
+      const cands = specOutCands(row).filter(c => !growthProtect(st, { name: c.name, email: c.email || '' }));
+      if (!cands.length) { await specOutTable.upsert({ ...row, stage: 'Dismissed', closed_at: today, note: 'Every candidate is now placed or in process', updated_by: actor, updated_at: rfxNow() }); res.skipped++; continue; }
+      if (cands.length !== specOutCands(row).length) { res.skipped++; res.notes.push(`${who}: a candidate is now placed or in process. Rebuild or dismiss it.`); continue; }
+    }
+    const sender = profileOf(row.owner);
+    if (!sender.email) { res.failed++; res.errors.push(`${who}: ${row.owner} has no mailbox`); continue; }
+    const firstSubject = row.subject;
+    const mail = step === 1
+      ? { subject: so.dash(String(w.subject || row.subject)).trim().slice(0, 200) || row.subject, text: so.dash(String(w.text || row.text)).trim().slice(0, 6000) || row.text }
+      : so.followUpEmail(step, { role: row.role, contactName: row.contact_name, owner: { fullName: sender.fullName, title: sender.title, phone: GAP_CLIENT_PHONE }, firstSubject });
+    try {
+      const attachments = step === 1 ? await specOutAttachments(row, actor) : [];
+      if (step === 1 && !attachments.length) throw new Error('The anonymised profiles could not be made');
+      const out = await engineMail.send({
+        route: 'm365', from: sender.email, fromName: sender.fullName, replyTo: sender.email, to: row.contact_email, subject: mail.subject,
+        text: mail.text + coldFooterText(row.contact_email, row.sector), attachments, kind: 'spec-outreach', user: actor, meta: { ref: row.id, company: row.company },
+      });
+      const now = rfxNow();
+      const next = { ...row, step: String(step), last_sent_at: today, message_id: out.messageId || '', approved_by: actor, updated_by: actor, updated_at: now };
+      if (step === 1) Object.assign(next, { stage: 'Active', sent_at: now, subject: mail.subject, text: mail.text, next_due: so.nextDueAfter(1, today, today) });
+      else if (step === 2) next.next_due = so.nextDueAfter(2, String(row.sent_at || today).slice(0, 10), today);
+      else Object.assign(next, { stage: 'Finished', next_due: '', closed_at: today, note: 'Sequence finished with no reply' });
+      await specOutTable.upsert(next);
+      if (step === 1) {
+        firstLeft--;
+        const batch = 'so-' + Date.now().toString(36);
+        for (const c of specOutCands(row)) {
+          await specSendsTable.append({ id: `${batch}-${c.alias.slice(-1)}`, at: now, user: actor, batch, company: row.company, contact_name: row.contact_name, contact_email: row.contact_email,
+            rfx_id: '', role: row.role, alias: c.alias, pool_id: c.poolId, candidate_name: c.name, status: 'sent', outcome: '', notes: 'Spec outreach (build 89)', updated_at: now, via: 'spec-outreach' }).catch(() => {});
+        }
+        if (lead.id && lead.stage === 'identified') await lpxTable.upsert({ ...lead, stage: 'contacted', history: lpxHistory(lead.history, 'contacted', actor), updated_at: now }).catch(() => {});
+      }
+      auditLog(actor, 'sent', 'spec_outreach', row.company, `email ${step} of 3 to ${row.contact_email}${step === 1 ? ' with ' + specOutCands(row).map(c => c.alias).join(', ') : ''}`);
+      res.sent++;
+      await coldSleep(1500);
+    } catch (e) {
+      if (e.status === 429) { res.stopped = e.message; break; }
+      if (e.status === 409) {
+        await specOutTable.upsert({ ...row, stage: 'Stopped', closed_at: today, note: e.message.slice(0, 200), updated_by: actor, updated_at: rfxNow() });
+        res.skipped++; continue;
+      }
+      if (e.aiBudget || specOutAiStop(e.message)) { res.stopped = 'The Anthropic account has reached its spending limit, so the anonymised profiles could not be made. Nothing was sent.'; break; }
+      res.failed++; res.errors.push(`${who}: ${e.message}`.slice(0, 200));
+    }
+  }
+  return res;
+}
+
+/* ---------- Replies and bounces (called from the cold outreach mailbox scan) ---------- */
+async function specOutMakeWarm(row, why) {
+  const e = lc(row.contact_email), today = rfxToday();
+  const ex = (await contactAudienceTable.list()).find(a => lc(a.email) === e);
+  const base = ex || { id: 'ca-' + crypto.createHash('sha1').update(e).digest('hex').slice(0, 14), email: e };
+  await contactAudienceTable.upsert({ ...base, company: base.company || row.company, status: 'Warm', consent_source: 'Replied with interest to a spec email', consent_date: today,
+    consent_note: `${why}. Spec outreach from ${row.owner} about ${row.role}.`, unsubscribed_at: '', sector: audSectors(base.sector).length ? base.sector : row.sector, updated_by: 'system', updated_at: rfxNow() });
+}
+async function specOutLeadStage(row, stage, actor) {
+  const order = ['identified', 'contacted', 'interested', 'meeting', 'terms', 'converted'];
+  const lead = (await lpxTable.list()).find(l => l.id === row.lead_id);
+  if (!lead || !order.includes(lead.stage) || order.indexOf(lead.stage) >= order.indexOf(stage)) return;
+  await lpxTable.upsert({ ...lead, stage, history: lpxHistory(lead.history, stage, actor || 'system'), updated_at: rfxNow() });
+}
+async function specOutOnReply(row, m, owner, mailbox, ctx) {
+  const id = coldScanId('spec-reply', mailbox + '|' + m.id);
+  if (ctx.seen.has(id)) return '';
+  if (Date.parse(m.receivedDateTime) < Date.parse(String(row.sent_at || '').slice(0, 10) + 'T00:00:00Z')) return '';
+  const subject = String(m.subject || ''), body = String(m.body && m.body.content || m.bodyPreview || '');
+  const intent = replyIntent(subject, body);
+  const kind = intent === 'reply' ? so.replyInterest(subject, body) : intent;
+  const scan = { id, kind: 'spec-' + kind, email: lc(row.contact_email), owner, company: row.company || '', seq_id: row.id, reason: '', code: '', subject: subject.slice(0, 160), detected_at: rfxNow(), status: 'logged', cleared_by: '', cleared_at: '' };
+  await mailScanTable.upsert(scan); ctx.scan.push(scan); ctx.seen.add(id);
+  if (intent === 'auto') return 'ignored';
+  const today = rfxToday();
+  if (intent === 'stop') {
+    await suppressionTable.upsert({ id: rfxId('sup'), email: lc(row.contact_email), company: '', reason: 'Spec outreach: replied no (found automatically)', added_by: 'system', added_at: rfxNow() });
+    await specOutTable.upsert({ ...row, stage: 'Not interested', outcome: 'not interested', closed_at: today, note: 'Replied no (found automatically). On the Do not email list.', updated_by: 'system', updated_at: rfxNow() });
+    return 'stops';
+  }
+  if (kind === 'interested') {
+    await specOutTable.upsert({ ...row, stage: 'Interested', outcome: 'interested', closed_at: today, note: 'Interested reply found automatically. Contact is now Warm.', updated_by: 'system', updated_at: rfxNow() });
+    await specOutMakeWarm(row, 'Interested reply found automatically').catch(e => console.error('spec outreach warm failed:', e.message));
+    await specOutLeadStage(row, 'interested').catch(() => {});
+  } else {
+    await specOutTable.upsert({ ...row, stage: 'Replied', closed_at: today, note: 'Reply found automatically. Read it, then record Interested, Meeting or Not interested on the Spec Outreach tab.', updated_by: 'system', updated_at: rfxNow() });
+  }
+  await addAutoTasks([{ key: 'spec-reply-' + lc(row.contact_email) + '-' + today, user: owner, title: `Spec reply from ${row.contact_name || row.contact_email}${row.company ? ' at ' + row.company : ''}`, priority: 'High', dueDate: today,
+    context: `They replied to the spec email about ${row.role}${kind === 'interested' ? ' and sound interested (now Warm)' : ''}. Read it in your inbox and answer them. Candidates sent: ${specOutCands(row).map(c => c.alias + ' = ' + c.name).join(', ')}. Then record the outcome under Lead Generation > Spec Outreach.` }]).catch(() => {});
+  return 'replies';
+}
+async function specOutBounced(email) {
+  for (const r of (await specOutTable.list().catch(() => [])).filter(x => lc(x.contact_email) === lc(email) && specOutOpen(x))) {
+    await specOutTable.upsert({ ...r, stage: 'Bounced', closed_at: rfxToday(), note: 'Email bounced: find a new address on the lead', updated_by: 'system', updated_at: rfxNow() });
+  }
+}
+
+/* ---------- Routes ---------- */
+app.get('/api/spec-outreach', async (req, res) => {
+  try {
+    const today = rfxToday();
+    const [rows, leads, last, backfill, divesUsed, divedAt, sup, specSends] = await Promise.all([specOutTable.list().catch(() => []), lpxTable.list().catch(() => []), specOutSetting('spec89_last'),
+      specOutSetting('spec89_backfill'), specOutSetting('spec89_dives_' + today), specOutDivedAt(), rfxContext().catch(() => null), specSendsTable.list().catch(() => [])]);
+    const me = lc(actorOf(req)), owner = ownerOnly(req);
+    const mine = r => owner || isAdmin(req) || lc(r.owner) === me;
+    const byLead = new Map(leads.map(l => [l.id, l]));
+    const view = r => ({ ...r, candidates: specOutCands(r), due: so.dueStep(r, today), lead_stage: (byLead.get(r.lead_id) || {}).stage || '', held: (byLead.get(r.lead_id) || {}).hold === 'yes' });
+    const queue = rows.filter(r => mine(r) && so.dueStep(r, today) > 0).map(view).sort((a, b) => a.due - b.due || String(a.queued_at).localeCompare(String(b.queued_at)));
+    const sent = rows.filter(r => mine(r) && r.sent_at).map(view).sort((a, b) => String(b.sent_at).localeCompare(String(a.sent_at))).slice(0, 300);
+    const noMatch = rows.filter(r => mine(r) && r.stage === 'No match').sort((a, b) => String(b.queued_at).localeCompare(String(a.queued_at))).slice(0, 60);
+    const suppressed = new Set([...((sup && sup.suppressedEmails) || []), ...((sup && sup.suppressedCompanies) || [])]);
+    const openOutreach = new Set(rows.filter(specOutOpen).map(r => rfxNormCompany(r.company)));
+    const lastSpec = so.lastSpecByCompany({ outreach: rows, specSends, norm: rfxNormCompany });
+    const capture = leads.filter(l => so.SOURCES.includes(l.source) && ['identified', 'contacted'].includes(l.stage));
+    const waiting = capture.map(l => ({ id: l.id, company: l.company, source: l.source, target_role: l.target_role || '', target_role_from: l.target_role_from || '', contact_name: l.contact_name || '', email: l.email || '', owner: l.owner || '',
+      why: so.whyNotLead(l, { today, lastSpec, openOutreach, suppressed, norm: rfxNormCompany }) }));
+    const nc = so.needsContact(leads, { divedAt, today }).slice(0, 150).map(l => ({ id: l.id, company: l.company, source: l.source, stage: l.stage, owner: l.owner || '', hold: l.hold || '', hold_reason: l.hold_reason || '',
+      target_role: l.target_role || '', target_role_from: l.target_role_from || '', email: l.email || '', email_status: l.email_status || '', dived_at: l.dived_at, dived_recently: l.dived_recently }));
+    let lastRun = specOutState.last; if (!lastRun) { try { lastRun = last ? JSON.parse(last) : null; } catch (e) { lastRun = null; } }
+    res.json({ today, me, canSend: ownerOnly(req), canRun: ownerOnly(req), preview: isPreview(), sendHours: [COLD_SEND_FROM_HOUR, COLD_SEND_TO_HOUR], cap: so.DAILY_CAP, divesCap: so.DIVES_PER_DAY,
+      divesUsed: parseInt(divesUsed, 10) || 0, gapDays: so.GAP_DAYS, minScore: so.MIN_SCORE, stats: so.stats(rows.filter(mine), { today }), queue, sent, noMatch, needsContact: nc,
+      ready: waiting.filter(w => !w.why).length, waiting: waiting.filter(w => w.why).slice(0, 200), running: specOutState.running, last: lastRun,
+      backfill: { done: /^done/.test(backfill), at: String(backfill).replace(/^done\s*/, ''), missing: capture.filter(l => !so.cleanTitle(l.target_role)).length } });
+  } catch (e) { console.error('GET /api/spec-outreach:', e.message); res.status(500).json({ error: e.message }); }
+});
+// Run the morning step now (Daniel Brown only). Runs in the background; the tab shows the result when it ends.
+app.post('/api/spec-outreach/run', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.status(403).json({ error: 'Only Daniel Brown can run spec outreach by hand' });
+    if (isPreview()) return res.status(409).json({ error: 'Run it from the live workspace' });
+    if (specOutState.running) return res.status(409).json({ error: 'It is already running' });
+    const actor = lc(actorOf(req));
+    specOutDaily({ actor, force: true }).catch(e => console.error('spec outreach run failed:', e.message));
+    res.json({ ok: true, started: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/spec-outreach/send', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.status(403).json({ error: 'Only Daniel Brown can approve and send spec outreach. It is built and waiting for him.' });
+    const items = Array.isArray((req.body || {}).items) ? req.body.items : [];
+    if (!items.length) return res.status(400).json({ error: 'Tick at least one email to send' });
+    const out = await specOutSend(items, lc(actorOf(req)));
+    if (!out.preview) auditLog(auditActorOf(req), 'sent', 'spec_outreach', 'batch', `${out.sent} sent, ${out.skipped} skipped, ${out.failed} failed`);
+    res.json({ ok: true, ...out });
+  } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
+});
+// Edit the first email before it is approved (the account owner or an admin)
+app.post('/api/spec-outreach/:id/save', async (req, res) => {
+  try {
+    const b = req.body || {};
+    const row = (await specOutTable.list()).find(r => r.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    if (!coldCanAct(req, row.owner)) return res.status(403).json({ error: 'Only the account owner or an admin can edit this' });
+    if (row.stage !== 'Queued') return res.status(409).json({ error: 'Only an email waiting for approval can be edited' });
+    const subject = so.dash(String(b.subject || row.subject)).trim().slice(0, 200), text = so.dash(String(b.text || row.text)).trim().slice(0, 6000);
+    res.json({ ok: true, data: await specOutTable.upsert({ ...row, subject, text, updated_by: lc(actorOf(req)), updated_at: rfxNow() }) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/spec-outreach/:id/dismiss', async (req, res) => {
+  try {
+    const row = (await specOutTable.list()).find(r => r.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    if (!coldCanAct(req, row.owner)) return res.status(403).json({ error: 'Only the account owner or an admin can do this' });
+    const why = String((req.body || {}).reason || 'Dismissed').slice(0, 200);
+    await specOutTable.upsert({ ...row, stage: row.stage === 'Active' ? 'Stopped' : 'Dismissed', closed_at: rfxToday(), note: why, updated_by: lc(actorOf(req)), updated_at: rfxNow() });
+    auditLog(auditActorOf(req), 'updated', 'spec_outreach', row.company, (row.stage === 'Active' ? 'stopped: ' : 'dismissed: ') + why);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// Outcome by hand: interested (Warm), meeting, won (a role came from it), not interested (Do not email), replied
+app.post('/api/spec-outreach/:id/outcome', async (req, res) => {
+  try {
+    const row = (await specOutTable.list()).find(r => r.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    if (!coldCanAct(req, row.owner)) return res.status(403).json({ error: 'Only the account owner or an admin can record this' });
+    if (!row.sent_at) return res.status(409).json({ error: 'Nothing has been sent yet' });
+    const outcome = String((req.body || {}).outcome || ''), who = lc(actorOf(req)), today = rfxToday();
+    const set = (stage, oc, note) => specOutTable.upsert({ ...row, stage, outcome: oc, closed_at: row.closed_at || today, note, updated_by: who, updated_at: rfxNow() });
+    if (outcome === 'interested') { await set('Interested', 'interested', `Interested. Recorded by ${who}.`); await specOutMakeWarm(row, `Interested, recorded by ${who}`); await specOutLeadStage(row, 'interested', who); }
+    else if (outcome === 'meeting') { await set('Interested', 'meeting', `Meeting booked. Recorded by ${who}.`); await specOutMakeWarm(row, `Meeting booked, recorded by ${who}`); await specOutLeadStage(row, 'meeting', who); }
+    else if (outcome === 'won') { await set('Interested', 'won', `Role won. Recorded by ${who}.`); await specOutMakeWarm(row, `Role won, recorded by ${who}`); await specOutLeadStage(row, 'meeting', who); }
+    else if (outcome === 'replied') await set('Replied', 'replied', `Replied. Recorded by ${who}.`);
+    else if (outcome === 'not_interested') {
+      await suppressionTable.upsert({ id: rfxId('sup'), email: lc(row.contact_email), company: '', reason: 'Spec outreach: not interested', added_by: who, added_at: rfxNow() });
+      await set('Not interested', 'not interested', `Not interested. On the Do not email list. Recorded by ${who}.`);
+    } else return res.status(400).json({ error: 'Unknown outcome' });
+    auditLog(auditActorOf(req), 'updated', 'spec_outreach', row.company, 'outcome: ' + outcome);
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// One anonymised profile as a Word file, to check before approving
+app.get('/api/spec-outreach/:id/cv', async (req, res) => {
+  try {
+    const row = (await specOutTable.list()).find(r => r.id === req.params.id);
+    if (!row) return res.status(404).json({ error: 'Not found' });
+    if (!coldCanAct(req, row.owner)) return res.status(403).json({ error: 'Only the account owner or an admin can open this' });
+    const files = await specOutAttachments({ ...row, candidates: JSON.stringify(specOutCands(row).filter(c => !req.query.poolId || c.poolId === String(req.query.poolId))) }, actorOf(req));
+    if (!files.length) return res.status(404).json({ error: 'No profile found' });
+    res.json({ fileName: files[0].filename, base64: files[0].content });
+  } catch (e) { res.status(e.aiBudget ? 429 : 500).json({ error: e.message }); }
 });
 
 /* ======================================================================

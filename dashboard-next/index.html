@@ -17405,6 +17405,8 @@ async function lpxLoad(){
   }catch(e){ document.getElementById('lpxBoard').innerHTML = `<div class="empty-row">Could not load the pipeline: ${esc(e.message)}</div>`; }
 }
 
+// page build 89: "Target role: X (from a candidate CV)" or "Applied for: X"
+function lpx89Target(l){ const r = String(l.target_role || '').trim(); if(!r) return ''; return l.target_role_from === 'cv' ? 'Target role: ' + r + ' (from a candidate CV)' : l.target_role_from === 'applied' ? 'Applied for: ' + r : 'Target role: ' + r; }
 function lpxCard(l){
   const today = new Date().toISOString().slice(0,10);
   const due = l.next_followup && l.next_followup <= today;
@@ -17413,6 +17415,7 @@ function lpxCard(l){
     <div class="co">${sm ? `<input type="checkbox" ${on ? 'checked' : ''} style="pointer-events:none;margin-right:6px;">` : ''}${esc(l.company)}</div>
     ${!l.email && !['converted','lost','archived'].includes(l.stage) ? '<div class="rfx-sub" style="color:#b07a00;">No contact email yet</div>' : ''}
     ${l.contact_name ? `<div>${esc(l.contact_name)}${l.job_title ? ', ' + esc(l.job_title) : ''}</div>` : ''}
+    ${l.target_role ? `<div class="rfx-sub">${esc(lpx89Target(l))}</div>` : ''}
     <div class="rfx-sub">${l.calls ? l.calls + ' contact' + (l.calls === 1 ? '' : 's') + (l.last_call ? ', last ' + esc(rfxFmt(l.last_call)) : '') : 'Not contacted yet'}</div>
     ${l.next_followup ? `<div class="rfx-sub ${due ? 'due' : ''}">Follow up ${esc(rfxFmt(l.next_followup))}</div>` : ''}
     ${l.live_roles && l.live_roles.length ? `<div class="rfx-sub">${l.live_roles.length} live advert${l.live_roles.length === 1 ? '' : 's'}</div>` : ''}
@@ -17497,6 +17500,7 @@ function lpxOpen(id){
   document.getElementById('lpxModalBody').innerHTML = `
     <h2>${esc(l.company)}</h2>
     <div class="role-sub">${esc(LPX_STAGE_LABEL[l.stage] || l.stage)}${l.source ? ' - from ' + esc(l.source) : ''}${l.role_seen ? ' - saw: ' + esc(l.role_seen) : ''}${l.candidate_ref ? ' - linked to ' + esc(l.candidate_ref) : ''}${l.hold === 'yes' ? ' - <b>' + esc(l.hold_reason || 'Held - candidate in process') + '</b>' : ''}</div>
+    ${l.target_role ? `<div class="role-sub"><b>${esc(lpx89Target(l))}</b></div>` : ''}
     <div class="simple-form">
       <label>Stage</label>
       <select id="lpxStage" onchange="document.getElementById('lpxLostWrap').style.display=this.value==='lost'?'block':'none'" style="width:100%;padding:9px 10px;border:1px solid var(--border);border-radius:2px;font-family:inherit;font-size:13.5px;">
@@ -17505,6 +17509,7 @@ function lpxOpen(id){
       <div class="two-col"><div><label>Main contact</label><input id="lpxName" value="${esc(l.contact_name || '')}"></div><div><label>Job title</label><input id="lpxTitle" value="${esc(l.job_title || '')}"></div></div>
       <div class="two-col"><div><label>Email</label><input id="lpxEmail" value="${esc(l.email || '')}"></div><div><label>Phone</label><input id="lpxPhone" value="${esc(l.phone || '')}"></div></div>
       <div class="two-col"><div><label>Website</label><input id="lpxWeb" value="${esc(l.website || '')}"></div><div><label>Address</label><input id="lpxAddr" value="${esc(l.address || '')}"></div></div>
+      <label>Target role <span class="rfx-sub">(spec outreach and the deep dive aim at this; type one to keep it)</span></label><input id="lpxTarget" value="${esc(l.target_role || '')}" placeholder="${(l.source === 'Candidate employer' || l.source === 'Referee company') ? 'Filled from the candidate CV or the role they applied for' : 'Optional'}">
       <label>Notes</label><textarea class="rfx-ta" id="lpxNotes">${esc(l.notes || '')}</textarea>
       ${contacts ? `<label>Contacts on Lead Clients</label><div class="rfx-list">${contacts}</div>` : ''}
       <label>Find a contact</label><div class="rfx-list"><button class="cancel" id="ldvBtn" onclick="ldvRun('${esc(l.id)}', !!LDV.dive && LDV.lead && LDV.lead.id === '${esc(l.id)}')">Deep dive: find a contact</button><div id="ldvHost" style="margin-top:6px;"><span class="rfx-sub">Loading...</span></div></div>
@@ -17643,6 +17648,7 @@ async function lpxSaveModal(){
   if(!l) return;
   const patch = {stage: b2Val('lpxStage'), lost_reason: b2Val('lpxLost'), contact_name: b2Val('lpxName'), job_title: b2Val('lpxTitle'),
     email: b2Val('lpxEmail'), phone: b2Val('lpxPhone'), website: b2Val('lpxWeb'), address: b2Val('lpxAddr'), notes: b2Val('lpxNotes')};
+  if(document.getElementById('lpxTarget') && b2Val('lpxTarget').trim() !== String(l.target_role || '')) patch.target_role = b2Val('lpxTarget'); // page build 89
   try{ await lpxSave(l, patch); closeModal('lpxModal'); lpxLoad(); showToast('Lead saved'); }
   catch(e){ showToast('Could not save: ' + e.message); }
 }
@@ -19049,7 +19055,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '17 Dec 2026 - build 88 (Pipeline: Select mode to tick cards and Deep dive selected, Select all open leads with no contact email, No contact email yet on cards, Find a contact section on every lead with the deep dive and Use this contact; Company Finder: Deep dive on each row and for the ticked companies, Open lead; earlier: build 87 (Company Finder: tick several companies, or Select all matching, then Add to leads or Dismiss selected in one go; earlier: build 86 (Company Finder tab under Lead Generation: 2027 Growth industries from the World Economic Forum list, Find companies, Add to leads, Dismiss, hiring now from Role Finder; Role Finder shows 2027 Growth and Low priority tags with a filter; earlier: build 85 (Library: new Sales and client documents tab first, with Preview, Download, Download as PDF for Word files, Send by email through Emails to review, Copy web link, earlier versions, and Add document or new version for Daniel Brown; documents that show what we charge are marked Owner only and hidden from the team; the old Documents tab is now Team documents; earlier: build 84 (This year at a glance at the top of Finance: turnover, personal transfers in, spending, made less spent; VAT threshold watch: bank payments with no invoice and income added by hand are counted and listed, with a warning when the bank history does not cover the 12 months; earlier: build 83 (Bank: Transfer (my own money) now stays showing on a payment in after the page reloads; the payer is remembered as your own account, listed under Your own accounts with Remove; earlier: build 82.3 (Bulk submission button on every role board: pick everyone in Ready to Submit, review or generate drafts in the same list, then one email to one contact with all their documents; Send as one submission in Select mode and Bulk submission for this role on the candidate card; earlier: build 82.2 (Client Gifts draws each card from its message as you type, ready to save and download for print; earlier: build 82 (Marketing has a Client Gifts tab: who gets what, card messages, Mark sent, Log call, clients not on the list yet, paste a list in, copy last year; earlier: build 81 (Perm Bridge Trial and Cover: type, margin bands, charge line by line, week counter, Joining client payroll, guarantee check, Assignment Confirmation, alerts under Needs attention, Trial and Cover in KPI Reporting; earlier: build 80 (site editor: Linked contact and Entrance photo with caption, shown on the client card; interviews and packs use the site linked to the interviewer or the role contact; earlier: build 79.5 (Quarterly Targets placed so far now counts everyone at Start Date to Month 1 this quarter, however they got there; hover it to see who; earlier: build 79.4 (Weekly matches shows the automatic Monday scoring, its spend against the £2 cap, and Score now; earlier: build 79.3 (Weekly matches explains an empty week; earlier: build 79.2 (Perm Bridge invoice cards: Copy pay link for Pay by Bank and paid by Pay by Bank shown; earlier: build 78.4 (Invoices: one screen for every invoice with Placement fees, Perm Bridge, Unpaid and Credited filters and totals; credited invoices show as Credited with the credit note that cancelled it and no commission; Perm Bridge invoices and credit notes use the same cards, show Sent once emailed and the address is filled in to confirm; Perm Bridge worker cost shown against margin; earlier: build 78.3 (Edit button on a Perm Bridge week that is not yet confirmed; adding a week no longer opens the confirmation emails straight away, check the week then press Review and send; earlier: build 78.2 (Pay frequency, weekly or monthly, on each Perm Bridge placement and shown on its card; earlier: build 78.1 (different hours given on the confirmation page show on the week with an Accept their hours button; earlier: build 78 (Perm Bridge weekly cycle: adding the hours for a week prepares separate confirmation emails to the site manager and the worker; confirmation status, Send to confirm and Query sorted on each week; approving raises the invoice and opens its email for review; new Payroll tab on Perm Bridge with week picker, pay date, tiles including the accountant fee and margin, checks, who is paid, payroll email to the accountant, pay file, Mark as paid, payslips emailed to the worker after review, history; Today banner for the weekly payroll; accountant fee and Tuesday cut-off in Settings; earlier: build 77.6 (accountant details on the Payroll tab; bank details on the starter form, asked for afterwards by the same link if missing; accrued holiday is the default: holiday balance in hours, taken holiday paid at the normal rate, untaken balance paid when they leave, contract and accountant email reworded; prepared emails open for review straight away; Create permanent placement invoice button on a transferred placement, normal fee bands and terms; earlier: build 77.1 (Perm Bridge: contract and placement confirmation (ADF) created, emailed or linked and signed online then countersigned by you, invoice to is a contact from the client, cancel any invoice from one drop down, bridge pay appears in the monthly payroll batch; earlier: build 77.0 (new Perm Bridge section: temp to perm workers paid weekly, charge rate set on top of cost or pay or fixed with a live preview, weekly timesheets approved by the client, weekly invoices with PDF and email, credit notes including for a placement fee invoice, move to permanent with the fee worked out, accountant pay file, settings; earlier: build 76.5 (Accounts count only Open roles as live; On hold, Lost and Filled roles are listed as not live; earlier: build 76.4 (Dismiss all and Clear all cover every notification, including submissions; sector and future opportunity area are optional on rejection emails; earlier: build 76.3 (Dismiss, Snooze, Clear all and Dismiss all now also work on follow-up, interview and client feedback notifications; earlier: build 76.2 (Clear all and Dismiss all on Notifications confirm on the page instead of a browser pop-up; earlier: build 76.1 (Dismiss all button on Notifications; earlier: build 76.0 (growth engine: Placed with [client] - in role and In process badges in the pool with release by hand, placed and in process people left out of Pool matches and spec sends, one approvals pop-up for Daniel Brown with the mailbox each batch sends from, only Daniel Brown sees Approve on Gap Briefs and Approve and send on Cold Outreach, Sector owners tab under Audience, Dormant status, account owner, last contact and Companies House credit check with review and proforma on the CRM client card, 60 days with no contact is At risk, held prospects and their candidate shown in Lead Pipeline, Weekly matches on Role Finder with one click into the spec send screen, growth engine tiles in KPI Reporting, the separate client testimonial email is folded into Week 1 and Month 1; earlier: build 75.0 (KPI Reporting split into tabs: Overview, Targets, Team and activity, Finance, Payroll with a due dot, Reports, Settings; Ella sees Overview, Targets and Team and activity; panels load when their tab is opened; earlier: build 74.0 (Day 1 welcome email on the card, and the Day 1, Week 1 and Month 1 emails are written to Emails to review on their due dates; build 73.5 (filled roles with check-ins also show in the Company and Role drop downs; build 73.4 (a Filled role stays in the sidebar under Filled roles (check-ins) while someone is in Offer to Month 1, until their 12 week guarantee ends; build 73.3 (Move to another role on the candidate card: pick or create the role, and the stage and records move with them; build 73.2 (invoices can be reviewed and edited before sending with a PDF preview, Cc when sending, one entry per person when choosing who placed a candidate; built on page build 73.0; earlier: build 73.0 (invoices are numbered L2H-year-number, can be sent from the invoice card to a contact chosen from the contacts list, and a contact can be linked to several companies; build 72.10 (People has an Add employee button that goes straight on to payroll details; build 72.9 (the Who placed this candidate list comes from the People section so Ella and anyone added there appears, and commission falls back to their People commission rate; build 72.8 (earlier picker fix; build 72.6 (handover pack: correct Ella email, unknown fields left out, logo proportions fixed, job title can be changed; build 72.5 (sent emails on the offer card are greyed out once done, with a ready to move note when all three have gone; build 72.4 (you now get an email when a candidate sends their details, compliance picks up their right to work and references, the card shows the details they gave and has an I have seen it all button; build 72.2 (the client handover email no longer has the profile snapshot, invoice or review sections, clients are no longer asked for a Google review, candidates get a separate Google review request and clients get a testimonial request that can go on the website; build 72.0 (candidates accept their offer, send their details and right to work documents and confirm their first day online, with a status card on the offer stage; build 71.2 (offer emails use the signed in person own HTML signature instead of a fixed text one; build 71.1 (the start date asked for in the offer documents is a calendar picker and is saved properly; build 71.0 (offer letter and the other offer path emails go straight to Review and send instead of Outlook; Information request stays on the card after Start Date; earlier: build 70.5 (refunds: mark a payment in as a refund of a cost so costs and money out are worked out net; earlier: build 70.4 (advertising role tag stays selected after saving; earlier: build 70.3 (more cost types such as Fees and licences (ICO), Professional fees and Insurance; earlier: build 70.2 (Bank items: file any payment out under a cost type from a drop down, Needs filing and Biggest payments out views, role drop down for advertising costs; built on page build 70.1)))))))))))))))))))))))))))))))))))))) preview';
+var PAGE_BUILD = '17 Dec 2026 - build 89 (Lead Generation > Spec Outreach: approve each day of spec emails with anonymised profiles, sent and replies with Interested, Meeting, Role won and Not interested, Needs a contact with deep dives, leads waiting and why, How it works; Target role on Pipeline cards and leads, editable; spec outreach in the approvals pop-up; Spec outreach tiles in KPI Reporting) preview';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -19208,7 +19214,7 @@ function buildTagApply(){
   const GROUPS41 = [
     {key:'today', label:'Today', sect:'Work', tabs:['home','notifications']},
     {key:'crm', label:'CRM', tabs:['crmAccounts','audience','clients','leadClients','leadPipeline','clientHealth','clientComms','coldCalls','referrals','funnelLeads']},
-    {key:'prospecting', label:'Lead Generation', tabs:['roleFinder','companyFinder','competitors']},
+    {key:'prospecting', label:'Lead Generation', tabs:['roleFinder','companyFinder','specOutreach','competitors']},
     {key:'recruitment', label:'Recruitment', tabs:['candidates','candidatePool','talentSuite','roles','interviews','placements','comms','feedback']},
     {key:'actions', label:'Actions', tabs:['tasks','week','roadmap']},
     {key:'results', label:'Results', tabs:['kpi','forecast','team','sourcing']},
@@ -19219,7 +19225,7 @@ function buildTagApply(){
     {key:'admin', label:'Admin', tabs:['invoices','gdpr','audit'], adminOnly:true},
   ];
   const TAB_LABELS = {crmAccounts:'Accounts', audience:'Audience', clients:'Clients', leadClients:'Lead clients', leadPipeline:'Pipeline', clientHealth:'Client health',
-    clientComms:'Client comms', coldCalls:'Cold calls', referrals:'Referrals', funnelLeads:'Funnel leads', roleFinder:'Role Finder', companyFinder:'Company Finder', competitors:'Competitors',
+    clientComms:'Client comms', coldCalls:'Cold calls', referrals:'Referrals', funnelLeads:'Funnel leads', roleFinder:'Role Finder', companyFinder:'Company Finder', specOutreach:'Spec Outreach', competitors:'Competitors',
     candidates:'Candidate pipeline', candidatePool:'Talent pool', talentSuite:'Talent Suite', roles:'Roles', interviews:'Interviews', placements:'Placements', comms:'Candidate comms',
     feedback:'Client feedback', tasks:'Tasks', kpi:'KPIs and targets', forecast:'Forecast', team:'Team performance', sourcing:'Sourcing and costs',
     hr:'People', library:'Documents', week:'This week', roadmap:'Roadmap', marketing:'Marketing', gapBriefs:'Gap Briefs', coldOutreach:'Cold Outreach', clientGifts:'Client Gifts', permBridge:'Perm Bridge', templates:'Email templates', invoices:'Invoices', gdpr:'Data and GDPR', audit:'Audit trail', home:'Overview', notifications:'Notifications'};
@@ -19231,7 +19237,7 @@ function buildTagApply(){
 
   // tab buttons for the new views, and friendlier labels on existing ones
   const tabsBar = $('tabs');
-  [['crmAccounts','Accounts','clients'], ['audience','Audience','clients'], ['hr','People',null], ['library','Documents','templates'], ['week','This week',null], ['roadmap','Roadmap',null], ['marketing','Marketing',null], ['gapBriefs','Gap Briefs',null], ['coldOutreach','Cold Outreach',null], ['clientGifts','Client Gifts',null], ['permBridge','Perm Bridge',null]].forEach(([key, label, before]) => {
+  [['crmAccounts','Accounts','clients'], ['audience','Audience','clients'], ['hr','People',null], ['library','Documents','templates'], ['week','This week',null], ['roadmap','Roadmap',null], ['marketing','Marketing',null], ['gapBriefs','Gap Briefs',null], ['coldOutreach','Cold Outreach',null], ['clientGifts','Client Gifts',null], ['permBridge','Perm Bridge',null], ['specOutreach','Spec Outreach',null]].forEach(([key, label, before]) => {
     if(!tabsBar || tabsBar.querySelector('.tab-btn[data-tab="' + key + '"]')) return;
     const b = document.createElement('button');
     b.className = 'tab-btn'; b.dataset.tab = key; b.textContent = label;
@@ -19261,6 +19267,7 @@ function buildTagApply(){
   addView('marketingView', `<div class="view-head"><div><h2>Marketing</h2><div class="sub">LinkedIn posts, Brevo outreach workflows, lead magnets and events in one place.</div></div><div class="p41-bar" id="mk41Add"></div></div><div class="view-body"><div class="p41-tabs" id="mk41Tabs"></div><div id="mk41Body"><div class="p41-empty">Loading...</div></div></div>`);
   addView('gapBriefsView', `<div class="view-head"><div><h2>Gap Briefs</h2><div class="sub">The fortnightly briefs for each sector: draft on Sunday, approve on Monday, send on Tuesday at 10:00. Nothing sends without approval.</div></div><div class="p41-bar" id="gb57Add"></div></div><div class="view-body" id="gb57Body"><div class="p41-empty">Loading...</div></div>`);
   addView('coldOutreachView', `<div class="view-head"><div><h2>Cold Outreach</h2><div class="sub">One to one emails to Cold contacts from your own mailbox: day 0, day 4, day 9, then stop for 90 days. You approve each day's batch.</div></div><div class="p41-bar" id="co57Add"></div></div><div class="view-body" id="co57Body"><div class="p41-empty">Loading...</div></div>`);
+  addView('specOutreachView', `<div class="view-head"><div><h2>Spec Outreach</h2><div class="sub">Screened people from the talent pool, sent anonymised to the companies our candidates work for and their referees' companies, aimed at the role the candidate held there. You approve every email.</div></div><div class="p41-bar" id="so89Add"></div></div><div class="view-body" id="so89Body"><div class="p41-empty">Loading...</div></div>`); // page build 89
   addView('clientGiftsView', `<div class="view-head"><div><h2>Client Gifts</h2><div class="sub">Who gets what, the message on their card, and the call that follows. You get a reminder for each new client and for each new year.</div></div><div class="p41-bar" id="cg82Add"></div></div><div class="view-body" id="cg82Body"><div class="p41-empty">Loading...</div></div>`);
   addView('permBridgeView', `<div class="view-head"><div><h2>Perm Bridge</h2><div class="sub">Temp to perm: you pay the worker weekly, invoice the client weekly, then they move to the client payroll and the placement fee is invoiced as normal.</div></div><div class="p41-bar" id="pbAdd"></div></div><div class="view-body" id="pbBody"><div class="p41-empty">Loading...</div></div>`);
   if(!$('viewer41')){ const v = document.createElement('div'); v.id = 'viewer41'; v.innerHTML = '<div class="bk" data-vw41="close"></div><div class="vw" role="dialog" aria-modal="true"><div class="vh"><b id="vw41Title"></b><span class="sp"></span><button class="p41-btn sm" id="vw41Dl">Download</button><button class="p41-btn sm" data-vw41="close">Close</button></div><div class="vb" id="vw41Body"></div></div>'; document.body.appendChild(v); }
@@ -19341,6 +19348,7 @@ function buildTagApply(){
     if(tab === 'marketing') mktLoad();
     if(tab === 'gapBriefs') gb57Load();
     if(tab === 'coldOutreach') co57Load();
+    if(tab === 'specOutreach') so89Load(); // page build 89
     if(tab === 'clientGifts') cg82Load();
     if(tab === 'permBridge') pbLoad();
     if(tab === 'candidates') roleBar41();
@@ -19883,7 +19891,7 @@ function buildTagApply(){
     },
   };
 
-  const NEW_VIEWS41 = ['crmAccounts','audience','hr','library','week','roadmap','marketing','gapBriefs','coldOutreach','clientGifts','permBridge'];
+  const NEW_VIEWS41 = ['crmAccounts','audience','hr','library','week','roadmap','marketing','gapBriefs','coldOutreach','clientGifts','permBridge','specOutreach'];
   document.title = 'Live 2 Help Workspace';
 
   /* ---------------- CRM: Accounts ---------------- */
@@ -22659,9 +22667,169 @@ async function gb57Popup(){
     GB.poppedUp = true;
     const gap = (j.gap || []).map(b => '<div style="padding:6px 0;border-top:1px solid var(--border);"><b>Gap Brief: ' + esc(b.sector) + '</b><div class="b46-sub">Sends ' + esc(gbDate(b.sendDate)) + ' at ' + j.sendHour + ':00 &middot; ' + (b.reach ? b.reach + ' ' + (b.reach === 1 ? 'person' : 'people') + ' &middot; from ' + b.from.map(esc).join(', ') : 'reaches nobody yet') + '</div></div>').join('');
     const cold = (j.cold || []).map(c => '<div style="padding:6px 0;border-top:1px solid var(--border);"><b>Cold batch: ' + esc(c.name) + '</b><div class="b46-sub">' + c.firstTouch + ' new and ' + c.followUps + ' follow-up &middot; sends from ' + esc(c.from) + (c.paused ? ' &middot; paused after bounces' : '') + '</div></div>').join('');
-    gbModal('<h3 style="margin:0 0 4px;">Waiting for your approval</h3><div class="b46-sub" style="margin-bottom:10px;">Ella can build and edit these. Nothing goes until you approve it, and each email still goes from its owner\'s own mailbox.</div>' + gap + cold +
-      '<div class="p41-bar" style="margin-top:14px;">' + (gap ? '<button class="p41-btn pri" onclick="gbClose();switchTab(\'gapBriefs\')">Gap Briefs</button>' : '') + (cold ? '<button class="p41-btn pri" onclick="gbClose();switchTab(\'coldOutreach\')">Cold Outreach</button>' : '') + '<button class="p41-btn" onclick="gbClose()">Later</button></div>');
+    const spec = j.spec ? '<div style="padding:6px 0;border-top:1px solid var(--border);"><b>Spec outreach</b><div class="b46-sub">' + j.spec.firstTouch + ' new with anonymised profiles and ' + j.spec.followUps + ' follow-up &middot; each from the account owner\'s mailbox</div></div>' : ''; // page build 89
+    gbModal('<h3 style="margin:0 0 4px;">Waiting for your approval</h3><div class="b46-sub" style="margin-bottom:10px;">Ella can build and edit these. Nothing goes until you approve it, and each email still goes from its owner\'s own mailbox.</div>' + gap + cold + spec +
+      '<div class="p41-bar" style="margin-top:14px;">' + (gap ? '<button class="p41-btn pri" onclick="gbClose();switchTab(\'gapBriefs\')">Gap Briefs</button>' : '') + (cold ? '<button class="p41-btn pri" onclick="gbClose();switchTab(\'coldOutreach\')">Cold Outreach</button>' : '') + (spec ? '<button class="p41-btn pri" onclick="gbClose();switchTab(\'specOutreach\')">Spec Outreach</button>' : '') + '<button class="p41-btn" onclick="gbClose()">Later</button></div>');
   }catch(e){ /* the pop-up is a convenience; the tabs still work */ }
+}
+/* ---------------- Page build 89: Lead Generation > Spec Outreach ----------------
+   Candidate employer and referee leads, matched with screened people from the talent pool on the lead's target role.
+   Each weekday the server queues up to 5 new emails with 2 or 3 anonymised profiles attached. Nothing sends until
+   Daniel Brown approves it. Follow ups go on day 4 and day 9 and stop when they reply. */
+var SO = { d:null, err:'', tab:'queue', off:{}, edits:{}, busy:false, q:'' };
+async function so89Load(force){
+  const body = document.getElementById('so89Body'); if(!body) return;
+  if(!SO.d || force) body.innerHTML = '<div class="p41-empty">Loading...</div>';
+  try{ SO.d = await b2Api('/api/spec-outreach'); SO.err = ''; }catch(e){ SO.err = e.message; }
+  so89Render();
+  if(SO.d && SO.d.running) setTimeout(() => { if(document.getElementById('specOutreachView') && document.getElementById('specOutreachView').classList.contains('visible')) so89Load(true); }, 15000);
+}
+function so89Tab(t){ SO.tab = t; so89Render(); }
+const so89Step = n => n === 1 ? 'First email, profiles attached' : n === 2 ? 'Follow-up (day 4)' : 'Last follow-up (day 9)';
+const so89Target = r => r.target_role ? esc(r.target_role) + (r.target_role_from === 'cv' ? ' <span class="mk57-sub">(from a candidate CV)</span>' : r.target_role_from === 'applied' ? ' <span class="mk57-sub">(role applied for)</span>' : '') : '<span class="mk57-warn">No target role yet</span>';
+function so89Render(){
+  mk57Css();
+  const body = document.getElementById('so89Body'), add = document.getElementById('so89Add'); if(!body) return;
+  if(SO.err){ body.innerHTML = '<div class="p41-note">Spec Outreach could not be loaded. ' + esc(SO.err) + '</div>'; if(add) add.innerHTML = ''; return; }
+  const d = SO.d, s = d.stats;
+  const tab = (k, l, n) => '<button class="p41-chip" aria-pressed="' + (SO.tab === k) + '" onclick="so89Tab(\'' + k + '\')">' + l + (n == null ? '' : ' &middot; ' + n) + '</button>';
+  let h = '<div class="mk51-cards">' +
+    '<button class="mk51-card" onclick="so89Tab(\'queue\')"><b>' + d.queue.length + ' waiting for approval</b><span>' + d.queue.filter(r => r.due === 1).length + ' new, ' + d.queue.filter(r => r.due > 1).length + ' follow-up</span></button>' +
+    '<button class="mk51-card" onclick="so89Tab(\'sent\')"><b>' + s.sentMonth + ' sent this month</b><span>' + s.sentToday + ' of ' + d.cap + ' new today, ' + s.active + ' in follow up</span></button>' +
+    '<button class="mk51-card" onclick="so89Tab(\'sent\')"><b>' + s.replies + ' replies</b><span>' + s.meetings + ' meeting' + (s.meetings === 1 ? '' : 's') + ', ' + s.won + ' role' + (s.won === 1 ? '' : 's') + ' won</span></button>' +
+    '<button class="mk51-card" onclick="so89Tab(\'contacts\')"><b>' + d.needsContact.length + ' need a contact</b><span>' + d.divesUsed + ' of ' + d.divesCap + ' automatic deep dives today</span></button>' +
+    '<button class="mk51-card" onclick="so89Tab(\'leads\')"><b>' + d.ready + ' ready to match</b><span>' + d.waiting.length + ' waiting for something</span></button></div>';
+  const L = d.last;
+  if(d.running) h += '<div class="p41-note">Spec outreach is running now: reading CVs, finding contacts and matching the talent pool. This page refreshes itself.</div>';
+  else if(L && L.stopped) h += '<div class="p41-note">The last run stopped early: ' + esc(L.stopped) + '. Deep dives, matching and the CV read pause until the Anthropic spending limit is raised at console.anthropic.com (Settings, Limits). It carries on by itself the next weekday morning.</div>';
+  if(d.backfill && !d.backfill.done) h += '<div class="mk51-tip">Target roles: the CVs behind existing candidate employer leads are being read again for the job title held at each employer (about 0.1p each, up to 40 a run). Leads without a title from a CV use the role the candidate applied for.</div>';
+  h += '<div class="p41-tabs">' + tab('queue', 'Approve', d.queue.length) + tab('sent', 'Sent and replies', d.sent.length) + tab('contacts', 'Needs a contact', d.needsContact.length) + tab('leads', 'Leads', d.ready + d.waiting.length) + tab('how', 'How it works', null) + '</div>';
+  h += SO.tab === 'queue' ? so89Queue() : SO.tab === 'sent' ? so89Sent() : SO.tab === 'contacts' ? so89Contacts() : SO.tab === 'leads' ? so89Leads() : so89How();
+  body.innerHTML = h;
+  if(add){
+    add.innerHTML = (d.canRun && !d.preview ? '<button class="p41-btn" ' + (d.running ? 'disabled' : '') + ' onclick="so89Run(this)">' + (d.running ? 'Running...' : "Build today's queue now") + '</button>' : '') +
+      (SO.tab === 'queue' && d.queue.length ? (d.canSend && !d.preview ? '<button class="gold-btn" ' + (SO.busy ? 'disabled' : '') + ' onclick="so89Send(this)">Approve and send the ticked emails</button>' : '<span class="p41-pill gold">Waiting for Daniel Brown to approve</span>') : '');
+  }
+}
+function so89Cands(r, names){
+  return (r.candidates || []).map(c => '<div class="mk57-sub"><b>' + esc(c.alias) + '</b>' + (names ? ' = ' + esc(c.name) + (c.score !== '' && c.score != null ? ' (' + esc(c.score) + ')' : '') : '') + (c.reason ? ': ' + esc(c.reason) : '') + ' <a class="tpl-link" onclick="so89Cv(\'' + esc(r.id) + '\',\'' + esc(c.poolId) + '\')">Profile</a></div>').join('');
+}
+function so89Queue(){
+  const d = SO.d;
+  let h = d.preview ? '<div class="p41-note">This is the preview workspace. Nothing is ever sent from here.</div>' : '';
+  h += '<div class="mk51-tip">Each first email goes one to one from the account owner\'s own mailbox with the anonymised profiles attached. It never names or hints at the candidate the lead came from. Open Profile to check an attachment. Untick any you do not want, use Edit to change the wording, then click Approve and send. At most ' + d.cap + ' new emails a day, Monday to Friday between ' + d.sendHours[0] + ':00 and ' + d.sendHours[1] + ':00.</div>';
+  const rows = d.queue.map(r => {
+    const e = SO.edits[r.id] || {}, subj = r.due === 1 ? (e.subject != null ? e.subject : r.subject) : 'Re: ' + String(r.subject || '').replace(/^Re:\s*/i, ''), txt = r.due === 1 ? (e.text != null ? e.text : r.text) : '';
+    return ['<input type="checkbox" class="so89Tk" ' + (SO.off[r.id] ? '' : 'checked') + ' onchange="so89Tick(\'' + esc(r.id) + '\',this.checked)">',
+      '<b>' + esc(r.company) + '</b><div class="mk57-sub">' + esc(r.contact_name || '') + ' ' + esc(r.contact_email) + '</div><div class="mk57-sub">From ' + esc(r.owner) + '\'s mailbox</div>' + (r.held ? '<div class="mk57-warn">Held: candidate in process there</div>' : ''),
+      esc(r.role) + (r.role_from === 'cv' ? '<div class="mk57-sub">from a candidate CV</div>' : r.role_from === 'applied' ? '<div class="mk57-sub">role applied for</div>' : ''),
+      '<span class="p41-pill ' + (r.due === 1 ? 'gold' : 'ok') + '">' + esc(so89Step(r.due)) + '</span>',
+      so89Cands(r, true),
+      '<b>' + esc(subj) + '</b>' + (e.subject != null || e.text != null ? ' <span class="p41-pill">Edited</span>' : '') + (txt ? '<div class="mk51-prev">' + esc(txt) + '</div>' : '<div class="mk57-sub">Short follow up, no attachments</div>'),
+      '<div class="mk51-acts">' + (r.due === 1 ? '<button class="p41-btn sm" onclick="so89Edit(\'' + esc(r.id) + '\')">Edit</button>' : '') + '<button class="p41-btn sm" onclick="so89Dismiss(\'' + esc(r.id) + '\',' + (r.due === 1 ? 'false' : 'true') + ')">' + (r.due === 1 ? 'Dismiss' : 'Stop') + '</button></div>'];
+  });
+  return h + mk57Table(['<input type="checkbox" checked onclick="document.querySelectorAll(\'.so89Tk\').forEach(x=>{x.checked=this.checked;x.onchange()})">', 'Company', 'Target role', 'Email', 'Candidates (only you see the names)', 'Subject and email', ''], rows,
+    'Nothing is waiting. The queue is built each weekday morning from leads with a checked contact email' + (d.ready ? ' (' + d.ready + ' ready now: Build today\'s queue now picks them up)' : '') + '.');
+}
+function so89Tick(id, on){ if(on) delete SO.off[id]; else SO.off[id] = 1; }
+function so89Edit(id){
+  const r = SO.d.queue.find(x => x.id === id); if(!r) return;
+  const e = SO.edits[id] || {};
+  gbModal('<h3 style="margin:0 0 4px;">' + esc(r.company) + ' &middot; ' + esc(r.role) + '</h3><div class="mk57-sub" style="margin-bottom:10px;">' + esc(r.contact_email) + ' &middot; never name the candidate the lead came from</div>' +
+    '<label>Subject</label><input class="p41-in" id="so89ES" style="width:100%;margin-bottom:8px;" value="' + esc(e.subject != null ? e.subject : r.subject) + '">' +
+    '<label>Email</label><textarea class="p41-in" id="so89ET" rows="16" style="width:100%;font-size:13px;">' + esc(e.text != null ? e.text : r.text) + '</textarea>' +
+    '<div class="mk57-sub">The company details and the "reply no" line are added at the end automatically, as on cold outreach.</div>' +
+    '<div class="p41-bar" style="margin-top:14px;"><button class="p41-btn pri" onclick="so89EditGo(\'' + esc(id) + '\',this)">Save</button><button class="p41-btn" onclick="delete SO.edits[\'' + esc(id) + '\'];gbClose();so89Render()">Back to the original</button><button class="p41-btn" onclick="gbClose()">Cancel</button></div>', true);
+}
+async function so89EditGo(id, btn){
+  const subject = b2Val('so89ES'), text = b2Val('so89ET');
+  btn.disabled = true;
+  try{ await b2Post('/api/spec-outreach/' + encodeURIComponent(id) + '/save', {subject, text}); delete SO.edits[id]; gbClose(); showToast('Saved'); await so89Load(true); }
+  catch(e){ SO.edits[id] = {subject, text}; gbClose(); so89Render(); showToast('Kept on this screen only: ' + e.message); }
+}
+async function so89Send(btn){
+  const items = SO.d.queue.filter(r => !SO.off[r.id]).map(r => ({ id: r.id, ...(SO.edits[r.id] || {}) }));
+  if(!items.length){ showToast('Tick at least one email.'); return; }
+  const n = items.filter(i => (SO.d.queue.find(r => r.id === i.id) || {}).due === 1).length;
+  if(!confirm('Send ' + items.length + ' email' + (items.length === 1 ? '' : 's') + (n ? ' (' + n + ' with anonymised profiles attached)' : '') + ' now? Each goes from the account owner\'s mailbox.')) return;
+  SO.busy = true; btn.disabled = true; btn.textContent = 'Sending...';
+  try{
+    const r = await b2Post('/api/spec-outreach/send', {items});
+    showToast(r.preview ? r.note : (r.sent + ' sent' + (r.skipped ? ', ' + r.skipped + ' skipped' : '') + (r.failed ? ', ' + r.failed + ' failed' : '') + (r.stopped ? '. Stopped: ' + r.stopped : '') + (r.notes && r.notes.length ? '. ' + r.notes[0] : '') + (r.errors && r.errors.length ? '. ' + r.errors[0] : '')));
+    SO.edits = {}; SO.off = {};
+  }catch(e){ showToast(e.message); }
+  SO.busy = false; await so89Load(true);
+}
+async function so89Dismiss(id, active){
+  const reason = prompt(active ? 'Stop the follow ups to this company? Add a short reason.' : 'Dismiss this email? Add a short reason (the company can be tried again in 60 days).', active ? 'Stopped by hand' : 'Not the right fit');
+  if(reason === null) return;
+  try{ await b2Post('/api/spec-outreach/' + encodeURIComponent(id) + '/dismiss', {reason}); showToast(active ? 'Stopped' : 'Dismissed'); await so89Load(true); }catch(e){ showToast(e.message); }
+}
+async function so89Cv(id, poolId){
+  showToast('Making the Word file...');
+  try{ const j = await b2Api('/api/spec-outreach/' + encodeURIComponent(id) + '/cv?poolId=' + encodeURIComponent(poolId)); subDownloadBase64(j.fileName, j.base64); }catch(e){ showToast(e.message); }
+}
+const SO89_STAGE = { Active:'ok', Interested:'gold', Replied:'gold', Finished:'', 'Not interested':'bad', Bounced:'bad', Stopped:'warn', Dismissed:'' };
+function so89Sent(){
+  const d = SO.d, q = SO.q.toLowerCase();
+  const rows = d.sent.filter(r => !q || (r.company + ' ' + r.contact_email + ' ' + r.role).toLowerCase().includes(q)).map(r => {
+    const oc = r.outcome === 'won' ? 'Role won' : r.outcome === 'meeting' ? 'Meeting booked' : r.outcome === 'interested' ? 'Interested' : '';
+    const can = !['Not interested', 'Bounced'].includes(r.stage);
+    return ['<b>' + esc(r.company) + '</b><div class="mk57-sub">' + esc(r.contact_name || '') + ' ' + esc(r.contact_email) + '</div>', esc(r.role), so89Cands(r, true),
+      esc(rfxFmt(String(r.sent_at).slice(0, 10))) + '<div class="mk57-sub">Email ' + esc(r.step) + ' of 3' + (r.stage === 'Active' && r.next_due ? ', next ' + esc(rfxFmt(r.next_due)) : '') + '</div>',
+      '<span class="p41-pill ' + (SO89_STAGE[r.stage] || '') + '">' + esc(r.stage) + '</span>' + (oc ? ' <span class="p41-pill gold">' + oc + '</span>' : '') + (r.note ? '<div class="mk57-sub">' + esc(r.note) + '</div>' : ''),
+      can ? '<div class="mk51-acts"><button class="p41-btn sm" onclick="so89Out(\'' + esc(r.id) + '\',\'interested\')">Interested</button><button class="p41-btn sm" onclick="so89Out(\'' + esc(r.id) + '\',\'meeting\')">Meeting</button><button class="p41-btn sm" onclick="so89Out(\'' + esc(r.id) + '\',\'won\')">Role won</button><button class="p41-btn sm" style="color:var(--danger)" onclick="so89Out(\'' + esc(r.id) + '\',\'not_interested\')">Not interested</button>' + (r.stage === 'Active' ? '<button class="p41-btn sm" onclick="so89Dismiss(\'' + esc(r.id) + '\',true)">Stop</button>' : '') + '</div>' : ''];
+  });
+  return '<div class="mk51-tip">Replies are picked up from the sender\'s inbox every 15 minutes on weekdays. A reply stops the follow ups; an interested reply makes the contact Warm and moves the lead to Interested. Record meetings and roles won here so they show in KPI Reporting.</div>' +
+    '<div class="mk51-bar"><input class="p41-in" placeholder="Search company, email or role" value="' + esc(SO.q) + '" oninput="SO.q=this.value;clearTimeout(SO.qt);SO.qt=setTimeout(so89Render,250)"></div>' +
+    mk57Table(['Company', 'Target role', 'Candidates sent', 'Sent', 'Status', ''], rows, 'Nothing has been sent yet.') +
+    (d.noMatch.length ? '<div class="section-title" style="margin-top:14px;">No match yet</div>' + mk57Table(['Company', 'Target role', 'Tried', 'Why'], d.noMatch.map(r => ['<b>' + esc(r.company) + '</b>', esc(r.role), esc(rfxFmt(r.queued_at)), '<span class="mk57-sub">' + esc(r.note) + '</span>']), '') : '');
+}
+async function so89Out(id, outcome){
+  const label = {interested:'Interested (the contact becomes Warm)', meeting:'Meeting booked', won:'Role won', not_interested:'Not interested (their email goes on the Do not email list)'}[outcome];
+  if(!confirm('Record: ' + label + '?')) return;
+  try{ await b2Post('/api/spec-outreach/' + encodeURIComponent(id) + '/outcome', {outcome}); showToast('Recorded'); await so89Load(true); }catch(e){ showToast(e.message); }
+}
+function so89Contacts(){
+  const d = SO.d;
+  const rows = d.needsContact.map(l => [
+    '<b>' + esc(l.company) + '</b>' + (l.hold === 'yes' ? '<div class="mk57-warn">' + esc(l.hold_reason || 'Held - candidate in process') + '</div>' : ''), esc(l.source || ''), so89Target(l),
+    l.email ? '<span class="mk57-warn">' + esc(l.email) + ' (guessed: check it)</span>' : '<span class="mk57-sub">No email</span>',
+    l.dived_at ? 'Dived ' + esc(rfxFmt(l.dived_at)) + (l.dived_recently ? '<div class="mk57-sub">Open the lead and Use this contact</div>' : '') : '<span class="mk57-sub">Not yet</span>',
+    '<div class="mk51-acts"><button class="p41-btn sm" onclick="so89Dive(\'' + esc(l.id) + '\',this)">' + (l.dived_at ? 'Dive again' : 'Deep dive') + '</button><button class="p41-btn sm" onclick="so89OpenLead(\'' + esc(l.id) + '\')">Open lead</button></div>']);
+  return '<div class="mk51-tip">Open leads with no checked contact email, candidate employer leads first. Each weekday morning up to ' + d.divesCap + ' of them get an automatic deep dive (about 2p each, held leads wait). When the dive finds a person whose address is on their website or published, they become the contact automatically; otherwise open the lead and press Use this contact.</div>' +
+    mk57Table(['Company', 'Source', 'Target role', 'Email', 'Deep dive', ''], rows, 'Every open lead has a contact.');
+}
+async function so89Dive(id, btn){
+  btn.disabled = true; btn.textContent = 'Diving...';
+  try{ await b2Post('/api/lead-pipeline/' + encodeURIComponent(id) + '/deep-dive', {}); showToast('Deep dive done. Open the lead to use a contact.'); await so89Load(true); }
+  catch(e){ showToast(e.message); btn.disabled = false; btn.textContent = 'Deep dive'; }
+}
+async function so89OpenLead(id){
+  switchTab('leadPipeline');
+  try{ if(!LPX.list || !LPX.list.find(l => l.id === id)) await lpxLoad(); lpxOpen(id); }catch(e){ showToast('Open the lead from the Pipeline'); }
+}
+function so89Leads(){
+  const d = SO.d;
+  const rows = d.waiting.map(l => ['<b>' + esc(l.company) + '</b>', esc(l.source), so89Target(l), esc(l.contact_name || '') + (l.email ? '<div class="mk57-sub">' + esc(l.email) + '</div>' : ''), '<span class="mk57-sub">' + esc(l.why) + '</span>',
+    '<button class="p41-btn sm" onclick="so89OpenLead(\'' + esc(l.id) + '\')">Open lead</button>']);
+  return '<div class="mk51-tip">' + d.ready + ' lead' + (d.ready === 1 ? ' is' : 's are') + ' ready and will be matched at the next run. These are waiting for something first. A held company stays held while its candidate is in process with us. The same company is approached at most once in ' + d.gapDays + ' days.</div>' +
+    mk57Table(['Company', 'Source', 'Target role', 'Contact', 'Waiting for', ''], rows, 'Nothing is waiting.');
+}
+function so89How(){
+  const d = SO.d;
+  return '<div class="p41-panel" style="padding:14px 16px;line-height:1.55;font-size:13.5px;">' +
+    '<p><b>Who.</b> Companies our candidates work or worked for (candidate employer leads) and their referees\' companies. Each lead has a target role: the job title the candidate held there, read from their CV or the role form, else the role they applied for. You can type your own on the lead.</p>' +
+    '<p><b>Contacts.</b> Leads with no contact get an automatic deep dive, up to ' + d.divesCap + ' a day, candidate employer leads first.</p>' +
+    '<p><b>Matching.</b> Each weekday morning the talent pool is matched on the target role (up to 16 people scored per lead on a low cost model). The best 2 or 3 scoring ' + d.minScore + ' or more go forward. Left out: the candidate the lead came from, anyone placed or in process, anyone who works or worked at that company, and anyone who did not agree to be put forward for other roles.</p>' +
+    '<p><b>The email.</b> It opens "We have screened [role]s available now", lists the candidates as Candidate A, B and C with their strengths, attaches the anonymised profiles, and never mentions the source candidate. It goes from the account owner\'s mailbox once you approve it. At most ' + d.cap + ' new a day.</p>' +
+    '<p><b>After.</b> Follow ups on day 4 and day 9, no attachments. A reply stops them. An interested reply makes the contact Warm. The same company is not approached again for ' + d.gapDays + ' days.</p>' +
+    '<p><b>Cost.</b> About 0.1p per CV read, 2p per deep dive, under 1p per lead matched, and the anonymised profile once per CV. Everything stops cleanly at the Anthropic spending limit and carries on the next weekday.</p></div>';
+}
+async function so89Run(btn){
+  btn.disabled = true; btn.textContent = 'Starting...';
+  try{ await b2Post('/api/spec-outreach/run', {}); showToast('Running. Reading CVs, finding contacts and matching can take a few minutes.'); setTimeout(() => so89Load(true), 4000); }
+  catch(e){ showToast(e.message); btn.disabled = false; btn.textContent = "Build today's queue now"; }
 }
 /* ---------------- Page build 82: Marketing > Client Gifts (parcels, card messages, follow up calls, new year list) ---------------- */
 var CG = { d:null, err:'', year:'', show:'all', q:'', busy:false };
@@ -25640,7 +25808,12 @@ async function g76Kpi(){
       k62Tile('Backfill pitches done', (b.done || 0) + ' of ' + (b.due || 0) + ' due', {cls: b.overdue ? 'warn' : '', sub: b.overdue ? b.overdue + ' overdue (red on the task list)' : 'Pitch the old employer within 5 working days of a start'}) +
       k62Tile('Prospects captured this month', pr.month || 0, {sub: (pr.total || 0) + ' in total: ' + (pr.employer || 0) + ' candidate employers, ' + (pr.referee || 0) + ' referee companies'}) +
       k62Tile('Prospects on hold', pr.held || 0, {sub: 'Held while their candidate is in process'}) +
-      '</div>';
+      '</div>' + (g.spec ? '<div class="k62-h">Spec outreach <small>anonymised profiles to candidate employers and referee companies</small></div><div class="tile-grid">' + // page build 89
+      k62Tile('Spec emails sent this month', g.spec.sentMonth || 0, {sub: (g.spec.sentTotal || 0) + ' in total, ' + (g.spec.queued || 0) + ' waiting for approval'}) +
+      k62Tile('Replies', g.spec.replies || 0, {sub: (g.spec.repliesMonth || 0) + ' from this month\'s emails'}) +
+      k62Tile('Meetings', g.spec.meetings || 0, {sub: 'Booked from spec outreach'}) +
+      k62Tile('Roles won', g.spec.won || 0, {cls: g.spec.won ? 'ok' : '', sub: 'A role came from a spec email'}) +
+      '</div>' : '');
   }catch(e){ host.innerHTML = ''; }
 }
 
