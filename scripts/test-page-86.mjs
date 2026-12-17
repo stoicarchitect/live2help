@@ -27,7 +27,7 @@ const ctx = {
   showToast: m => toasts.push(m), showToastActions: m => toasts.push(m), l2hPager: () => '', console, JSON, Promise, String, encodeURIComponent,
 };
 vm.createContext(ctx);
-vm.runInContext(code + '\n;this.cfLoad = cfLoad; this.cfAct = cfAct; this.cfFind = cfFind; this.cfRender = cfRender; this.CF = CF;', ctx);
+vm.runInContext(code + '\n;this.cfToggle = cfToggle; this.cfSelectAll = cfSelectAll; this.cfBulkAdd = cfBulkAdd; this.cfLoad = cfLoad; this.cfAct = cfAct; this.cfFind = cfFind; this.cfRender = cfRender; this.CF = CF;', ctx);
 ok(els.companyFinderView === undefined || true, 'view block runs');
 els.cfStatus = { ...el('cfStatus'), value: 'new' }; el('cfTrack').value = ''; el('cfIndFilter').value = ''; el('cfSize').value = ''; el('cfText').value = '';
 await ctx.cfLoad();
@@ -51,6 +51,14 @@ el('cfIndustry').value = 'cyber-it'; el('cfLocation').value = 'Leeds';
 await ctx.cfFind();
 ok(posted.some(p => p[0] === '/api/growth-2027/find' && p[1].industry === 'cyber-it' && p[1].location === 'Leeds'), 'find posts industry and location');
 ok(toasts.some(t => /3 new companies added, 4 too small/.test(t)), 'find summary toast');
+// build 87: select several and add in one go
+posted.length = 0; await ctx.cfLoad(); el('cfTrack').value = ''; el('cfHiring').checked = false; ctx.cfRender();
+ctx.cfSelectAll();
+ok(ctx.CF.sel.size === 2 && /2 selected/.test(els.cfBulk.innerHTML) && /Add 2 to leads/.test(els.cfBulk.innerHTML), 'select all matching picks the To work companies only');
+await ctx.cfBulkAdd();
+ok(posted.filter(p => /\/add$/.test(p[0])).length === 2 && ctx.CF.sel.size === 0, 'batch add posts each selected company');
+ok(toasts.some(t => /2 companies added to the Lead Pipeline/.test(t)), 'batch summary toast');
+ctx.cfToggle('g27c-2', true); ok(ctx.CF.sel.size === 0, 'added companies cannot be selected again');
 // Role Finder filter wiring is in the page
 ok(/id="rfxG27"/.test(s) && /g27f === 'nolow'/.test(s) && /rfx-pill g27/.test(s), 'Role Finder growth filter and pill');
 ok(/tabs:\['roleFinder','companyFinder','competitors'\]/.test(s) && /companyFinder:'Company Finder'/.test(s), 'tab in Lead Generation');

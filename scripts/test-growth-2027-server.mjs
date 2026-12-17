@@ -30,6 +30,9 @@ try {
   const nurse = s.find(x => x.id === 'g27-nurses');
   ok(nurse && nurse.location === 'UK' && nurse.auto_deep_dive === 'no' && nurse.direct_only === 'yes' && nurse.max_days === '21', 'UK wide, no deep dives, direct only, 21 days');
   ok(s.find(x => x.id === 'g27-ai-ml').owner === 'dan' && s.find(x => x.id === 'g27-hgv-bus').owner === 'ella', 'owners from the sector owners');
+  await settle(8000);
+  const probs = (await pool.query("select * from st_gap_problems where id like 'gp-g27-%'")).rows;
+  ok(probs.length === g27.GROWTH_PROBLEMS.length && probs.every(p => p.active === 'TRUE'), `2027 Growth problems added: ${probs.length} ${log.slice(-600)}`);
   let r = await fetch(base + '/api/growth-2027', { headers: H });
   let j = await r.json();
   ok(r.status === 200 && j.industries.length === g27.INDUSTRIES.length && j.searches.length === g27.GROWTH_ROLES.length && j.chReady === false, 'overview: ' + JSON.stringify(j).slice(0, 300));
@@ -50,7 +53,9 @@ try {
   ok((await r.json()).company.status === 'dismissed', 'dismiss');
   // a search Daniel Brown deletes stays deleted after a restart
   await pool.query("delete from st_role_finder_searches where id = 'g27-agriculture'");
-  await stop(); await start(); await settle(40000);
+  await pool.query("update st_gap_problems set active = 'FALSE' where id = 'gp-g27-it'");
+  await stop(); await start(); await settle(48000);
+  ok((await pool.query("select active from st_gap_problems where id = 'gp-g27-it'")).rows[0].active === 'FALSE' && !/problems added to the Problem chart/.test(log), 'problems added once only');
   s = await searches();
   ok(s.length === g27.GROWTH_ROLES.length - 1 && !/Role Finder searches added/.test(log), 'searches added once only');
   console.log(`growth 2027 server: ${n} checks passed`);

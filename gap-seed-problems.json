@@ -624,6 +624,78 @@
       "root_cause": "Management roles are filled quickly from within with no structured development or external benchmark.",
       "questions": "How many of your managers have had formal leadership training?\nHow many team members left because of their manager?\nWhat would a stronger external hire change?",
       "id": "hosp-6"
+    },
+    {
+      "id": "g27-it",
+      "sector": "IT and Technology",
+      "problem": "Cyber security, data and full stack roles are among the fastest growing jobs to 2032, so every employer is about to chase the same small pool.",
+      "impact": "Security and data projects wait for people, salaries climb mid-process and offers are lost to faster employers.",
+      "root_cause": "Hiring starts when the role opens instead of building a bench of screened people before the demand arrives.",
+      "questions": "Which technical roles do you expect to add in 2027?\nHow long did your last security or data hire take?\nWho covers that work today while a seat is empty?"
+    },
+    {
+      "id": "g27-ai",
+      "sector": "AI and Emerging Technologies",
+      "problem": "AI, machine learning, automation and data roles are top of the World Economic Forum fastest growing jobs list to 2032.",
+      "impact": "Automation plans stall for want of the people to build and run them, and consultants fill the gap at a premium.",
+      "root_cause": "Job specs written for a unicorn, and no plan to grow skills from inside alongside outside hires.",
+      "questions": "Which automation or AI projects are planned for 2027?\nDo you have the people to deliver them today?\nWould you hire, train from within, or both?"
+    },
+    {
+      "id": "g27-eng",
+      "sector": "Engineering and Technical",
+      "problem": "Solar, electric vehicle, environmental and automation engineers are among the fastest growing roles to 2032, and the trained pool is small.",
+      "impact": "Green and automation contracts are won but delivery slips, and engineers are poached mid-project.",
+      "root_cause": "Few employers are building the pipeline now, with apprenticeships, cross-training and screened candidates ready to go.",
+      "questions": "Are solar, EV or automation projects on your 2027 plan?\nWho in your team could be cross-trained into them?\nHow quickly could you add two engineers if a big contract landed?"
+    },
+    {
+      "id": "g27-health",
+      "sector": "Health and Social Care",
+      "problem": "Nurses, care workers and health technicians are among the largest growing jobs to 2032, so competition for good people keeps rising.",
+      "impact": "Rotas run on agency staff and overtime, quality suffers and good people burn out and leave.",
+      "root_cause": "Recruiting in reaction to gaps instead of a steady pipeline, and retention treated separately from hiring.",
+      "questions": "How much of your rota is covered by agency staff today?\nHow many care or nursing roles will you need in the first half of 2027?\nWhat does a good new starter need from week one to stay?"
+    },
+    {
+      "id": "g27-con",
+      "sector": "Construction and Infrastructure",
+      "problem": "Construction trades and labourers are among the largest growing jobs to 2032, with more projects chasing the same people.",
+      "impact": "Programmes slip, subcontract rates climb and the best trades go to whoever pays and moves fastest.",
+      "root_cause": "Labour planned job by job, with no bank of reliable, vetted people to call on.",
+      "questions": "Which projects start in the first quarter of 2027?\nDo you have the trades lined up for them?\nWould a temp to perm route help you try people before committing?"
+    },
+    {
+      "id": "g27-drv",
+      "sector": "Driving and Logistics",
+      "problem": "HGV, bus and delivery drivers are among the largest growing jobs to 2032, while experienced drivers keep retiring.",
+      "impact": "Vehicles stand idle, agency driver costs rise and customer delivery promises are missed.",
+      "root_cause": "Little investment in new licence holders and no steady flow of vetted drivers.",
+      "questions": "How many vehicles stood idle last month for want of a driver?\nHow many drivers do you expect to need in 2027?\nWould you take on newly qualified drivers with the right support?"
+    },
+    {
+      "id": "g27-mfg",
+      "sector": "Manufacturing and Industrial",
+      "problem": "Food processing, agricultural and horticultural roles are among the largest growing jobs to 2032.",
+      "impact": "Lines run short, overtime and agency use climb, and seasonal peaks hit output.",
+      "root_cause": "Hiring for peaks at the last minute, with no pool of people who already know the work.",
+      "questions": "When is your next peak in 2027?\nHow many extra people will it need?\nWould trying people on a temp to perm basis first suit you?"
+    },
+    {
+      "id": "g27-cat",
+      "sector": "Catering and Hospitality",
+      "problem": "Food and beverage serving roles are among the largest growing jobs to 2032, so good front of house and kitchen staff are in demand.",
+      "impact": "Service suffers, managers cover shifts themselves and good staff move for small pay rises.",
+      "root_cause": "Constant re-hiring for the same roles instead of building a reliable core team.",
+      "questions": "How many of your team joined in the last six months?\nWhich roles do you re-hire most often?\nWhat would a settled core team change for you in 2027?"
+    },
+    {
+      "id": "g27-fin",
+      "sector": "Accountancy and Finance",
+      "problem": "Actuaries, statisticians and data analysts are among the fastest growing roles to 2032, while routine bookkeeping and payroll clerk roles shrink.",
+      "impact": "Finance teams need more analysis and less data entry, and the people who can do both are hard to find.",
+      "root_cause": "Roles defined as they were five years ago instead of the skills the team will need next.",
+      "questions": "Which finance roles in your team will change most by 2027?\nDo you need more analysis or more processing?\nWho could you develop into that work?"
     }
   ]
 }

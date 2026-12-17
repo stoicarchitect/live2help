@@ -22,4 +22,13 @@ eq(/sic_codes=41201&sic_codes=41202/.test(p) && /incorporated_to=2024-12-17/.tes
 eq(/location=/.test(g.advancedSearchPath(g.INDUSTRIES[0], { location: 'UK wide' })), false);
 eq(g.INDUSTRIES.every(i => i.roles.every(r => g.roleByKey(r))), true, 'industries point at real roles');
 eq(g.fromChItem({ company_number: '1', company_name: ' A Ltd ', registered_office_address: { locality: 'Leeds', postal_code: 'LS1' }, sic_codes: ['62020'] }, g.INDUSTRIES[0]).locality, 'Leeds');
+// build 87
+eq(g.growthContext({ roleSeen: '2027 Growth: Information security analysts, Full stack engineers' }), { growth: true, advert: false, titles: ['Information security analysts', 'Full stack engineers'] });
+eq(g.growthContext({ roleSeen: 'HGV Class 1 Driver' }).advert, true); eq(g.growthContext({ roleSeen: 'Office Manager' }).growth, false); eq(g.growthContext({}).growth, false);
+const e1 = g.growthEmail1({ company: 'Acme Ltd', ownerFirst: 'Daniel', sectorLower: 'it and technology', titles: ['Information security analysts', 'Full stack engineers'], problem: 'P.', question: 'Q?' });
+eq(e1.subject, 'Hiring for 2027 at Acme Ltd'); eq(/information security analysts and full stack engineers/.test(e1.body) && /World Economic Forum/.test(e1.body) && /Q\?/.test(e1.body), true, e1.body);
+eq(/[\u2013\u2014]/.test(e1.body + g.growthEmail1({ advertRole: 'x' }).extra + JSON.stringify(g.GROWTH_PROBLEMS)), false, 'no long dashes');
+eq(g.GROWTH_PROBLEMS.every(p => p.questions.split('\n').length === 3), true);
+eq(g.growthProblemFor('IT and Technology', [{ id: 'gp-g27-it', sector: 'IT and Technology', active: 'TRUE' }]).id, 'gp-g27-it');
+eq(g.growthProblemFor('IT and Technology', [{ id: 'gp-g27-it', sector: 'IT and Technology', active: 'FALSE' }]), null);
 console.log(`growth 2027: ${n} checks passed`);

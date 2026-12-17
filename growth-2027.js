@@ -266,3 +266,96 @@ export function fromChItem(it, ind) {
 export function industryRoleTitles(ind) {
   return (ind.roles || []).map(k => (roleByKey(k) || {}).title).filter(Boolean);
 }
+
+// ---------- Build 87: 2027 Growth in Gap Briefs and cold outreach ----------
+
+// Company Finder leads carry role_seen "2027 Growth: <role titles>". That is not an advert, so cold emails must not say they were advertising it.
+export function isGrowthSeen(roleSeen) { return /^\s*2027 Growth\b/i.test(String(roleSeen || '')); }
+export function growthTitlesFromSeen(roleSeen) {
+  const m = String(roleSeen || '').match(/^\s*2027 Growth:\s*(.+)$/i);
+  return m ? m[1].split(',').map(s => s.trim()).filter(Boolean) : [];
+}
+// "a, b and c" in lower case, at most two titles
+export function titleList(titles) {
+  const t = (titles || []).slice(0, 2).map(x => x.charAt(0).toLowerCase() + x.slice(1));
+  return t.length > 1 ? t.slice(0, -1).join(', ') + ' and ' + t[t.length - 1] : (t[0] || '');
+}
+// Is this cold contact a 2027 Growth one, and which growing roles to name
+export function growthContext(c) {
+  const seen = String((c && c.roleSeen) || '');
+  if (isGrowthSeen(seen)) return { growth: true, advert: false, titles: growthTitlesFromSeen(seen) };
+  const t = seen ? tagRole(seen) : null;
+  if (t && t.k === 'g') return { growth: true, advert: true, titles: [t.t] };
+  return { growth: false, advert: !!seen, titles: [] };
+}
+
+// One 2027 Growth problem per sector for the Problem chart (Gap Briefs rotate through them, cold emails prefer them for growth contacts).
+// Qualitative only, no figures, in line with the rest of the chart.
+export const GROWTH_PROBLEMS = [
+  { id: 'g27-it', sector: 'IT and Technology',
+    problem: 'Cyber security, data and full stack roles are among the fastest growing jobs to 2032, so every employer is about to chase the same small pool.',
+    impact: 'Security and data projects wait for people, salaries climb mid-process and offers are lost to faster employers.',
+    root_cause: 'Hiring starts when the role opens instead of building a bench of screened people before the demand arrives.',
+    questions: 'Which technical roles do you expect to add in 2027?\nHow long did your last security or data hire take?\nWho covers that work today while a seat is empty?' },
+  { id: 'g27-ai', sector: 'AI and Emerging Technologies',
+    problem: 'AI, machine learning, automation and data roles are top of the World Economic Forum fastest growing jobs list to 2032.',
+    impact: 'Automation plans stall for want of the people to build and run them, and consultants fill the gap at a premium.',
+    root_cause: 'Job specs written for a unicorn, and no plan to grow skills from inside alongside outside hires.',
+    questions: 'Which automation or AI projects are planned for 2027?\nDo you have the people to deliver them today?\nWould you hire, train from within, or both?' },
+  { id: 'g27-eng', sector: 'Engineering and Technical',
+    problem: 'Solar, electric vehicle, environmental and automation engineers are among the fastest growing roles to 2032, and the trained pool is small.',
+    impact: 'Green and automation contracts are won but delivery slips, and engineers are poached mid-project.',
+    root_cause: 'Few employers are building the pipeline now, with apprenticeships, cross-training and screened candidates ready to go.',
+    questions: 'Are solar, EV or automation projects on your 2027 plan?\nWho in your team could be cross-trained into them?\nHow quickly could you add two engineers if a big contract landed?' },
+  { id: 'g27-health', sector: 'Health and Social Care',
+    problem: 'Nurses, care workers and health technicians are among the largest growing jobs to 2032, so competition for good people keeps rising.',
+    impact: 'Rotas run on agency staff and overtime, quality suffers and good people burn out and leave.',
+    root_cause: 'Recruiting in reaction to gaps instead of a steady pipeline, and retention treated separately from hiring.',
+    questions: 'How much of your rota is covered by agency staff today?\nHow many care or nursing roles will you need in the first half of 2027?\nWhat does a good new starter need from week one to stay?' },
+  { id: 'g27-con', sector: 'Construction and Infrastructure',
+    problem: 'Construction trades and labourers are among the largest growing jobs to 2032, with more projects chasing the same people.',
+    impact: 'Programmes slip, subcontract rates climb and the best trades go to whoever pays and moves fastest.',
+    root_cause: 'Labour planned job by job, with no bank of reliable, vetted people to call on.',
+    questions: 'Which projects start in the first quarter of 2027?\nDo you have the trades lined up for them?\nWould a temp to perm route help you try people before committing?' },
+  { id: 'g27-drv', sector: 'Driving and Logistics',
+    problem: 'HGV, bus and delivery drivers are among the largest growing jobs to 2032, while experienced drivers keep retiring.',
+    impact: 'Vehicles stand idle, agency driver costs rise and customer delivery promises are missed.',
+    root_cause: 'Little investment in new licence holders and no steady flow of vetted drivers.',
+    questions: 'How many vehicles stood idle last month for want of a driver?\nHow many drivers do you expect to need in 2027?\nWould you take on newly qualified drivers with the right support?' },
+  { id: 'g27-mfg', sector: 'Manufacturing and Industrial',
+    problem: 'Food processing, agricultural and horticultural roles are among the largest growing jobs to 2032.',
+    impact: 'Lines run short, overtime and agency use climb, and seasonal peaks hit output.',
+    root_cause: 'Hiring for peaks at the last minute, with no pool of people who already know the work.',
+    questions: 'When is your next peak in 2027?\nHow many extra people will it need?\nWould trying people on a temp to perm basis first suit you?' },
+  { id: 'g27-cat', sector: 'Catering and Hospitality',
+    problem: 'Food and beverage serving roles are among the largest growing jobs to 2032, so good front of house and kitchen staff are in demand.',
+    impact: 'Service suffers, managers cover shifts themselves and good staff move for small pay rises.',
+    root_cause: 'Constant re-hiring for the same roles instead of building a reliable core team.',
+    questions: 'How many of your team joined in the last six months?\nWhich roles do you re-hire most often?\nWhat would a settled core team change for you in 2027?' },
+  { id: 'g27-fin', sector: 'Accountancy and Finance',
+    problem: 'Actuaries, statisticians and data analysts are among the fastest growing roles to 2032, while routine bookkeeping and payroll clerk roles shrink.',
+    impact: 'Finance teams need more analysis and less data entry, and the people who can do both are hard to find.',
+    root_cause: 'Roles defined as they were five years ago instead of the skills the team will need next.',
+    questions: 'Which finance roles in your team will change most by 2027?\nDo you need more analysis or more processing?\nWho could you develop into that work?' },
+];
+export const PROBLEM_SEED_MARKER = '__seed-growth-2027-problems-v1';
+
+// The 2027 Growth problem for a sector, when it is in the chart and active
+export function growthProblemFor(sector, problems) {
+  return (problems || []).find(p => String(p.id).startsWith('gp-g27-') && p.sector === sector && p.active !== 'FALSE') || null;
+}
+
+// Email 1 lines for a 2027 Growth contact (the server adds greeting, sign off and footer)
+export function growthEmail1({ company, ownerFirst, sectorLower, titles, problem, question, advertRole }) {
+  const list = titleList(titles);
+  if (advertRole) {
+    return { extra: `It is also one of the roles the World Economic Forum expects to grow most to 2032, so competition for good people will only increase from here.` };
+  }
+  const co = company || 'your business';
+  return {
+    subject: `Hiring for 2027 at ${co}`,
+    body: `I'm ${ownerFirst} from Live 2 Help Recruitment. The World Economic Forum's latest Future of Jobs Report puts ${list || 'roles in your field'} among the fastest growing jobs to 2032, which means more employers chasing the same people from next year.\n\n` +
+      `${problem}\n\nWe are building pools of screened ${list || sectorLower + ' candidates'} now, ahead of 2027, so our clients can hire in days rather than months.\n\n` +
+      `${question || 'Are you planning to grow the team in 2027?'}\n\nIf recruitment sits with someone else, could you point me in the right direction?`,
+  };
+}
