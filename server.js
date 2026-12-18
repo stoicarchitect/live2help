@@ -11207,6 +11207,73 @@ async function seedRoleR010() {
 }
 setTimeout(seedRoleR010, 30000);
 
+/* Build 90: Venesta 3.5T Luton curtain sider driver, Stoke-on-Trent, contact Natalie Furlong.
+   Added once with the next free reference. The log names the reference so the form file can be published under it. */
+const ROLE_SEED_DRIVER = '__seed-role-venesta-luton-driver-v1';
+const DRIVER_CONTENT = `Delivery Driver - 3.5T Luton
+
+A well-established manufacturer in Stoke-on-Trent is looking for reliable delivery drivers to run multi-drop routes in a brand-new 3.5 tonne Luton curtain sider.
+
+The job
+- Multi-drop deliveries to customers across the region
+- Collect the van from site at the start of each day and return it at the end
+- Load, secure and unload goods safely, and complete delivery paperwork
+- Proof of delivery and tracking on a company mobile (provided)
+- Daily vehicle checks and safe, compliant driving at all times
+
+Hours
+- Monday to Friday
+- Normal start between 5:00am and 6:00am, sometimes 4:00am for longer runs
+- Finish around 2:00pm, depending on the route
+
+What we are looking for
+- Proven experience driving a 3.5T Luton, ideally a curtain sider
+- Full UK driving licence with no major endorsements
+- Excellent attendance and timekeeping
+- Polite and professional with customers
+- Comfortable with manual handling
+- Forklift licence is a plus but not essential
+
+What is on offer
+- £28,000 a year (about £13.46 an hour, based on 40 hours a week)
+- Permanent, full time
+- Brand-new company van and company mobile
+- Free staff parking on site
+- Interviews in early January, start mid-January`;
+async function seedRoleDriver() {
+  try {
+    const marks = await settingsTable.listAll();
+    if (marks.some(o => o.id === ROLE_SEED_DRIVER)) return;
+    const clients = (await readClientRows()).map(rowToClient);
+    const nat = clients.find(c => /\bnatalie\b/i.test(c.contactName) && /venesta/i.test(c.company))
+      || clients.find(c => /\bnatalie\b/i.test(c.contactName) && /furlong/i.test(c.contactName));
+    const company = (clients.find(c => /^venesta ltd$/i.test(String(c.company || '').trim())) || {}).company
+      || (nat && nat.company) || (clients.find(c => /venesta/i.test(c.company)) || {}).company;
+    if (!company) { console.log('Driver role: Venesta is not on the Clients tab yet, will try again next start'); return; }
+    const all = await rolesTable.listAll();
+    const roleName = '3.5T Luton Curtain Sider Driver';
+    const id = 'role-' + (company + '|' + roleName).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+    const existing = all.find(r => r.id === id);
+    let ref = existing && ROLE_REF_RE.test(String(existing.ref || '').trim()) ? String(existing.ref).trim() : '';
+    if (!ref) {
+      let max = 0;
+      all.forEach(r => { const m = String(r.ref || '').trim().match(ROLE_REF_RE); if (m) max = Math.max(max, parseInt(m[1], 10)); });
+      ref = formatRoleRef(max + 1);
+    }
+    await rolesTable.upsert({ ...(existing || {}), id, company, role: roleName,
+      contact: (existing && existing.contact) || (nat && nat.contactName) || 'Natalie Furlong',
+      salary_band: '£28,000', fee_percent: '15', pay_basis: 'annual', hours_per_week: '40',
+      status: (existing && existing.status) || 'open', date_opened: (existing && existing.date_opened) || todayISO(), date_closed: '',
+      notes: (existing && existing.notes) || 'Natalie wants to meet candidates in person. Interviews 7 or 8 January 2027. Start mid-January, depends on the new van arriving. 1 or 2 drivers now, may need more. Attendance and reliability matter most. Mon to Fri, 5am to 6am start (sometimes 4am), finish about 2pm. £28k shown as about £13.46 an hour on 40 hours a week.',
+      positions: '2', public_title: 'Delivery Driver - 3.5T Luton', form_slug: ref.toLowerCase(), show_on_careers: 'Yes',
+      location: 'Stoke-on-Trent', public_content: (existing && existing.public_content) || DRIVER_CONTENT, ref });
+    publicRolesCache = { at: 0, list: null };
+    await settingsTable.upsert({ id: ROLE_SEED_DRIVER, value: new Date().toISOString(), updated_by: 'system' });
+    console.log(`Driver role added for ${company} as ${ref}, form /apply/${ref.toLowerCase()}/`);
+  } catch (e) { console.error('Driver role seed:', e.message); }
+}
+setTimeout(seedRoleDriver, 32000);
+
 const SITE_SYSTEM = `You read a completed Site Onboarding Information Form for Live 2 Help Recruitment, a UK recruitment agency. The form was filled in by a client (or by a recruiter on a call) and describes what a candidate needs to know to attend an interview at the client's site.
 
 RULES
@@ -18711,7 +18778,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '17 Dec 2026 - build 89 (spec outreach: target role on candidate employer and referee leads from the CV read or the role form, else the role applied for; one-off CV re-read for existing leads; weekday queue of up to 5 spec emails with 2 or 3 anonymised profiles matched on the target role, approved by Daniel Brown, from the account owner mailbox, follow ups day 4 and 9, stop on reply, interested reply makes the contact Warm; up to 5 automatic deep dives a day on leads with no contact; Spec Outreach tab and KPI tiles)';
+const SERVER_BUILD = '18 Dec 2026 - build 90 (Venesta Delivery Driver - 3.5T Luton role added with the next free reference, contact Natalie Furlong, £28,000 shown as about £13.46 an hour on 40 hours a week)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
