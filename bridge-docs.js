@@ -6,7 +6,7 @@
 //   confirm  - build 81: the Assignment Confirmation (Terms of Engagement v2.1, Schedule 1), which replaces the ADF for workers added from build 81
 import crypto from 'crypto';
 
-export const DOC_VERSION = { contract: '1.2 (December 2026)', adf: '1.1 (December 2026)', confirm: '1.0 (December 2026)' }; // 1.1: weekly pay on Fridays and weekly hours confirmation (build 78)
+export const DOC_VERSION = { contract: '1.3 (December 2026)', adf: '1.1 (December 2026)', confirm: '1.0 (December 2026)' }; // 1.1: weekly pay on Fridays and weekly hours confirmation (build 78)
 export const DOC_TITLES = { contract: 'Temporary Worker Agreement', adf: 'Assignment Details and Confirmation of Placement', confirm: 'Assignment Confirmation' };
 export const CONSENT = {
   contract: 'I have read this agreement and I agree to it. I understand that it applies from the first day I started work on this assignment, and that the date I sign is shown in the signature record.',
@@ -38,15 +38,32 @@ export function docVars({ placement: p, billing, settings: st, fee, today, break
     // build 81
     type: p.assignment_type === 'trial' ? 'trial' : p.assignment_type === 'cover' ? 'cover' : '', clientFound: p.client_found === 'Yes', extHireUntil: p.ext_hire_until || '', site: p.site_address || '',
     breakdown: breakdown || null, otRate: otRate || 0,
+    // build 92: the sickness section with day one SSP. Saved with each new document, so a contract made before keeps its words and version
+    sickV: 92, sspRate: num(st.ssp_weekly_rate) || 123.25, sspPct: num(st.ssp_pct) || 80, qualDays: qualDaysText(p.qual_days),
   };
 }
 
 const row = (k, v) => [k, v];
+const DAYS = ['', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
+function qualDaysText(q) {
+  const d = [...new Set(String(q || '').split(/[^0-9]+/).map(Number).filter(n => n >= 1 && n <= 7))].sort((a, b) => a - b);
+  const list = d.length ? d : [1, 2, 3, 4, 5];
+  if (list.join(',') === '1,2,3,4,5') return 'Monday to Friday';
+  return list.map(n => DAYS[n]).join(', ').replace(/, ([^,]+)$/, ' and $1');
+}
+// build 92: sickness, for contracts made from build 92 on
+function sickBlocks(v) {
+  return [{ h: '6. Sickness and absence' },
+    { p: ['If you are too ill to work, call or message both us and the client before your shift starts on your first day off, and tell us when you expect to return. Keep us up to date while you are off.',
+      'For an absence of up to 7 days in a row, counting days you do not normally work, you can self-certify: we will ask you to confirm the dates and the reason. If you are off for more than 7 days in a row, you must give us a fit note from your doctor or hospital, and a new one before each fit note runs out.',
+      `You are entitled to **Statutory Sick Pay (SSP) from your first day off sick**, for the days you normally work (${v.qualDays}). SSP is the lower of the statutory weekly rate (${gbp(v.sspRate)} a week from April 2026, set by the government each April) and ${v.sspPct}% of your average weekly earnings, divided across the days you normally work. It is paid through our payroll with the rest of your pay, and is shown on your payslip. It can be paid for up to 28 weeks. We do not pay company sick pay on top of SSP.`,
+      'Your holiday keeps building up while you are off sick. You must not take time off without agreement, except for sickness or an emergency. If you do not tell us you are off, or do not give us a fit note when one is needed, SSP may be held back for those days as the law allows.'] }];
+}
 function contractBlocks(v) {
   const hh = String(v.cutoffHour || 17).padStart(2, '0') + ':00';
   const hrs = `${v.hours} hours a week, as set by ${v.company}'s rota`;
   return {
-    title: DOC_TITLES.contract, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: v.type ? DOC_VERSION.contract : '1.1 (December 2026)', // documents are rebuilt from their saved facts, so a contract made before build 81 must keep its version and words
+    title: DOC_TITLES.contract, subtitle: `${v.worker} - ${v.role} at ${v.company}`, version: v.sickV ? DOC_VERSION.contract : v.type ? '1.2 (December 2026)' : '1.1 (December 2026)', // documents are rebuilt from their saved facts, so a contract keeps the version and words it was made with
     blocks: [
       { p: ['This agreement is between **Live 2 Help Recruitment Ltd** ("we", "us", the employment business) and **' + v.worker + '** ("you").'] },
       { h: '1. What this agreement is' },
@@ -66,8 +83,8 @@ function contractBlocks(v) {
           `When you take time off, you are paid for the holiday hours you take at your normal hourly rate, in the same way as for hours worked, and it is shown on your payslip. You can only take as much holiday as you have built up. Tell us and the client as early as you can before you want to take time off, and time off is agreed with the client. Holiday you have built up but not taken when this agreement ends, or when you move to the client's payroll, is paid to you in your final pay at your normal hourly rate. Holiday is not paid on top of your hourly rate while you are working.`] },
       { h: '5. Pension' },
       { p: ['You may be enrolled in a workplace pension under the auto-enrolment rules when you meet the age and earnings conditions. We will write to you if that applies.'] },
-      { h: '6. Sickness and absence' },
-      { p: ['If you cannot come to work, call or message both the client and us before your shift starts, and tell us when you expect to return. You may get Statutory Sick Pay if you qualify. You must not take time off without agreement, except for sickness or an emergency.'] },
+      ...(v.sickV ? sickBlocks(v) : [{ h: '6. Sickness and absence' },
+        { p: ['If you cannot come to work, call or message both the client and us before your shift starts, and tell us when you expect to return. You may get Statutory Sick Pay if you qualify. You must not take time off without agreement, except for sickness or an emergency.'] }]),
       { h: '7. Your conduct and safety at work' },
       { p: ['You must follow the client\'s site rules, safety instructions and reasonable instructions, and wear the protective equipment you are given. Report any accident, injury or near miss to the client and to us straight away. You must keep client and customer information confidential, both during and after the assignment, and look after any property you are given.'] },
       { h: '8. Agency Workers Regulations' },

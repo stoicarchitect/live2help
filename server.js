@@ -40,6 +40,7 @@ import * as bridge from './bridge.js'; // build 77: Perm Bridge rules
 import * as bridgeStarter from './bridge-starter.js'; // build 77.2: starter details and P45
 import * as bridgeDocs from './bridge-docs.js'; // build 77.2: Perm Bridge contract and ADF
 import * as bridgePay from './bridge-payroll.js'; // build 78: Perm Bridge weekly hours confirmation and weekly payroll
+import * as ssp from './ssp.js'; // build 92: Statutory Sick Pay for Perm Bridge workers
 import { scoreCredit, termsGate as creditTermsGate, worsened as creditWorsened } from './credit-check.js'; // build 76.6
 import { computeOwnerKpi, computeMyKpi, vatAlertsDue, vatAlertText, monthKey, KPI_SETTING_DEFAULTS, KPI_SETTING_KEYS, personKey } from './kpi-owner.js'; // build 62
 
@@ -18864,7 +18865,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '18 Dec 2026 - build 91 (three submission versions: Detailed as before, Full in plain wording, Short one page of key facts; default version per client contact, Natalie Furlong set to Short)';
+const SERVER_BUILD = '18 Dec 2026 - build 92 (Perm Bridge Statutory Sick Pay from day one: sick days on weeks, SSP in weekly and monthly payroll and the pay file, never invoiced, fit note and self-certification alerts, worker contract 1.3 sickness section)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -27485,7 +27486,9 @@ const bridgePlacementsTable = makeSimpleTable({
     // build 81: Trial or Cover. terms_set: v21 = Terms of Engagement v2.1 Schedule 1, adf = the ADF signed before build 81
     'terms_set', 'assignment_type', 'client_found', 'ext_hire_until', 'site_address', 'margin_override', 'ot_charge_rate', 'comparator_rate', 'comparator_note', 'comparator_at', 'week10_prepared_at',
     // build 81: joining the client payroll. join_status: planned (future date), raising, joined
-    'join_date', 'join_status', 'join_salary', 'join_weeks', 'join_fee', 'join_fee_kind', 'join_fee_rate', 'join_reason', 'join_ext_hire', 'join_consultant', 'join_commission_pct', 'join_at', 'join_by', 'no_final_week'],
+    'join_date', 'join_status', 'join_salary', 'join_weeks', 'join_fee', 'join_fee_kind', 'join_fee_rate', 'join_reason', 'join_ext_hire', 'join_consultant', 'join_commission_pct', 'join_at', 'join_by', 'no_final_week',
+    // build 92: the days of the week they normally work (qualifying days for SSP), "1,2,3,4,5" = Mon to Fri
+    'qual_days'],
   path: null,
   label: 'Bridge placement',
 });
@@ -27493,7 +27496,9 @@ const bridgeTimesheetsTable = makeSimpleTable({
   tab: 'Bridge Timesheets',
   header: ['id', 'placement_id', 'week_start', 'std_hours', 'ot_hours', 'status', 'approved_by', 'approved_at', 'basic', 'overtime', 'gross', 'holiday', 'emp_ni', 'pension', 'cost',
     'charge_rate', 'net', 'vat', 'total', 'margin', 'invoice_number', 'note', 'entered_by', 'entered_at', 'payroll_month',
-    'hol_mode', 'hol_hours', 'hol_accrued_hours', 'hol_taken_pay', 'holiday_paid', 'cash_pay', 'pay_run', 'auto_confirmed_at', 'edited_by', 'edited_at', 'ot_charge_rate'],
+    'hol_mode', 'hol_hours', 'hol_accrued_hours', 'hol_taken_pay', 'holiday_paid', 'cash_pay', 'pay_run', 'auto_confirmed_at', 'edited_by', 'edited_at', 'ot_charge_rate',
+    // build 92: sick days and Statutory Sick Pay (paid by Live 2 Help, never invoiced). sick_evidence: self_cert or fit_note
+    'sick_dates', 'ssp_days', 'ssp_pay', 'ssp_weekly', 'ssp_awe', 'ssp_basis', 'sick_hol_hours', 'sick_evidence', 'sick_evidence_note', 'sick_evidence_at', 'sick_evidence_by'],
   path: null,
   label: 'Bridge timesheet',
 });
@@ -27635,6 +27640,8 @@ function bridgeBuild(b, cur, st) {
   if (b.holiday_mode !== undefined) row.holiday_mode = b.holiday_mode === 'rolled' ? 'rolled' : 'accrued';
   if (!row.holiday_mode) row.holiday_mode = 'accrued';
   if (b.pay_frequency !== undefined) row.pay_frequency = b.pay_frequency === 'monthly' ? 'monthly' : 'weekly';
+  if (b.qual_days !== undefined) { const q = ssp.qualDays({ qual_days: Array.isArray(b.qual_days) ? b.qual_days.join(',') : b.qual_days }); row.qual_days = q.join(','); } // build 92
+  if (!row.qual_days) row.qual_days = '1,2,3,4,5';
   if (!row.pay_frequency) row.pay_frequency = 'weekly';
   ['pension_on', 'ni_exempt'].forEach(k => { if (b[k] !== undefined) row[k] = (b[k] === true || b[k] === 'Yes' || b[k] === 'true') ? 'Yes' : 'No'; });
   if (!row.candidate_name) errors.push('Choose the worker');
@@ -28034,7 +28041,7 @@ app.post('/api/bridge/placements/:id/comparator', requireDan, async (req, res) =
 });
 // what Daniel Brown sees under Needs attention
 app.get('/api/bridge/alerts', requireDan, async (req, res) => {
-  try { const d = await bridgeLoad(); res.json({ data: bridge.bridgeAlerts({ placements: d.placements, timesheets: d.timesheets, today: londonToday() }) }); }
+  try { const d = await bridgeLoad(); res.json({ data: bridge.bridgeAlerts({ placements: d.placements, timesheets: d.timesheets, today: londonToday() }).concat(ssp.sspAlerts({ placements: d.placements, timesheets: d.timesheets })) }); } // build 92: fit notes and self-certification
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 // every 10 minutes and in the daily job: moves whose day has come, and assignments that can close
@@ -28097,14 +28104,30 @@ app.get('/api/bridge/timesheets', requireDan, async (req, res) => {
     res.json({ data: all.filter(t => !pid || t.placement_id === pid).sort((a, b) => String(b.week_start).localeCompare(String(a.week_start))) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
-function bridgeSheetRow(p, week, std, ot, st, extra = {}, hol = 0) {
-  const f = bridge.weekFigures(p, std, ot, st, hol);
+// build 92: sick is the week's sick days (array or "a,b"), all is every timesheet (for the SSP history: earlier pay, linked spells, the 28 week limit)
+function bridgeSheetRow(p, week, std, ot, st, extra = {}, hol = 0, sick = '', all = []) {
+  const sk = ssp.sspForWeek(p, week, sick, (all || []).filter(t => !(t.placement_id === p.id && t.week_start === week)), st);
+  const f = bridge.weekFigures(p, std, ot, st, hol, sk);
   return {
     placement_id: p.id, week_start: week, std_hours: String(f.std), ot_hours: String(f.ot), basic: String(f.basic), overtime: String(f.overtime), gross: String(f.gross), holiday: String(f.holiday),
     emp_ni: String(f.empNi), pension: String(f.pension), cost: String(f.cost), charge_rate: String(f.charge_rate), net: String(f.net), vat: String(f.vat), total: String(f.total), margin: String(f.margin),
-    hol_mode: f.hol_mode, hol_hours: String(f.hol_hours), hol_accrued_hours: String(f.hol_accrued_hours), hol_taken_pay: String(f.hol_taken_pay), holiday_paid: String(f.holiday_paid), cash_pay: String(f.cash_pay), ot_charge_rate: String(f.ot_charge_rate), ...extra,
+    hol_mode: f.hol_mode, hol_hours: String(f.hol_hours), hol_accrued_hours: String(f.hol_accrued_hours), hol_taken_pay: String(f.hol_taken_pay), holiday_paid: String(f.holiday_paid), cash_pay: String(f.cash_pay), ot_charge_rate: String(f.ot_charge_rate),
+    sick_dates: f.sick_dates, ssp_days: String(f.ssp_days), ssp_pay: String(f.ssp_pay), ssp_weekly: String(f.ssp_weekly), ssp_awe: String(f.ssp_awe), ssp_basis: f.ssp_basis, sick_hol_hours: String(f.sick_hol_hours), ...extra,
   };
 }
+// build 92: the week's checks plus the sick days (working days in that week, and not more days than the hours leave room for)
+function bridgeValidate(p, week, std, ot, others, hol, st, sick) {
+  const errs = bridge.validateTimesheet(p, week, std, ot, others, hol, st).concat(ssp.validateSick(p, week, sick));
+  const days = ssp.parseDates(sick).length;
+  if (days && p) {
+    const perDay = (parseFloat(p.hours_per_week) || 37.5) / ssp.qualDays(p).length;
+    const room = (parseFloat(p.hours_per_week) || 37.5) - days * perDay;
+    if ((parseFloat(std) || 0) + (parseFloat(hol) || 0) > room + perDay * 0.5 + 0.001) errs.push(`They were off sick ${days} day${days === 1 ? '' : 's'}, so ${Math.round((parseFloat(std) || 0) * 100) / 100} standard hours looks too many. Check the hours worked.`);
+  }
+  return errs;
+}
+const bridgeSickIn = (b, t) => (b && b.sick_dates !== undefined ? ssp.datesText(b.sick_dates) : (t && t.sick_dates) || '');
+
 app.post('/api/bridge/timesheets', requireDan, async (req, res) => {
   try {
     const d = await bridgeLoad();
@@ -28112,10 +28135,12 @@ app.post('/api/bridge/timesheets', requireDan, async (req, res) => {
     const p = d.placements.find(x => x.id === b.placement_id);
     if (!bridgeNeed(res, p)) return;
     if (p.status !== 'active') return res.status(409).json({ error: `This placement is ${p.status}` });
-    const errs = bridge.validateTimesheet(p, b.week_start, b.std_hours, b.ot_hours || 0, d.timesheets, b.hol_hours || 0, d.st);
+    const sick = bridgeSickIn(b, null);
+    const errs = bridgeValidate(p, b.week_start, b.std_hours, b.ot_hours || 0, d.timesheets, b.hol_hours || 0, d.st, sick);
     if (errs.length) return res.status(400).json({ error: errs.join(' '), errors: errs });
     const row = { id: bridgeId('bt-'), status: 'draft', approved_by: '', approved_at: '', invoice_number: '', note: String(b.note || '').trim().slice(0, 300), entered_by: actorOf(req), entered_at: new Date().toISOString(),
-      ...bridgeSheetRow(p, b.week_start, b.std_hours, b.ot_hours || 0, d.st, {}, b.hol_hours || 0) };
+      ...bridgeSheetRow(p, b.week_start, b.std_hours, b.ot_hours || 0, d.st, {}, b.hol_hours || 0, sick, d.timesheets) };
+    if (sick) auditLog(auditActorOf(req), 'sick_recorded', 'bridge_timesheet', `${p.candidate_name} week ${b.week_start}`, ssp.sickLine(row));
     await bridgeTimesheetsTable.upsert(row);
     // build 78: the hours go to the site manager and the worker to confirm, each email waiting in Emails to review
     let ask = null;
@@ -28136,9 +28161,10 @@ app.post('/api/bridge/timesheets/:id/approve', requireDan, async (req, res) => {
     if (!by) return res.status(400).json({ error: 'Write who at the client confirmed the hours (name, or the email you had it from)' });
     const std = b.std_hours !== undefined ? b.std_hours : t.std_hours, ot = b.ot_hours !== undefined ? b.ot_hours : t.ot_hours;
     const hol = b.hol_hours !== undefined ? b.hol_hours : (t.hol_hours || 0);
-    const errs = bridge.validateTimesheet(p, t.week_start, std, ot, d.timesheets.filter(x => x.id !== t.id), hol, d.st);
+    const sick = bridgeSickIn(b, t);
+    const errs = bridgeValidate(p, t.week_start, std, ot, d.timesheets.filter(x => x.id !== t.id), hol, d.st, sick);
     if (errs.length) return res.status(400).json({ error: errs.join(' ') });
-    const row = { ...t, ...bridgeSheetRow(p, t.week_start, std, ot, d.st, {}, hol), status: 'approved', approved_by: by, approved_at: new Date().toISOString() };
+    const row = { ...t, ...bridgeSheetRow(p, t.week_start, std, ot, d.st, {}, hol, sick, d.timesheets), status: 'approved', approved_by: by, approved_at: new Date().toISOString() };
     await bridgeTimesheetsTable.upsert(row);
     auditLog(auditActorOf(req), 'approved', 'bridge_timesheet', `${p.candidate_name} week ${t.week_start}`, `${row.std_hours}h + ${row.ot_hours}h overtime, confirmed by ${by}`);
     // build 78: any open confirmation is settled by Dan's approval, then the invoice and payroll follow
@@ -28165,12 +28191,14 @@ app.put('/api/bridge/timesheets/:id', requireDan, async (req, res) => {
     const p = d.placements.find(x => x.id === t.placement_id);
     const b = req.body || {};
     const std = b.std_hours !== undefined ? b.std_hours : t.std_hours, ot = b.ot_hours !== undefined ? b.ot_hours : t.ot_hours, hol = b.hol_hours !== undefined ? b.hol_hours : (t.hol_hours || 0);
-    const errs = bridge.validateTimesheet(p, t.week_start, std, ot || 0, d.timesheets.filter(x => x.id !== t.id), hol || 0, d.st);
+    const sick = bridgeSickIn(b, t);
+    const errs = bridgeValidate(p, t.week_start, std, ot || 0, d.timesheets.filter(x => x.id !== t.id), hol || 0, d.st, sick);
     if (errs.length) return res.status(400).json({ error: errs.join(' '), errors: errs });
-    const before = `${t.std_hours}h + ${t.ot_hours || 0}h overtime + ${t.hol_hours || 0}h holiday`;
-    const row = { ...t, ...bridgeSheetRow(p, t.week_start, std, ot || 0, d.st, {}, hol || 0), note: b.note !== undefined ? String(b.note || '').trim().slice(0, 300) : t.note, edited_by: actorOf(req), edited_at: new Date().toISOString() };
+    const sickTxt = x => { const n = ssp.parseDates(x).length; return n ? ` + ${n} sick day${n === 1 ? '' : 's'}` : ''; };
+    const before = `${t.std_hours}h + ${t.ot_hours || 0}h overtime + ${t.hol_hours || 0}h holiday${sickTxt(t.sick_dates)}`;
+    const row = { ...t, ...bridgeSheetRow(p, t.week_start, std, ot || 0, d.st, {}, hol || 0, sick, d.timesheets), note: b.note !== undefined ? String(b.note || '').trim().slice(0, 300) : t.note, edited_by: actorOf(req), edited_at: new Date().toISOString() };
     await bridgeTimesheetsTable.upsert(row);
-    const after = `${row.std_hours}h + ${row.ot_hours || 0}h overtime + ${row.hol_hours || 0}h holiday`;
+    const after = `${row.std_hours}h + ${row.ot_hours || 0}h overtime + ${row.hol_hours || 0}h holiday${sickTxt(row.sick_dates)}`;
     auditLog(auditActorOf(req), 'edited', 'bridge_timesheet', `${p.candidate_name} week ${t.week_start}`, `${before} changed to ${after}`);
     // confirmations: waiting emails show the new hours anyway (they are written when opened). Anything already sent or answered starts again.
     const confs = (await bridgeConfTable.list()).filter(c => c.timesheet_id === t.id);
@@ -28184,6 +28212,46 @@ app.put('/api/bridge/timesheets/:id', requireDan, async (req, res) => {
       await closeAutoTasks(key => confs.some(c => key === `bridge-query-${c.id}`) ? 'hours edited' : null).catch(() => {});
     }
     res.json({ ok: true, data: row, restarted: restart, ask });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// build 92: sickness reported after the hours were confirmed. The hours, the invoice and the charge do not change (SSP is never invoiced),
+// only the pay and the margin. Not once the week has gone into a payroll run.
+app.put('/api/bridge/timesheets/:id/sick', requireDan, async (req, res) => {
+  try {
+    const d = await bridgeLoad();
+    const t = d.timesheets.find(x => x.id === req.params.id);
+    if (!t) return res.status(404).json({ error: 'Timesheet not found' });
+    if (t.status === 'draft') return res.status(409).json({ error: 'This week is not confirmed yet. Use Edit to change the sick days.' });
+    if (t.pay_run || t.payroll_month) return res.status(409).json({ error: 'This week has already gone to payroll. Tell the accountant about the change, then add the sick days to the next week instead.' });
+    const p = d.placements.find(x => x.id === t.placement_id);
+    const sick = ssp.datesText((req.body || {}).sick_dates);
+    const errs = bridgeValidate(p, t.week_start, t.std_hours, t.ot_hours || 0, d.timesheets.filter(x => x.id !== t.id), t.hol_hours || 0, d.st, sick);
+    if (errs.length) return res.status(400).json({ error: errs.join(' '), errors: errs });
+    const fresh = bridgeSheetRow(p, t.week_start, t.std_hours, t.ot_hours || 0, d.st, {}, t.hol_hours || 0, sick, d.timesheets);
+    // the client's side of the week stays exactly as confirmed and invoiced
+    const keep = ['charge_rate', 'ot_charge_rate', 'net', 'vat', 'total'];
+    keep.forEach(k => { fresh[k] = t[k]; });
+    fresh.margin = String(Math.round(((parseFloat(t.net) || 0) - (parseFloat(fresh.cost) || 0)) * 100) / 100);
+    const row = { ...t, ...fresh, edited_by: actorOf(req), edited_at: new Date().toISOString() };
+    await bridgeTimesheetsTable.upsert(row);
+    auditLog(auditActorOf(req), 'sick_recorded', 'bridge_timesheet', `${p.candidate_name} week ${t.week_start}`, (ssp.sickLine(row) || 'Sick days removed') + '. Invoice not changed');
+    res.json({ ok: true, data: row });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// build 92: how the sickness was reported. self_cert (up to 7 days) or fit_note (needed after 7 days), with an optional note
+app.post('/api/bridge/timesheets/:id/sick-evidence', requireDan, async (req, res) => {
+  try {
+    const t = (await bridgeTimesheetsTable.list()).find(x => x.id === req.params.id);
+    if (!t) return res.status(404).json({ error: 'Timesheet not found' });
+    if (!ssp.parseDates(t.sick_dates).length) return res.status(409).json({ error: 'There are no sick days on this week' });
+    const b = req.body || {};
+    const ev = ['self_cert', 'fit_note', ''].includes(b.evidence) ? b.evidence : null;
+    if (ev === null) return res.status(400).json({ error: 'Choose self-certified or fit note' });
+    const row = { ...t, sick_evidence: ev, sick_evidence_note: String(b.note || '').trim().slice(0, 300), sick_evidence_at: ev ? new Date().toISOString() : '', sick_evidence_by: ev ? actorOf(req) : '' };
+    await bridgeTimesheetsTable.upsert(row);
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === t.placement_id) || {};
+    auditLog(auditActorOf(req), 'sick_evidence', 'bridge_timesheet', `${p.candidate_name || ''} week ${t.week_start}`, `${ev === 'fit_note' ? 'Fit note received' : ev === 'self_cert' ? 'Self-certified' : 'Record cleared'}${row.sick_evidence_note ? ': ' + row.sick_evidence_note : ''}`);
+    res.json({ ok: true, data: row });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.delete('/api/bridge/timesheets/:id', requireDan, async (req, res) => {
@@ -28604,7 +28672,7 @@ async function bridgeMailPlan(pl) {
     if (t.status !== 'draft' && cf.who === 'client') throw new Error('That week has already been approved');
     const p = (await bridgePlacementsTable.list()).find(x => x.id === t.placement_id) || {};
     const { st } = await bridgeSettings();
-    const em = bridgePay.confirmEmail({ payFrequency: bridge.payFrequency(p), who: cf.who, name: cf.name, worker: p.candidate_name, company: p.company, role: p.role, weekStart: t.week_start, std: t.std_hours, ot: t.ot_hours, hol: t.hol_hours, link: bridgeHoursLink(cf), deadlineHour: bridgePay.weekSettings(st).auto_confirm_hour, sender: dan.fullName });
+    const em = bridgePay.confirmEmail({ payFrequency: bridge.payFrequency(p), who: cf.who, name: cf.name, worker: p.candidate_name, company: p.company, role: p.role, weekStart: t.week_start, std: t.std_hours, ot: t.ot_hours, hol: t.hol_hours, sick: t.sick_dates || '', link: bridgeHoursLink(cf), deadlineHour: bridgePay.weekSettings(st).auto_confirm_hour, sender: dan.fullName });
     return { ...base, label: cf.who === 'client' ? 'Hours to confirm (site manager)' : 'Hours to confirm (worker)', to: cf.email, subject: em.subject, text: em.text, name: p.candidate_name, company: p.company,
       after: async actor => { const cur = (await bridgeConfTable.list()).find(x => x.id === cf.id) || cf; await bridgeConfTable.upsert({ ...cur, sent_at: new Date().toISOString(), updated_at: new Date().toISOString() }); auditLog(actor, 'emailed', 'bridge_hours', `${p.candidate_name} week ${t.week_start}`, `hours to confirm, to ${cf.email} (${cf.who === 'client' ? 'site manager' : 'worker'})`); } };
   }
@@ -29123,9 +29191,9 @@ async function bridgeSweepConfirmations(now = new Date()) {
     }
     if (dec.action !== 'approve') continue;
     const by = bridgePay.approvedByText(dec.state, dec.auto);
-    const errs = bridge.validateTimesheet(p, t.week_start, t.std_hours, t.ot_hours, d.timesheets.filter(x => x.id !== t.id), t.hol_hours || 0, d.st);
+    const errs = bridgeValidate(p, t.week_start, t.std_hours, t.ot_hours, d.timesheets.filter(x => x.id !== t.id), t.hol_hours || 0, d.st, t.sick_dates || '');
     if (errs.length) { await addAutoTasks([{ key: `bridge-approve-fail-${t.id}`, user: 'dan', title: `Check ${p.candidate_name}'s hours for the week of ${t.week_start}`, priority: 'High', dueDate: todayISO(), context: errs.join(' ') }]).catch(() => {}); continue; }
-    const row = { ...t, ...bridgeSheetRow(p, t.week_start, t.std_hours, t.ot_hours, d.st, {}, t.hol_hours || 0), status: 'approved', approved_by: by, approved_at: new Date().toISOString(), auto_confirmed_at: dec.auto.length ? new Date().toISOString() : '' };
+    const row = { ...t, ...bridgeSheetRow(p, t.week_start, t.std_hours, t.ot_hours, d.st, {}, t.hol_hours || 0, t.sick_dates || '', d.timesheets), status: 'approved', approved_by: by, approved_at: new Date().toISOString(), auto_confirmed_at: dec.auto.length ? new Date().toISOString() : '' };
     await bridgeTimesheetsTable.upsert(row);
     if (dec.auto.length) {
       await bridgeSettleConfs(t.id, 'auto', '', dec.auto);
@@ -29223,11 +29291,11 @@ app.post('/api/bridge/confirmations/:id/accept', requireDan, async (req, res) =>
     const t = d.timesheets.find(x => x.id === c.timesheet_id);
     if (!t || t.status !== 'draft') return res.status(409).json({ error: 'That week is already ' + (t ? t.status : 'gone') });
     const p = d.placements.find(x => x.id === t.placement_id);
-    const errs = bridge.validateTimesheet(p, t.week_start, c.actual_std, c.actual_ot || 0, d.timesheets.filter(x => x.id !== t.id), t.hol_hours || 0, d.st);
+    const errs = bridgeValidate(p, t.week_start, c.actual_std, c.actual_ot || 0, d.timesheets.filter(x => x.id !== t.id), t.hol_hours || 0, d.st, t.sick_dates || '');
     if (errs.length) return res.status(400).json({ error: errs.join(' ') });
     const who = c.who === 'client' ? `${c.name || 'site manager'} (site manager)` : `${c.name || 'worker'} (worker)`;
     const by = `${who}: hours corrected online to ${c.actual_std}${parseFloat(c.actual_ot) ? ' + ' + c.actual_ot + ' overtime' : ''}, accepted by ${auditActorOf(req)}`;
-    const row = { ...t, ...bridgeSheetRow(p, t.week_start, c.actual_std, c.actual_ot || 0, d.st, {}, t.hol_hours || 0), status: 'approved', approved_by: by.slice(0, 200), approved_at: new Date().toISOString(),
+    const row = { ...t, ...bridgeSheetRow(p, t.week_start, c.actual_std, c.actual_ot || 0, d.st, {}, t.hol_hours || 0, t.sick_dates || '', d.timesheets), status: 'approved', approved_by: by.slice(0, 200), approved_at: new Date().toISOString(),
       note: [t.note, `Hours were ${t.std_hours}${parseFloat(t.ot_hours) ? ' + ' + t.ot_hours + ' overtime' : ''} before the correction`].filter(Boolean).join(' | ').slice(0, 300) };
     await bridgeTimesheetsTable.upsert(row);
     await bridgeSettleConfs(t.id, 'resolved', `${auditActorOf(req)}: accepted the corrected hours`).catch(() => {});
@@ -29345,7 +29413,7 @@ app.get('/api/bridge-hours/:token', async (req, res) => {
     const p = (await bridgePlacementsTable.list()).find(x => x.id === c.placement_id) || {};
     const { st } = await bridgeSettings();
     res.json({ who: c.who, name: c.name, worker: p.candidate_name || '', company: p.company || '', role: p.role || '', week_start: c.week_start, week_label: bridgePay.weekLabel(c.week_start),
-      std_hours: t.std_hours || '', ot_hours: t.ot_hours || '0', hol_hours: t.hol_hours || '0', status: c.status, note: c.note || '', actual_std: c.actual_std || '', actual_ot: c.actual_ot || '', answered_at: c.answered_at || '',
+      std_hours: t.std_hours || '', ot_hours: t.ot_hours || '0', hol_hours: t.hol_hours || '0', sick_dates: t.sick_dates || '', status: c.status, note: c.note || '', actual_std: c.actual_std || '', actual_ot: c.actual_ot || '', answered_at: c.answered_at || '',
       cutoff: { date: bridgePay.confirmDeadlineDate(c.week_start), hour: bridgeWeekSt(st).auto_confirm_hour }, pay_date: c.who === 'worker' && bridge.payFrequency(p) === 'weekly' ? bridge.addDaysISO(c.week_start, 11) : '', pay_frequency: bridge.payFrequency(p), preview: isPreview() });
   } catch (e) { res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
 });

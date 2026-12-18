@@ -21,6 +21,10 @@ export const DEFAULTS = {
   ni_covered: false,           // Employment Allowance covers employer NI, so it is not a cash cost
   accountant_fee_run: 20,      // build 78: GBP the accountant charges per weekly payroll run, whoever is in it
   auto_confirm_hour: 17,       // build 78: hours not confirmed or queried by this hour (London) on the Tuesday are taken as confirmed
+  // build 92: Statutory Sick Pay (rules in ssp.js). Live 2 Help carries the cost, it is never charged to the client
+  ssp_weekly_rate: 123.25,     // flat weekly rate 2026/27, changes each April
+  ssp_pct: 80,                 // or 80% of average weekly earnings, whichever is lower
+  ssp_hol_accrue: true,        // accrued holiday keeps building up on sick days
 };
 
 export const CHARGE_MODES = {
@@ -55,7 +59,9 @@ export function settingsFrom(stored) {
 
 // ---- one week of pay and cost ----
 // p: { pay_rate, ot_pay_mult, holiday_pct, ni_exempt, pension_on, pension_pct }
-export function weekCosts(p, stdHours, otHours, st = DEFAULTS) {
+// build 92: ssp is Statutory Sick Pay for the week. It is pay, so employer NI and pension are worked out on it too.
+// sickHol is holiday value accrued on sick days (accrued holiday mode), a cost like the rest of the holiday accrual.
+export function weekCosts(p, stdHours, otHours, st = DEFAULTS, ssp = 0, sickHol = 0) {
   const rate = num(p.pay_rate), std = Math.max(0, num(stdHours)), ot = Math.max(0, num(otHours));
   const otMult = num(p.ot_pay_mult, st.ot_pay_mult) || st.ot_pay_mult;
   const holPct = p.holiday_pct === '' || p.holiday_pct == null ? st.holiday_pct : num(p.holiday_pct, st.holiday_pct);
@@ -63,7 +69,8 @@ export function weekCosts(p, stdHours, otHours, st = DEFAULTS) {
   const overtime = round2(ot * rate * otMult);
   const gross = round2(basic + overtime);
   const holiday = round2(gross * holPct / 100);
-  const paid = round2(gross + holiday);
+  const sspPay = round2(Math.max(0, num(ssp)));
+  const paid = round2(gross + holiday + sspPay);
   const exempt = p.ni_exempt === true || p.ni_exempt === 'Yes' || p.ni_exempt === 'true';
   const empNi = exempt ? 0 : round2(Math.max(0, paid - st.ni_threshold_weekly) * st.employer_ni_rate);
   const penOn = p.pension_on === '' || p.pension_on == null ? st.pension_on : (p.pension_on === true || p.pension_on === 'Yes' || p.pension_on === 'true');
@@ -71,8 +78,9 @@ export function weekCosts(p, stdHours, otHours, st = DEFAULTS) {
   const band = Math.max(0, Math.min(paid, st.pension_upper_weekly) - st.pension_lower_weekly);
   const pension = penOn ? round2(band * penPct / 100) : 0;
   const niCash = st.ni_covered ? 0 : empNi;
-  const cost = round2(paid + niCash + pension);
-  return { std, ot, basic, overtime, gross, holiday, paid, empNi, niCash, pension, cost };
+  const sickHolValue = round2(Math.max(0, num(sickHol)));
+  const cost = round2(paid + niCash + pension + sickHolValue);
+  return { std, ot, basic, overtime, gross, holiday, paid, empNi, niCash, pension, cost, ssp: sspPay, sick_hol_value: sickHolValue };
 }
 
 // cost of one standard hour, used to set a charge rate that does not wobble from week to week
@@ -170,8 +178,11 @@ export function holidayBalance(p, timesheets, st = DEFAULTS) {
   const balance = round2(accrued - taken), rate = num(p.pay_rate);
   return { mode: holidayMode(p), accrued, taken, balance, value: round2(balance * rate), rate };
 }
-export function weekFigures(p, std, ot, st = DEFAULTS, hol = 0) {
-  const c = weekCosts(p, std, ot, st);
+// sick (build 92): the result of ssp.sspForWeek for the week, or nothing. SSP is paid to the worker and never invoiced.
+export function weekFigures(p, std, ot, st = DEFAULTS, hol = 0, sick = null) {
+  const sk = sick && sick.days ? sick : null;
+  const sickHolHours = sk ? round2(num(sk.hol_hours)) : 0;
+  const c = weekCosts(p, std, ot, st, sk ? sk.pay : 0, round2(sickHolHours * num(p.pay_rate)));
   const mode = holidayMode(p), holH = mode === 'accrued' ? Math.max(0, num(hol)) : 0;
   const holTaken = round2(holH * num(p.pay_rate)), holPaid = mode === 'rolled' ? c.holiday : holTaken;
   const rate = num(p.charge_rate) || chargeRate(p, st);
@@ -180,7 +191,8 @@ export function weekFigures(p, std, ot, st = DEFAULTS, hol = 0) {
   const net = round2(stdNet + otNet);
   const vatPct = p.vat_pct === '' || p.vat_pct == null ? st.vat_pct : num(p.vat_pct, st.vat_pct);
   const vat = round2(net * vatPct / 100);
-  return { ...c, hol_mode: mode, hol_hours: holH, hol_accrued_hours: holidayAccruedHours(p, c.std, c.ot, st), hol_taken_pay: holTaken, holiday_paid: holPaid, cash_pay: round2(c.gross + holPaid), charge_rate: rate, ot_charge_rate: round2(otRate), std_net: stdNet, ot_net: otNet, net, vat_pct: vatPct, vat, total: round2(net + vat), margin: round2(net - c.cost) };
+  return { ...c, hol_mode: mode, hol_hours: holH, hol_accrued_hours: round2(holidayAccruedHours(p, c.std, c.ot, st) + sickHolHours), hol_taken_pay: holTaken, holiday_paid: holPaid, cash_pay: round2(c.gross + holPaid + c.ssp),
+    sick_dates: sk ? sk.dates : '', ssp_days: sk ? sk.paid_days : 0, ssp_pay: c.ssp, ssp_weekly: sk ? sk.weekly : 0, ssp_awe: sk ? sk.awe : 0, ssp_basis: sk ? sk.basis : '', sick_hol_hours: sickHolHours, charge_rate: rate, ot_charge_rate: round2(otRate), std_net: stdNet, ot_net: otNet, net, vat_pct: vatPct, vat, total: round2(net + vat), margin: round2(net - c.cost) };
 }
 
 export function validateTimesheet(p, week, std, ot, existing = [], hol = 0, st = DEFAULTS) {
@@ -413,8 +425,8 @@ export function bridgeFor(c, placements, st = DEFAULTS) {
 
 // CSV for the accountant: one row per approved week
 export function payFileCsv(rows) {
-  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer pension']; // build 79.1: no employer NI column (Employment Allowance covers it) and no internal cost column
+  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer pension', 'Sick days', 'SSP days paid', 'Statutory Sick Pay']; // build 79.1: no employer NI column (Employment Allowance covers it) and no internal cost column
   const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.pension])]
+  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.pension, String(r.sick_dates || '').split(',').filter(Boolean).join(' '), r.ssp_days || 0, r.ssp_pay || 0])] // build 92: SSP columns
     .map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

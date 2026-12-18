@@ -126,8 +126,11 @@ export function weekRun({ weekStart, payDate, placements, timesheets, confs, inv
     const accrued = t.hol_mode === 'accrued';
     const holiday = accrued ? round2(num(t.holiday_paid)) : round2(num(t.holiday));
     const c = confirmState(confs, t.id);
+    const ssp = round2(num(t.ssp_pay)); // build 92: Statutory Sick Pay is pay, so it is in gross
+    const sickDates = String(t.sick_dates || '').split(',').filter(Boolean);
     get(p).weeks.push({ id: t.id, weekStart: t.week_start, std: num(t.std_hours), ot: num(t.ot_hours), basic: round2(num(t.basic)), overtime: round2(num(t.overtime)), holiday, holidayHours: accrued ? num(t.hol_hours) : 0, mode: accrued ? 'accrued' : 'rolled',
-      gross: round2(num(t.gross) + holiday), employerNi: round2(num(t.emp_ni)), pension: round2(num(t.pension)), net: round2(num(t.net)), invoice: t.invoice_number || '', late: t.week_start < weekStart,
+      ssp, sickDates, sspDays: num(t.ssp_days),
+      gross: round2(num(t.gross) + holiday + ssp), employerNi: round2(num(t.emp_ni)), pension: round2(num(t.pension)), net: round2(num(t.net)), invoice: t.invoice_number || '', late: t.week_start < weekStart,
       confirmedBy: t.approved_by || '', auto: !!t.auto_confirmed_at || (c.client && c.client.status === 'auto'), workerQueried: !!(c.worker && c.worker.status === 'queried') });
   });
   payouts.forEach(p => { get(p).payout = { hours: num(p.holiday_payout_hours), pay: round2(num(p.holiday_payout_pay)), date: p.holiday_payout_date }; });
@@ -136,13 +139,13 @@ export function weekRun({ weekStart, payDate, placements, timesheets, confs, inv
     const t = k => round2(w.weeks.reduce((a, x) => a + x[k], 0));
     const po = w.payout ? w.payout.pay : 0;
     const gross = round2(t('gross') + po);
-    return { ...w, hours: round2(t('std') + t('ot')), holidayHours: t('holidayHours'), holiday: round2(t('holiday') + po), gross, employerNi: t('employerNi'), pension: t('pension'), charged: t('net') };
+    return { ...w, hours: round2(t('std') + t('ot')), holidayHours: t('holidayHours'), holiday: round2(t('holiday') + po), ssp: t('ssp'), gross, employerNi: t('employerNi'), pension: t('pension'), charged: t('net') };
   }).sort((a, b) => a.name.localeCompare(b.name));
   const tot = k => round2(workers.reduce((a, w) => a + w[k], 0));
   const accountantFee = workers.length ? round2(num(fee, WEEK_DEFAULTS.accountant_fee_run)) : 0;
   const gross = tot('gross'), employerNi = tot('employerNi'), pension = tot('pension'), charged = tot('charged');
   const employerCost = round2(gross + employerNi + pension);
-  const totals = { workers: workers.length, hours: tot('hours'), holidayHours: tot('holidayHours'), holiday: tot('holiday'), gross, employerNi, pension, employerCost, accountantFee, totalCost: round2(employerCost + accountantFee), charged, margin: round2(charged - employerCost - accountantFee) };
+  const totals = { workers: workers.length, hours: tot('hours'), holidayHours: tot('holidayHours'), holiday: tot('holiday'), ssp: tot('ssp'), gross, employerNi, pension, employerCost, accountantFee, totalCost: round2(employerCost + accountantFee), charged, margin: round2(charged - employerCost - accountantFee) };
 
   // what still needs doing before this week can be paid
   const warnings = [];
@@ -193,16 +196,18 @@ export function payrollEmailWeek(run, { signer, accountantName } = {}) {
     lines.push(`${w.name}${w.role ? ' (' + w.role + ')' : ''}, placed with ${w.company}`);
     w.weeks.forEach(x => {
       const parts = [`${x.std} standard hours`]; if (x.ot) parts.push(`${x.ot} overtime hours`);
-      lines.push(`- Week commencing ${ukDate(x.weekStart)}${x.late ? ' (earlier week, not paid before)' : ''}: ${parts.join(' and ')}, basic ${gbp(x.basic)}${x.overtime ? ', overtime ' + gbp(x.overtime) : ''}${x.mode === 'accrued' ? (x.holidayHours ? `, holiday taken ${x.holidayHours} hours paid ${gbp(x.holiday)}` : '') : ', holiday pay (rolled up) ' + gbp(x.holiday)}, gross pay ${gbp(x.gross)}`);
+      lines.push(`- Week commencing ${ukDate(x.weekStart)}${x.late ? ' (earlier week, not paid before)' : ''}: ${parts.join(' and ')}, basic ${gbp(x.basic)}${x.overtime ? ', overtime ' + gbp(x.overtime) : ''}${x.mode === 'accrued' ? (x.holidayHours ? `, holiday taken ${x.holidayHours} hours paid ${gbp(x.holiday)}` : '') : ', holiday pay (rolled up) ' + gbp(x.holiday)}${x.ssp ? `, Statutory Sick Pay ${gbp(x.ssp)} for ${x.sspDays} day${x.sspDays === 1 ? '' : 's'}` : ''}, gross pay ${gbp(x.gross)}`);
+      if (x.sickDates && x.sickDates.length) lines.push(`  Off sick: ${x.sickDates.map(sickDay).join(', ')}${x.ssp ? '' : ' (no SSP due, 28 week limit reached)'}`);
     });
     if (w.payout) lines.push(`- Holiday payout on leaving (${w.payout.hours} untaken accrued hours): ${gbp(w.payout.pay)}`);
-    lines.push(`- Total gross pay: ${gbp(w.gross)}${w.holiday ? ' (includes ' + gbp(w.holiday) + ' holiday pay)' : ''}`);
+    lines.push(`- Total gross pay: ${gbp(w.gross)}${w.holiday || w.ssp ? ' (includes ' + [w.holiday ? gbp(w.holiday) + ' holiday pay' : '', w.ssp ? gbp(w.ssp) + ' Statutory Sick Pay' : ''].filter(Boolean).join(' and ') + ')' : ''}`);
     if (w.pension) lines.push(`- Employer pension: ${gbp(w.pension)}`);
     lines.push('');
   });
   lines.push(`Total gross pay this week: ${gbp(run.totals.gross)}`);
   // build 79.1: no employer NI is paid on these workers (covered by the Employment Allowance, confirmed by the accountant 7 Dec 2026)
   lines.push('', 'Employer National Insurance is covered by our Employment Allowance, so no employer NI is due for these workers.');
+  if (run.totals.ssp) lines.push('', `Statutory Sick Pay this week: ${gbp(run.totals.ssp)}. It is paid from the first day of sickness at the lower of the weekly rate or 80% of average weekly earnings, for the days they normally work. Please put it through as SSP on the payslip.`);
   lines.push('', 'The pay file is attached. They are paid for the hours worked. Holiday accrues as hours and is only paid when taken, or as a payout of any untaken balance when they leave.');
   lines.push('', 'Please send the payslips back to me once the run is done and I will pass them on.');
   lines.push('', 'Thank you,', signer || 'Daniel Brown', 'Live 2 Help Recruitment');
@@ -210,9 +215,10 @@ export function payrollEmailWeek(run, { signer, accountantName } = {}) {
 }
 
 // ---- the hours confirmation email (to the site manager and to the worker) ----
-export function confirmEmail({ payFrequency, who, name, worker, company, role, weekStart, std, ot, hol, link, deadlineHour, sender }) {
+export function confirmEmail({ payFrequency, who, name, worker, company, role, weekStart, std, ot, hol, sick, link, deadlineHour, sender }) {
+  const sickDays = String(sick || '').split(',').filter(Boolean); // build 92
   const first = String(name || '').trim().split(/\s+/)[0] || '';
-  const hrs = [`Hours worked: ${num(std)}${num(ot) ? '' : ' (not including breaks, which are unpaid)'}`, num(ot) ? `Overtime hours: ${num(ot)}` : '', num(ot) ? `Total: ${round2(num(std) + num(ot))} hours worked, not including breaks, which are unpaid` : '', num(hol) ? `Holiday taken: ${num(hol)} hours` : ''].filter(Boolean).join('\n');
+  const hrs = [`Hours worked: ${num(std)}${num(ot) ? '' : ' (not including breaks, which are unpaid)'}`, num(ot) ? `Overtime hours: ${num(ot)}` : '', num(ot) ? `Total: ${round2(num(std) + num(ot))} hours worked, not including breaks, which are unpaid` : '', num(hol) ? `Holiday taken: ${num(hol)} hours` : '', sickDays.length ? `Off sick: ${sickDays.map(sickDay).join(', ')}` : ''].filter(Boolean).join('\n');
   const tue = ukDate(confirmDeadlineDate(weekStart));
   const h = String(deadlineHour == null ? WEEK_DEFAULTS.auto_confirm_hour : deadlineHour).padStart(2, '0') + ':00';
   const text = who === 'client'
@@ -220,6 +226,9 @@ export function confirmEmail({ payFrequency, who, name, worker, company, role, w
     : `Hi ${first || 'there'},\n\nThese are the hours we have for you at ${company} for the week ${weekLabel(weekStart)}:\n\n${hrs}\n\nPlease check them and confirm, or if they are not right, enter the hours you actually worked:\n${link}\n\nIf we have not heard from you by ${h} on ${tue}, we will take them as right and they will be paid ${payFrequency === 'monthly' ? 'in the monthly payroll on the last working day of the month' : 'on ' + ukDate(addDays(weekStart, 11))}.\n\nKind regards,\n${sender}\nManaging Director, Live 2 Help Recruitment`;
   return { subject: `${who === 'client' ? 'Please confirm hours' : 'Your hours'} - ${worker} - week ${weekLabel(weekStart)}`, text };
 }
+
+// build 92: "Mon 21 Dec"
+const sickDay = iso => (isISO(iso) ? new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).replace(',', '') : iso);
 
 export function payslipEmail({ name, weekLabel: wl, payDate, sender }) {
   const first = String(name || '').trim().split(/\s+/)[0] || 'there';
