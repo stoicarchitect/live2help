@@ -10974,7 +10974,37 @@ const SUB = {
   sources: null, callNotes: '', warnings: [], errors: {},
   sel: {}, full: {}, contactName: '', to: '', subject: '', body: '', emailEdited: false,
   batchIds: [], busy: false, loadingMsg: '',
+  style: 'detailed', styleContact: '', styleSaved: 'detailed', styleMakeDefault: false,
 };
+
+/* page build 91: three submission versions. Detailed is the original; Full keeps the sections in plain wording; Short is one page of key facts.
+   Each client contact can have a default version, picked up on the prepare screen. */
+const SUB_STYLES = [
+  {key: 'detailed', label: 'Detailed', hint: 'The current submission, every section'},
+  {key: 'full', label: 'Full - plain wording', hint: 'Same sections, written plainly with facts only'},
+  {key: 'short', label: 'Short', hint: 'One page: key details, 3 to 5 key points, last 3 jobs'},
+];
+function subStyleLabel(k){ const x = SUB_STYLES.find(o => o.key === k); return x ? x.label : 'Detailed'; }
+async function subLoadStyle(){
+  const ctx = SUB.ctx;
+  let contact = '';
+  try{ const rc = resolveClientContact(ctx.company, ctx.role, subCandidate(ctx)); contact = rc ? rc.name : ''; }catch(e){}
+  SUB.styleContact = contact; SUB.styleMakeDefault = false;
+  let st = 'detailed';
+  if(contact){
+    try{ const r = await b2Api('/api/submission-style?contact=' + encodeURIComponent(contact)); if(r && r.style) st = r.style; }catch(e){}
+  }
+  SUB.styleSaved = st;
+  SUB.style = st;
+}
+function subStylePickerHtml(){
+  const opts = SUB_STYLES.map(o => '<label style="display:flex;gap:8px;align-items:flex-start;margin:6px 0;cursor:pointer;"><input type="radio" name="subStyle" value="' + o.key + '"' + (SUB.style === o.key ? ' checked' : '') + ' onchange="subStylePick(this.value)" style="margin-top:3px;"><span><b>' + esc(o.label) + '</b>' + (SUB.styleSaved === o.key && SUB.styleContact ? ' <span class="sub-hint">(default for ' + esc(SUB.styleContact) + ')</span>' : '') + '<br><span class="sub-hint">' + esc(o.hint) + '</span></span></label>').join('');
+  const def = SUB.styleContact && SUB.style !== SUB.styleSaved
+    ? '<label style="display:flex;gap:8px;align-items:center;margin-top:6px;cursor:pointer;font-size:13px;"><input type="checkbox" id="subStyleDefault"' + (SUB.styleMakeDefault ? ' checked' : '') + '> Make ' + esc(subStyleLabel(SUB.style)) + ' the default for ' + esc(SUB.styleContact) + '</label>'
+    : '';
+  return '<label class="sub-label">Submission version</label><div id="subStyleBox">' + opts + def + '</div>';
+}
+function subStylePick(v){ subCollectPrepare(); SUB.style = v; SUB.styleMakeDefault = false; subRender(); }
 
 const SUB_FALLBACK_TEMPLATE = {
   id: 'tpl-client-submission',
@@ -11364,6 +11394,9 @@ async function subShowPrepare(){
   const ctx = SUB.ctx;
   SUB.sources = null;
   SUB.view = 'prepare';
+  const keepStyle = SUB.sub && SUB.sub.style ? SUB.sub.style : '';
+  await subLoadStyle();
+  if(keepStyle) SUB.style = keepStyle; // regenerating keeps the version the draft was made in
   subRender();
   try{
     SUB.sources = await b2Api('/api/submissions/sources?name=' + encodeURIComponent(ctx.name) + '&role=' + encodeURIComponent(ctx.role) + '&company=' + encodeURIComponent(ctx.company));
@@ -11391,6 +11424,7 @@ function subPrepareHtml(){
   return '<h2>Prepare submission</h2>' +
     '<div class="role-sub">' + esc(ctx.name) + ' &middot; ' + esc(ctx.role) + ' &middot; ' + esc(ctx.company) + '</div>' +
     '<div class="sub-srcs">' + src + briefSummaryHtml(ctx.role) + '</div>' +
+    subStylePickerHtml() +
     '<label class="sub-label">Call notes <span class="sub-hint">Optional. Paste your notes or the call transcript.</span></label>' +
     '<textarea id="subNotes" rows="' + subRows(SUB.callNotes, 5, 12) + '" placeholder="What the candidate told you on the call: motivation, notice, salary, availability, examples...">' + esc(SUB.callNotes) + '</textarea>' +
     '<div class="sub-actions"><button class="sub-btn gold" onclick="subGenerate()">Generate draft</button>' +
@@ -11427,6 +11461,8 @@ function subUploadCv(){
 function subCollectPrepare(){
   const n = document.getElementById('subNotes');
   if(n) SUB.callNotes = n.value;
+  const d = document.getElementById('subStyleDefault');
+  SUB.styleMakeDefault = !!(d && d.checked);
 }
 
 /* ---------- step 2: generate ---------- */
@@ -11436,12 +11472,16 @@ async function subGenerate(){
   const ctx = SUB.ctx, c = subCandidate(ctx);
   if(!c) return;
   SUB.view = 'loading';
-  SUB.loadingMsg = 'Reading the CV and application answers and writing the submission and anonymised CV. This usually takes 30 to 60 seconds.';
+  SUB.loadingMsg = 'Reading the CV and application answers and writing the ' + subStyleLabel(SUB.style) + ' submission and anonymised CV. This usually takes 30 to 60 seconds.';
   subRender();
+  if(SUB.styleMakeDefault && SUB.styleContact && SUB.style !== SUB.styleSaved){
+    try{ await b2Post('/api/submission-style', {contact: SUB.styleContact, style: SUB.style}); SUB.styleSaved = SUB.style; showToast(subStyleLabel(SUB.style) + ' is now the default for ' + SUB.styleContact); }
+    catch(e){ showToast('Could not save the default version: ' + e.message); }
+  }
   try{
     const res = await fetch(API_BASE + '/api/submissions/generate', {
       method: 'POST', headers: {'Content-Type': 'application/json'},
-      body: JSON.stringify({name: c.name, role: ctx.role, company: ctx.company, callNotes: SUB.callNotes, cardNotes: c.notes || ''}),
+      body: JSON.stringify({name: c.name, role: ctx.role, company: ctx.company, callNotes: SUB.callNotes, cardNotes: c.notes || '', style: SUB.style}),
     });
     const json = await res.json().catch(() => ({}));
     if(!res.ok) throw new Error(json.error || ('Server returned ' + res.status));
@@ -11587,7 +11627,7 @@ function subReviewHtml(){
   const pill = status === 'approved' ? '<span class="sub-pill ok">Approved</span>' : '<span class="sub-pill review">Draft - awaiting review</span>';
   const gaps = (s.gaps || []).filter(Boolean);
   let h = '<h2>Review submission ' + pill + '</h2>' +
-    '<div class="role-sub">' + esc(ctx.name) + ' &middot; ' + esc(ctx.role) + ' &middot; ' + esc(ctx.company) + '</div>';
+    '<div class="role-sub">' + esc(ctx.name) + ' &middot; ' + esc(ctx.role) + ' &middot; ' + esc(ctx.company) + ' &middot; ' + esc(subStyleLabel(s.style || 'detailed')) + ' version</div>';
   if(gaps.length){
     h += '<div class="sub-gaps"><strong>Check before approving</strong><ul>' + gaps.map(g => '<li>' + esc(g) + '</li>').join('') + '</ul></div>';
   }
@@ -19055,7 +19095,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '17 Dec 2026 - build 89 (Lead Generation > Spec Outreach: approve each day of spec emails with anonymised profiles, sent and replies with Interested, Meeting, Role won and Not interested, Needs a contact with deep dives, leads waiting and why, How it works; Target role on Pipeline cards and leads, editable; spec outreach in the approvals pop-up; Spec outreach tiles in KPI Reporting) preview';
+var PAGE_BUILD = '18 Dec 2026 - build 91 (three submission versions on the prepare screen: Detailed as before, Full in plain wording, Short one page of key facts; default version per client contact, Natalie Furlong set to Short) preview';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;

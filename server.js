@@ -10203,6 +10203,89 @@ const SUBMISSION_TOOL = {
   },
 };
 
+/* Build 91: three submission versions, chosen on the prepare screen.
+   detailed = the original submission (unchanged)
+   full     = same sections, plain factual wording (client feedback: "a little less AI")
+   short    = one page of key facts only
+   Each client contact can have a default version (Settings id "substyle:<contact>"). */
+const SUBMISSION_STYLES = ['detailed', 'full', 'short'];
+function normSubStyle(v) { const s = String(v || '').trim().toLowerCase(); return SUBMISSION_STYLES.includes(s) ? s : 'detailed'; }
+
+const PLAIN_WORDING = `
+PLAIN WORDING (this overrides any instruction above to sell or persuade)
+- Write like an experienced recruiter's own notes to a hiring manager: plain, factual and specific. It must not read as if AI wrote it.
+- Short sentences. One fact per sentence where possible. No more than 20 words in a sentence.
+- Never use these words or anything like them: seasoned, dynamic, proven track record, passionate, excellent communicator, results-driven, hard-working, dedicated, self-motivated, go-getter, team player, highly skilled, wealth of experience, extensive experience, robust, leverage, spearheaded, adept, meticulous, invaluable, exceptional, outstanding, standout, genuinely, truly, ideal candidate, perfect fit, brings, boasts, thrives.
+- No adjectives standing in for facts. Say what they did, with the number, vehicle, system, employer or years. If there is no fact, leave it out.
+- No openings like "X is a..." followed by a list of qualities. Start with the most relevant fact.
+- No summing up, no closing flourish, no exclamation marks.`;
+
+const SHORT_STRUCTURE = `
+SHORT VERSION (this replaces the STRUCTURE above; the whole submission must fit on one page)
+1. details: rows for the Candidate Details table, in this order: Candidate Name, Role Submitted For, Location, Commute to site (only if known), Salary Expectation, Notice Period, Availability for Interview, Right to Work (only if known), Current Employment. Add rows only for role-critical facts given in the material, for example Driving Licence and Penalty Points for a driving role. Use "To be confirmed" for anything a client would expect that is missing.
+2. email_summary: one sentence, maximum 25 words, with the single strongest fact against the role's main requirement.
+3. profile: two or three short sentences, maximum 50 words in total. Current role, years of relevant experience, and why they are moving if known.
+4. sections: exactly one section with the heading "Key Points". Its body is 3 to 5 "- " bullets, each one fact matched to something the client asked for (use the client's priorities from the ROLE REQUIREMENTS or JOB DESCRIPTION, strongest first). Maximum 20 words per bullet. No sub-headings.
+5. fit: empty array.
+6. motivation: empty string.
+7. employment: the three most recent roles only. In "role" give the job title only, no description.
+8. gaps: as before.`;
+
+function submissionSystemFor(style) {
+  const st = normSubStyle(style);
+  if (st === 'full') return SUBMISSION_SYSTEM + '\n' + PLAIN_WORDING;
+  if (st === 'short') return SUBMISSION_SYSTEM + '\n' + PLAIN_WORDING + '\n' + SHORT_STRUCTURE;
+  return SUBMISSION_SYSTEM;
+}
+
+function subStyleKey(contact) {
+  return 'substyle:' + String(contact || '').trim().toLowerCase().replace(/\s+/g, ' ');
+}
+
+// Any signed-in user can read and set a contact's default version (the Settings table itself is admin only)
+app.get('/api/submission-style', async (req, res) => {
+  try {
+    const contact = String(req.query.contact || '').trim();
+    if (!contact) return res.json({ style: 'detailed', saved: false });
+    const row = (await settingsTable.list()).find(o => o.id === subStyleKey(contact));
+    res.json({ style: row ? normSubStyle(row.value) : 'detailed', saved: !!row });
+  } catch (e) {
+    console.error('GET /api/submission-style error:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+app.post('/api/submission-style', async (req, res) => {
+  try {
+    const contact = String((req.body || {}).contact || '').trim();
+    const style = String((req.body || {}).style || '').trim().toLowerCase();
+    if (!contact) return res.status(400).json({ error: 'contact is required' });
+    if (!SUBMISSION_STYLES.includes(style)) return res.status(400).json({ error: 'style must be detailed, full or short' });
+    const who = auditActorOf(req);
+    await settingsTable.upsert({ id: subStyleKey(contact), value: style, updated_by: who });
+    auditLog(who, 'submission_style_set', 'setting', contact, style);
+    res.json({ style, saved: true });
+  } catch (e) {
+    console.error('POST /api/submission-style error:', e.message);
+    res.status(500).json({ error: e.message });
+  }
+});
+
+// Natalie Furlong (Venesta) asked for shorter, plainer submissions, so her default is Short. Runs once.
+const SUBSTYLE_SEED = '__seed-substyle-natalie-v1';
+async function seedSubStyleNatalie() {
+  try {
+    const all = await settingsTable.listAll();
+    if (all.some(o => o.id === SUBSTYLE_SEED)) return;
+    if (!all.some(o => o.id === subStyleKey('Natalie Furlong'))) {
+      await settingsTable.upsert({ id: subStyleKey('Natalie Furlong'), value: 'short', updated_by: 'build 91' });
+    }
+    await settingsTable.upsert({ id: SUBSTYLE_SEED, value: new Date().toISOString(), updated_by: 'build 91' });
+    console.log('Submission version: Natalie Furlong set to Short');
+  } catch (e) { console.error('Submission style seed:', e.message); }
+}
+setTimeout(seedSubStyleNatalie, 35000);
+
 const CV_SYSTEM = `You prepare anonymised CVs for Live 2 Help Recruitment, a UK recruitment agency. The anonymised CV goes to a client alongside a submission, so the candidate cannot be contacted directly.
 
 RULES
@@ -10266,6 +10349,7 @@ app.get('/api/submissions/sources', async (req, res) => {
 app.post('/api/submissions/generate', async (req, res) => {
   try {
     const { name, role, company, callNotes, cardNotes } = req.body || {};
+    const style = normSubStyle((req.body || {}).style);
     if (!name || !role) return res.status(400).json({ error: 'name and role are required' });
     if (!API_KEY) return res.status(500).json({ error: 'The AI key is not set on the server' });
 
@@ -10310,7 +10394,7 @@ app.post('/api/submissions/generate', async (req, res) => {
     const content = [{ type: 'text', text: context }, ...(cvDoc ? cvBlocks(cvDoc) : [])];
 
     const jobs = [
-      callClaudeTool({ system: SUBMISSION_SYSTEM, content, tool: SUBMISSION_TOOL, maxTokens: 6000 }),
+      callClaudeTool({ system: submissionSystemFor(style), content, tool: SUBMISSION_TOOL, maxTokens: style === 'short' ? 2500 : 6000 }),
     ];
     if (cvDoc) {
       const cvContent = [
@@ -10330,6 +10414,8 @@ app.post('/api/submissions/generate', async (req, res) => {
       sub.gaps = [...gapsFromSources, ...(Array.isArray(sub.gaps) ? sub.gaps : [])].filter(Boolean);
       sub.candidate_ref = ref;
       sub.role_title = role;
+      sub.style = style;
+      if (style === 'short') { sub.fit = []; sub.motivation = ''; sub.employment = (sub.employment || []).slice(0, 3); }
       out.submission = sub;
       if (cleaned.found.length) out.warnings.push(`Removed from the submission: ${cleaned.found.join(', ')}.`);
       if (cleaned.check.length) out.warnings.push(`Check the submission text - it still contains "${cleaned.check.join('", "')}", which may be the candidate's name.`);
@@ -10349,7 +10435,7 @@ app.post('/api/submissions/generate', async (req, res) => {
     }
 
     if (out.errors.submission && !out.cv) return res.status(502).json({ error: out.errors.submission });
-    auditLog(auditActorOf(req), 'submission_generated', 'submission', `${name} - ${role}`, out.errors.cv ? 'CV not produced' : '');
+    auditLog(auditActorOf(req), 'submission_generated', 'submission', `${name} - ${role}`, [`${style} version`, out.errors.cv ? 'CV not produced' : ''].filter(Boolean).join(', '));
     res.json(out);
   } catch (e) {
     console.error('POST /api/submissions/generate error:', e.message);
@@ -18778,7 +18864,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '18 Dec 2026 - build 90 (Venesta Delivery Driver - 3.5T Luton role added with the next free reference, contact Natalie Furlong, £28,000 shown as about £13.46 an hour on 40 hours a week)';
+const SERVER_BUILD = '18 Dec 2026 - build 91 (three submission versions: Detailed as before, Full in plain wording, Short one page of key facts; default version per client contact, Natalie Furlong set to Short)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
