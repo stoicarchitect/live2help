@@ -1,0 +1,292 @@
+{
+  "slug": "r013",
+  "ref": "R013",
+  "title": "Delivery Driver - 3.5T Luton",
+  "location": "Stoke-on-Trent",
+  "employment": "Permanent, full time",
+  "intro": "A well-established manufacturer in Stoke-on-Trent is looking for reliable delivery drivers to run multi-drop routes in a brand-new 3.5 tonne Luton curtain sider. You will collect the van from site each morning, deliver to customers across the region and return the van at the end of the day.",
+  "bullets": [
+    "£28,000 a year (about £13.46 an hour, based on 40 hours a week)",
+    "Monday to Friday, normal start between 5:00am and 6:00am, sometimes 4:00am on longer runs",
+    "Finish around 2:00pm, depending on the route",
+    "Brand-new company van, plus a company mobile for tracking and proof of delivery",
+    "Free staff parking on site for your own vehicle",
+    "Interviews in early January, start mid-January",
+    "Permanent, full time"
+  ],
+  "also": "This role would also suit Multi-drop Drivers, 3.5T Van Drivers, Luton Van Drivers, Delivery Drivers, Courier Drivers and Driver Porters with Luton experience.",
+  "outro": "This form takes around 8 minutes. Attendance and reliability matter most for this role, so please be as open and detailed as you can.",
+  "about": [
+    {
+      "key": "location",
+      "label": "Where do you live, and roughly how long would your journey to Stoke-on-Trent take?",
+      "sheet": "Home location and journey time to Stoke-on-Trent",
+      "type": "text",
+      "hint": "For example: ST3, about 15 minutes by car"
+    },
+    {
+      "key": "commute",
+      "label": "How would you get to site for a start between 4:00am and 6:00am?",
+      "sheet": "How they get to site for an early start",
+      "type": "radio",
+      "options": [
+        "I drive my own vehicle",
+        "A lift from someone",
+        "Other",
+        "I could not get there that early"
+      ]
+    },
+    {
+      "key": "rightToWork",
+      "label": "Do you have the right to work in the UK?",
+      "sheet": "Right to work in the UK",
+      "type": "radio",
+      "options": [
+        "Yes",
+        "No"
+      ]
+    }
+  ],
+  "sections": [
+    {
+      "legend": "Your licence",
+      "questions": [
+        {
+          "key": "licence",
+          "label": "Do you hold a full UK Category B driving licence?",
+          "sheet": "Full UK Category B licence",
+          "type": "radio",
+          "options": [
+            "Yes",
+            "No"
+          ]
+        },
+        {
+          "key": "points",
+          "label": "How many penalty points do you currently have?",
+          "sheet": "Current penalty points",
+          "type": "select",
+          "options": [
+            "0",
+            "1 - 3",
+            "4 - 6",
+            "7 or more"
+          ]
+        },
+        {
+          "key": "endorsements",
+          "label": "Do you have any endorsements, past disqualifications or court dates coming up?",
+          "sheet": "Endorsements, disqualifications or court dates",
+          "type": "textarea",
+          "hint": "If none, write None. If yes, give brief details and dates"
+        },
+        {
+          "key": "dvla",
+          "label": "Would you be happy to give a DVLA check code at interview so your licence can be checked?",
+          "sheet": "Will give DVLA check code",
+          "type": "radio",
+          "options": [
+            "Yes",
+            "No"
+          ]
+        },
+        {
+          "key": "accidents",
+          "label": "Have you been involved in a road traffic accident while working in the last 3 years?",
+          "sheet": "Work accidents in last 3 years",
+          "type": "radio",
+          "options": [
+            "No",
+            "Yes"
+          ]
+        },
+        {
+          "key": "accidentDetails",
+          "label": "If yes, what happened and what did you learn from it?",
+          "sheet": "Accident details and lessons",
+          "type": "textarea",
+          "required": false
+        }
+      ]
+    },
+    {
+      "legend": "Your driving experience",
+      "questions": [
+        {
+          "key": "currentRole",
+          "label": "What is your current or most recent job title?",
+          "sheet": "Current or most recent job title",
+          "type": "text"
+        },
+        {
+          "key": "vanYears",
+          "label": "How many years have you driven 3.5 tonne vans for work?",
+          "sheet": "Years driving 3.5T vans",
+          "type": "select",
+          "options": [
+            "None",
+            "Less than 1 year",
+            "1 - 3 years",
+            "3 - 5 years",
+            "5 years or more"
+          ]
+        },
+        {
+          "key": "vehicles",
+          "label": "Which vehicles have you driven for work?",
+          "sheet": "Vehicles driven for work",
+          "type": "checkbox",
+          "hint": "Tick all that apply",
+          "options": [
+            "Luton box van",
+            "Luton curtain sider",
+            "Luton with tail lift",
+            "Panel van (for example Sprinter or Transit)",
+            "7.5 tonne",
+            "None of these"
+          ]
+        },
+        {
+          "key": "loadSecurity",
+          "label": "How confident are you securing loads on a curtain sider with straps and load locks?",
+          "sheet": "Load security confidence (1 to 10)",
+          "type": "scale",
+          "ends": ["Not confident", "Very confident"]
+        },
+        {
+          "key": "loadExample",
+          "label": "Briefly describe how you load and secure goods so they do not move in transit.",
+          "sheet": "How they load and secure goods",
+          "type": "textarea"
+        },
+        {
+          "key": "drops",
+          "label": "On a typical multi-drop route, how many drops did you do a day?",
+          "sheet": "Typical drops per day",
+          "type": "select",
+          "options": [
+            "I have not done multi-drop",
+            "Under 10",
+            "10 - 20",
+            "20 - 40",
+            "40 or more"
+          ]
+        },
+        {
+          "key": "bridges",
+          "label": "Roughly how tall is a 3.5T Luton, and how do you avoid low bridges?",
+          "sheet": "Luton height and low bridge awareness",
+          "type": "textarea"
+        },
+        {
+          "key": "checks",
+          "label": "What daily vehicle checks do you carry out before you set off?",
+          "sheet": "Daily vehicle checks",
+          "type": "textarea"
+        },
+        {
+          "key": "pod",
+          "label": "Have you used a handheld device or phone app for tracking and proof of delivery?",
+          "sheet": "Used app or handheld for POD",
+          "type": "radio",
+          "options": [
+            "Yes",
+            "No"
+          ]
+        },
+        {
+          "key": "forklift",
+          "label": "Do you hold a forklift licence?",
+          "sheet": "Forklift licence",
+          "type": "select",
+          "options": [
+            "No",
+            "Counterbalance",
+            "Reach",
+            "Counterbalance and reach",
+            "Other"
+          ]
+        },
+        {
+          "key": "manualHandling",
+          "label": "Have you had manual handling training? If so, roughly when?",
+          "sheet": "Manual handling training and date",
+          "type": "text"
+        }
+      ]
+    },
+    {
+      "legend": "Reliability, hours and customers",
+      "questions": [
+        {
+          "key": "earlyStarts",
+          "label": "Are you comfortable with starts between 5:00am and 6:00am, and sometimes 4:00am?",
+          "sheet": "Comfortable with early starts",
+          "type": "radio",
+          "options": [
+            "Yes",
+            "Yes, with some notice for 4:00am starts",
+            "No"
+          ]
+        },
+        {
+          "key": "absence",
+          "label": "Roughly how many days have you been off sick or absent in the last 12 months?",
+          "sheet": "Days absent in last 12 months",
+          "type": "select",
+          "options": [
+            "0",
+            "1 - 2",
+            "3 - 5",
+            "6 or more"
+          ]
+        },
+        {
+          "key": "reliability",
+          "label": "Tell us about a time your reliability or attendance really mattered to your team or employer.",
+          "sheet": "Example of reliability mattering",
+          "type": "textarea"
+        },
+        {
+          "key": "customer",
+          "label": "How would you handle a customer who is unhappy about a late or wrong delivery?",
+          "sheet": "Handling an unhappy customer",
+          "type": "textarea"
+        },
+        {
+          "key": "ppe",
+          "label": "Do you have your own hi-vis and safety boots?",
+          "sheet": "Own hi-vis and safety boots",
+          "type": "radio",
+          "options": [
+            "Yes",
+            "No"
+          ]
+        },
+        {
+          "key": "start",
+          "label": "Could you start in mid-January 2027?",
+          "sheet": "Can start mid-January",
+          "type": "radio",
+          "options": [
+            "Yes",
+            "Yes, after my notice period",
+            "No"
+          ]
+        },
+        {
+          "key": "interviewDay",
+          "label": "Interviews are face to face on 7 or 8 January 2027. Which day suits you?",
+          "sheet": "Interview day",
+          "type": "radio",
+          "options": [
+            "7 January",
+            "8 January",
+            "Either day",
+            "Neither"
+          ]
+        }
+      ]
+    }
+  ]
+}
