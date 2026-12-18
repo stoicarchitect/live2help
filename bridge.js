@@ -425,8 +425,8 @@ export function bridgeFor(c, placements, st = DEFAULTS) {
 
 // CSV for the accountant: one row per approved week
 export function payFileCsv(rows) {
-  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer pension', 'Sick days', 'SSP days paid', 'Statutory Sick Pay']; // build 79.1: no employer NI column (Employment Allowance covers it) and no internal cost column
+  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer pension', 'Sick days', 'SSP days paid', 'Statutory Sick Pay', 'Went home sick hours (not paid)']; // build 79.1: no employer NI column (Employment Allowance covers it) and no internal cost column
   const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.pension, String(r.sick_dates || '').split(',').filter(Boolean).join(' '), r.ssp_days || 0, r.ssp_pay || 0])] // build 92: SSP columns
+  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.pension, String(r.sick_dates || '').split(',').filter(Boolean).join(' '), r.ssp_days || 0, r.ssp_pay || 0, r.sick_home_hours || 0])] // build 92: SSP columns
     .map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

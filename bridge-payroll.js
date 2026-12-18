@@ -129,7 +129,7 @@ export function weekRun({ weekStart, payDate, placements, timesheets, confs, inv
     const ssp = round2(num(t.ssp_pay)); // build 92: Statutory Sick Pay is pay, so it is in gross
     const sickDates = String(t.sick_dates || '').split(',').filter(Boolean);
     get(p).weeks.push({ id: t.id, weekStart: t.week_start, std: num(t.std_hours), ot: num(t.ot_hours), basic: round2(num(t.basic)), overtime: round2(num(t.overtime)), holiday, holidayHours: accrued ? num(t.hol_hours) : 0, mode: accrued ? 'accrued' : 'rolled',
-      ssp, sickDates, sspDays: num(t.ssp_days),
+      ssp, sickDates, sspDays: num(t.ssp_days), homeSick: num(t.sick_home_hours),
       gross: round2(num(t.gross) + holiday + ssp), employerNi: round2(num(t.emp_ni)), pension: round2(num(t.pension)), net: round2(num(t.net)), invoice: t.invoice_number || '', late: t.week_start < weekStart,
       confirmedBy: t.approved_by || '', auto: !!t.auto_confirmed_at || (c.client && c.client.status === 'auto'), workerQueried: !!(c.worker && c.worker.status === 'queried') });
   });
@@ -197,6 +197,7 @@ export function payrollEmailWeek(run, { signer, accountantName } = {}) {
     w.weeks.forEach(x => {
       const parts = [`${x.std} standard hours`]; if (x.ot) parts.push(`${x.ot} overtime hours`);
       lines.push(`- Week commencing ${ukDate(x.weekStart)}${x.late ? ' (earlier week, not paid before)' : ''}: ${parts.join(' and ')}, basic ${gbp(x.basic)}${x.overtime ? ', overtime ' + gbp(x.overtime) : ''}${x.mode === 'accrued' ? (x.holidayHours ? `, holiday taken ${x.holidayHours} hours paid ${gbp(x.holiday)}` : '') : ', holiday pay (rolled up) ' + gbp(x.holiday)}${x.ssp ? `, Statutory Sick Pay ${gbp(x.ssp)} for ${x.sspDays} day${x.sspDays === 1 ? '' : 's'}` : ''}, gross pay ${gbp(x.gross)}`);
+      if (x.homeSick) lines.push(`  Went home sick: ${x.homeSick} hours not worked. Not paid and no SSP, because they worked part of the day.`);
       if (x.sickDates && x.sickDates.length) lines.push(`  Off sick: ${x.sickDates.map(sickDay).join(', ')}${x.ssp ? '' : ' (no SSP due, 28 week limit reached)'}`);
     });
     if (w.payout) lines.push(`- Holiday payout on leaving (${w.payout.hours} untaken accrued hours): ${gbp(w.payout.pay)}`);
@@ -215,10 +216,10 @@ export function payrollEmailWeek(run, { signer, accountantName } = {}) {
 }
 
 // ---- the hours confirmation email (to the site manager and to the worker) ----
-export function confirmEmail({ payFrequency, who, name, worker, company, role, weekStart, std, ot, hol, sick, link, deadlineHour, sender }) {
+export function confirmEmail({ payFrequency, who, name, worker, company, role, weekStart, std, ot, hol, sick, home, link, deadlineHour, sender }) {
   const sickDays = String(sick || '').split(',').filter(Boolean); // build 92
   const first = String(name || '').trim().split(/\s+/)[0] || '';
-  const hrs = [`Hours worked: ${num(std)}${num(ot) ? '' : ' (not including breaks, which are unpaid)'}`, num(ot) ? `Overtime hours: ${num(ot)}` : '', num(ot) ? `Total: ${round2(num(std) + num(ot))} hours worked, not including breaks, which are unpaid` : '', num(hol) ? `Holiday taken: ${num(hol)} hours` : '', sickDays.length ? `Off sick: ${sickDays.map(sickDay).join(', ')}` : ''].filter(Boolean).join('\n');
+  const hrs = [`Hours worked: ${num(std)}${num(ot) ? '' : ' (not including breaks, which are unpaid)'}`, num(ot) ? `Overtime hours: ${num(ot)}` : '', num(ot) ? `Total: ${round2(num(std) + num(ot))} hours worked, not including breaks, which are unpaid` : '', num(hol) ? `Holiday taken: ${num(hol)} hours` : '', sickDays.length ? `Off sick: ${sickDays.map(sickDay).join(', ')}` : '', num(home) ? `Went home sick: ${num(home)} hours not worked` : ''].filter(Boolean).join('\n');
   const tue = ukDate(confirmDeadlineDate(weekStart));
   const h = String(deadlineHour == null ? WEEK_DEFAULTS.auto_confirm_hour : deadlineHour).padStart(2, '0') + ':00';
   const text = who === 'client'

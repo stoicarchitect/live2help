@@ -128,8 +128,8 @@ eq(noSick.ssp_pay, 0, 'and has no SSP');
 
 // ---- pay file and payroll ----
 const csv = b.payFileCsv([{ candidate_name: 'Thomas Test', company: 'MSF', week_start: '2026-12-21', std_hours: 22.5, ot_hours: 0, pay_rate: 16, basic: 360, overtime: 0, gross: 360, hol_mode: 'accrued', hol_hours: 0, holiday_paid: 0, pension: 0, sick_dates: '2026-12-21,2026-12-22', ssp_days: 2, ssp_pay: 49.3 }]);
-ok(csv.split('\r\n')[0].endsWith('Sick days,SSP days paid,Statutory Sick Pay'), 'pay file has the SSP columns');
-ok(csv.split('\r\n')[1].endsWith('2026-12-21 2026-12-22,2,49.3'), 'and the figures');
+ok(csv.split('\r\n')[0].includes('Sick days,SSP days paid,Statutory Sick Pay,Went home sick hours (not paid)'), 'pay file has the SSP columns');
+ok(csv.split('\r\n')[1].includes('2026-12-21 2026-12-22,2,49.3,0'), 'and the figures');
 const ts = { ...wk('2026-12-21'), status: 'approved', std_hours: '22.5', ot_hours: '0', basic: '360', overtime: '0', gross: '360', holiday: '43.45', hol_mode: 'accrued', hol_hours: '0', holiday_paid: '0', emp_ni: '0', pension: '0', net: '455.40', sick_dates: '2026-12-21,2026-12-22', ssp_days: '2', ssp_pay: '49.3' };
 const run = bp.weekRun({ weekStart: '2026-12-21', payDate: '2027-01-01', placements: [{ ...p, company: 'MSF' }], timesheets: [ts], confs: [], invoices: [], starters: [], runs: [], fee: 20, today: '2026-12-29' });
 eq(run.workers[0].ssp, 49.3, 'the run carries the SSP');
@@ -153,6 +153,14 @@ eq(al[0].kind, 'fitnote', 'over 7 days needs a fit note');
 eq(al[0].level, 'high', 'and it is high');
 al = s.sspAlerts({ placements: [p], timesheets: [w1, { ...wk('2026-12-28'), sick_dates: '2026-12-28,2026-12-29,2026-12-30,2026-12-31', sick_evidence: 'fit_note' }] });
 eq(al.length, 0, 'fit note recorded: nothing to do');
+
+// ---- build 92.1: went home sick part way through a day (recorded only) ----
+const ce2 = bp.confirmEmail({ who: 'worker', name: 'Thomas', worker: 'Thomas Test', company: 'MSF', weekStart: '2026-12-21', std: 31.5, ot: 0, hol: 0, home: 6, link: 'x', sender: 'Daniel Brown' });
+ok(ce2.text.includes('Went home sick: 6 hours not worked'), 'hours email shows went home sick');
+const run2 = bp.weekRun({ weekStart: '2026-12-21', payDate: '2027-01-01', placements: [{ ...p, company: 'MSF' }], timesheets: [{ ...ts, sick_dates: '', ssp_pay: '0', ssp_days: '0', sick_home_hours: '6' }], confs: [], invoices: [], starters: [], runs: [], fee: 20, today: '2026-12-29' });
+ok(bp.payrollEmailWeek(run2, {}).text.includes('Went home sick: 6 hours not worked. Not paid and no SSP'), 'accountant email shows went home sick');
+eq(run2.workers[0].ssp, 0, 'no SSP for part days');
+ok(b.payFileCsv([{ sick_home_hours: '6' }]).split('\r\n')[1].endsWith(',6'), 'pay file has went home sick hours');
 
 function round(x) { return Math.round(x * 100) / 100; }
 console.log(`test-ssp: ${n} checks passed`);

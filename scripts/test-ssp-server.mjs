@@ -150,6 +150,16 @@ try {
   al = J(await call('GET', '/api/bridge/alerts')).data.filter(a => /^(selfcert|fitnote)$/.test(a.kind));
   ok(al.length === 0, 'fit note clears the alert ' + JSON.stringify(al));
 
+  // build 92.1: went home sick part way through a day
+  r = await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2027-01-11', std_hours: 31.5, sick_home_hours: 6, ask: false });
+  ok(r.status === 200 && J(r).data.sick_home_hours === '6' && J(r).data.ssp_pay === '0', 'went home sick recorded, no SSP ' + r.text.slice(0, 200));
+  const hs = J(r).data;
+  ok((await call('POST', '/api/bridge/timesheets', 'dan', { placement_id: pl.id, week_start: '2027-01-18', std_hours: 30, sick_home_hours: 99, ask: false })).status === 400, 'silly hours refused');
+  r = await call('PUT', '/api/bridge/timesheets/' + hs.id, 'dan', { note: 'x' });
+  ok(J(r).data.sick_home_hours === '6', 'kept on edit');
+  r = await call('PUT', '/api/bridge/timesheets/' + hs.id, 'dan', { sick_home_hours: 0 });
+  ok(J(r).data.sick_home_hours === '', 'cleared with 0');
+
   // payroll: SSP in gross, in the pay file and in the accountant email
   ok((await call('POST', '/api/settings', 'dan', { id: 'fin:l2h-payroll-email', value: 'acc@accountant.test' })).status === 200, 'accountant email saved');
   let pr = J(await call('GET', '/api/bridge/payroll?week=2026-12-21')).run;

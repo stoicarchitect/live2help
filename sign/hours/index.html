@@ -86,6 +86,7 @@ textarea.in{min-height:96px;resize:vertical}
     // build 92: sick days on the week
     var sk = String(D.sick_dates || '').split(',').filter(Boolean);
     if(sk.length) rows += '<tr><td>Off sick</td><td>' + sk.map(function(d){ return new Date(d + 'T00:00:00Z').toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC' }).replace(',', ''); }).join(', ') + '</td></tr>';
+    if(n(D.sick_home_hours)) rows += '<tr><td>Went home sick</td><td>' + n(D.sick_home_hours) + ' hours not worked</td></tr>';
     return '<table class="hrs">' + rows + '</table><p class="hint" style="margin:6px 0 0">Hours worked do not include breaks, which are unpaid.</p>';
   }
   function done(status, note){
