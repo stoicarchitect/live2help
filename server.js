@@ -20788,6 +20788,8 @@ app.post('/api/talent-suite/review-request', async (req, res) => {
    -> Stripe Checkout -> POST /api/stripe/webhook. Fulfilment happens from the webhook only.
    Render environment variables:
      STRIPE_SECRET_KEY, STRIPE_WEBHOOK_SECRET, STRIPE_PRICE_RECRUITER_CALL, STRIPE_PRICE_ACCELERATOR,
+     STRIPE_PRICE_CV_REWRITE, STRIPE_PRICE_BREAKTHROUGH (build 93),
+     STRIPE_PRICE_CREDITS_10, STRIPE_PRICE_CREDITS_25, STRIPE_PRICE_CREDITS_30 (build 93 credit packs),
      APP_BASE_URL (default https://careers.live2helprecruitment.co.uk)
      TS_CALL_HOURS (optional: bookable hours in UK time, default "10:00-12:00,13:00-16:00", Monday to Friday)
      TS_CALL_MEETING_URL (optional: Ella's video link, sent in the call confirmation)
@@ -20800,7 +20802,11 @@ app.post('/api/talent-suite/review-request', async (req, res) => {
 
 const TS_TIERS = {
   recruiter_call: { name: 'Recruiter Review Call', priceEnv: 'STRIPE_PRICE_RECRUITER_CALL', days: 5, callMinutes: 30 },
-  career_accelerator: { name: 'Career Accelerator', priceEnv: 'STRIPE_PRICE_ACCELERATOR', days: 3, callMinutes: 45, accelerator: true },
+  // Build 93 (Dec 2026): pricing psychology. CV Rewrite Only is the decoy that makes the Accelerator the obvious pick,
+  // Career Breakthrough is the anchor shown first. Neither has its own booking flow beyond what is listed here.
+  cv_rewrite: { name: 'CV Rewrite Only', priceEnv: 'STRIPE_PRICE_CV_REWRITE', days: 3, noCall: true, rewrite: true },
+  career_accelerator: { name: 'Career Accelerator', priceEnv: 'STRIPE_PRICE_ACCELERATOR', days: 3, callMinutes: 45, accelerator: true, rewrite: true },
+  career_breakthrough: { name: 'Career Breakthrough', priceEnv: 'STRIPE_PRICE_BREAKTHROUGH', days: 3, callMinutes: 60, accelerator: true, rewrite: true, breakthrough: true },
   // retired in build 50: kept so orders already in the sheet still show a name
   cv_review: { name: 'Expert CV Review', priceEnv: 'STRIPE_PRICE_CV_REVIEW', legacy: true },
   cv_review_coaching: { name: 'CV Review + Interview Coaching', priceEnv: 'STRIPE_PRICE_CV_COACHING', legacy: true },
@@ -21055,7 +21061,7 @@ app.post('/api/talent-suite/orders', async (req, res) => {
       candidate_name: name, candidate_email: email, candidate_phone: tpClean(f.candidate_phone, 30),
       target_role: targetRole, cv_file_link: '',
       candidate_notes: ((linkedin ? `LinkedIn: ${linkedin}` : '') + (linkedin && f.candidate_notes ? ' | ' : '') + tpClean(f.candidate_notes, 800)).slice(0, 1000),
-      coaching_availability: tpClean(f.coaching_availability, 300), // both tiers include a call
+      coaching_availability: TS_TIERS[tier].noCall ? '' : tpClean(f.coaching_availability, 300), // every tier except CV Rewrite Only includes a call
       status: 'pending_payment', stripe_session_id: '', stripe_payment_intent: '', paid_at: '', due_date: '', assigned_to: '', delivered_at: '',
       call_slot: '', call_booked_at: '',
     };
@@ -21124,6 +21130,12 @@ async function tsOrderForSession(orderId, s) {
 
 /* ---------- Section 6a: credit top-up (10 credits, STRIPE_PRICE_CREDITS_10) ---------- */
 const TS_TOPUP_CREDITS = 10;
+// Build 93: three packs. 25 is the decoy priced just under 30, so 30 credits reads as the clear deal.
+const TS_CREDIT_PACKS = {
+  10: { credits: 10, priceEnv: 'STRIPE_PRICE_CREDITS_10' },
+  25: { credits: 25, priceEnv: 'STRIPE_PRICE_CREDITS_25' },
+  30: { credits: 30, priceEnv: 'STRIPE_PRICE_CREDITS_30' },
+};
 const tsCreditPurchasesSheet = makeSimpleTable({
   tab: 'Credit Purchases',
   header: ['session_id', 'date', 'user_id', 'email', 'credits', 'amount_gbp', 'stripe_payment_intent', 'status', 'credits_removed', 'refunded_at'],
@@ -21139,8 +21151,9 @@ app.post('/api/talent-suite/credits/checkout', async (req, res) => {
   try {
     const u = await tsAuth(req, res);
     if (!u) return;
-    const price = process.env.STRIPE_PRICE_CREDITS_10;
-    if (!process.env.STRIPE_SECRET_KEY || !price) return res.status(503).json({ error: 'Credit top-ups are not switched on yet. Please try again soon.' });
+    const pack = TS_CREDIT_PACKS[parseInt((req.body && req.body.pack) || TS_TOPUP_CREDITS, 10)] || TS_CREDIT_PACKS[TS_TOPUP_CREDITS];
+    const price = process.env[pack.priceEnv];
+    if (!process.env.STRIPE_SECRET_KEY || !price) return res.status(503).json({ error: pack.credits === TS_TOPUP_CREDITS ? 'Credit top-ups are not switched on yet. Please try again soon.' : 'That pack is not available yet. Please choose 10 credits for now.' });
     if (!tpAllow('tstop:' + u.email, 10, 3600000)) return res.status(429).json({ error: 'Please try again shortly.' });
     const base = tsBaseUrl();
     const p = new URLSearchParams({
@@ -21151,10 +21164,10 @@ app.post('/api/talent-suite/credits/checkout', async (req, res) => {
       client_reference_id: u.id,
       'metadata[type]': 'credit_topup',
       'metadata[user_email]': u.email,
-      'metadata[credits]': String(TS_TOPUP_CREDITS),
+      'metadata[credits]': String(pack.credits),
       'payment_intent_data[metadata][type]': 'credit_topup',
       'payment_intent_data[metadata][user_email]': u.email,
-      'payment_intent_data[metadata][credits]': String(TS_TOPUP_CREDITS),
+      'payment_intent_data[metadata][credits]': String(pack.credits),
       success_url: `${base}/talent-suite/career/?topup=success`,
       cancel_url: `${base}/talent-suite/career/?topup=cancelled`,
     });
@@ -21239,8 +21252,14 @@ function tsCallTokenOk(orderId, t) {
   return !!want && got.length === want.length && crypto.timingSafeEqual(Buffer.from(got), Buffer.from(want));
 }
 function tsCallUrl(o) {
+  if (o && TS_TIERS[o.tier] && TS_TIERS[o.tier].noCall) return ''; // CV Rewrite Only has no call
   const t = tsCallToken(o && o.order_id);
   return t ? `${tsBaseUrl()}/talent-suite/book/?o=${encodeURIComponent(o.order_id)}&t=${t}` : '';
+}
+function tsCallWhat(tier) {
+  if (tier.breakthrough) return '60 minute Career Breakthrough strategy session (recruiter review, interview coaching and a 30 day job search plan)';
+  if (tier.accelerator) return '45 minute Career Accelerator session (recruiter review plus interview coaching)';
+  return '30 minute Recruiter Review Call';
 }
 function tsCallMinutesFor(o) { return (TS_TIERS[o && o.tier] && TS_TIERS[o.tier].callMinutes) || 30; }
 function tsCallRanges() {
@@ -21374,6 +21393,7 @@ app.get('/api/talent-suite/booking', async (req, res) => {
     const orders = await tsOrders.list();
     const order = orders.find(o => o.order_id === orderId);
     if (!order || !TS_BOOKABLE.includes(order.status)) return res.status(404).json({ error: 'We could not find a paid order for this link. Please reply to your confirmation email and we will help.' });
+    if (TS_TIERS[order.tier] && TS_TIERS[order.tier].noCall) return res.status(404).json({ error: 'Your service does not include a call. Please reply to your confirmation email if you need anything.' });
     res.json({
       order: { order_id: order.order_id, first_name: String(order.candidate_name).split(' ')[0], service: TS_TIERS[order.tier] ? TS_TIERS[order.tier].name : order.tier,
         minutes: tsCallMinutesFor(order), call_slot: order.call_slot || '', call_when: order.call_slot ? tsCallWhen(order.call_slot) : '' },
@@ -21394,13 +21414,13 @@ app.post('/api/talent-suite/booking', async (req, res) => {
     const result = await tsBookingLock(async () => {
       const orders = await tsOrders.list();
       const order = orders.find(o => o.order_id === orderId);
-      if (!order || !TS_BOOKABLE.includes(order.status)) return { status: 404, error: 'We could not find a paid order for this link.' };
+      if (!order || !TS_BOOKABLE.includes(order.status) || (TS_TIERS[order.tier] && TS_TIERS[order.tier].noCall)) return { status: 404, error: 'We could not find a paid order for this link.' };
       if (order.call_slot && Date.parse(order.call_slot) - Date.now() < 24 * 3600000) return { status: 409, error: 'Your call is less than 24 hours away. Please reply to your confirmation email to change it.' };
       const valid = await tsCallSlots(order, orders);
       if (!valid.includes(slot)) return { status: 409, error: 'Sorry, that time has just been taken. Please choose another.' };
       await tsOrders.update(orderId, o => {
         o.call_slot = slot; o.call_booked_at = new Date().toISOString();
-        if (!TS_TIERS[o.tier].accelerator) o.due_date = tsLondonDate(slot); // for the call service, the call is the delivery
+        if (!TS_TIERS[o.tier].rewrite) o.due_date = tsLondonDate(slot); // for the call service, the call is the delivery
         return o;
       });
       return { order: await tsOrders.get(orderId), rescheduled: !!order.call_slot };
@@ -21418,10 +21438,10 @@ app.post('/api/talent-suite/booking', async (req, res) => {
 async function tsAfterBooking(o, mins, when, tier, rescheduled) {
   const meeting = process.env.TS_CALL_MEETING_URL || '';
   const first = flEsc(String(o.candidate_name).split(' ')[0]);
-  const what = tier.accelerator ? '45 minute Career Accelerator session (recruiter review plus interview coaching)' : '30 minute Recruiter Review Call';
+  const what = tsCallWhat(tier);
   const ics = tsIcs(o, o.call_slot, mins, `Live 2 Help: ${tier.name}`, `Order ${o.order_id}. Your session with Ella from Live 2 Help.${meeting ? ' Join: ' + meeting : ''}`, meeting);
   const bring = tier.accelerator
-    ? 'Please have your target roles, the job adverts you are aiming for and any interviews you have coming up to hand.'
+    ? 'Please have your target roles, the job adverts you are aiming for and any interviews you have coming up to hand.' + (tier.breakthrough ? ' We will also agree your 30 day plan and the two follow-up check-ins on this call.' : '')
     : 'Please have your results from the free Career Toolkit open (CV health check, match scores, anything you want to ask about), plus any questions you want a recruiter to answer.';
   const html = `<div style="background:#0B0B18;padding:32px 24px;font-family:'Gill Sans MT','Gill Sans',Calibri,sans-serif;color:#fff;"><div style="max-width:560px;margin:0 auto;">
     <p style="color:#C9A84C;letter-spacing:2px;font-size:12px;margin:0 0 6px;">LIVE 2 HELP TALENT SUITE</p>
@@ -21447,7 +21467,7 @@ async function tsAfterBooking(o, mins, when, tier, rescheduled) {
   try {
     const task = { id: `task-ts-call-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`, user: 'ella',
       title: `${rescheduled ? 'MOVED: ' : ''}Talent Suite call: ${o.candidate_name}, ${when}`, priority: 'High', dueDate: tsLondonDate(o.call_slot),
-      context: `${what}. ${o.candidate_name} (${o.candidate_email}${o.candidate_phone ? ', ' + o.candidate_phone : ''}) targeting ${o.target_role}. CV: ${o.cv_file_link}${o.candidate_notes ? '. Notes: ' + o.candidate_notes : ''}. Order ${o.order_id}.${tier.accelerator ? ' Also due: CV rewrite and LinkedIn profile rewrite by ' + o.due_date + '.' : ''}`,
+      context: `${what}. ${o.candidate_name} (${o.candidate_email}${o.candidate_phone ? ', ' + o.candidate_phone : ''}) targeting ${o.target_role}. CV: ${o.cv_file_link}${o.candidate_notes ? '. Notes: ' + o.candidate_notes : ''}. Order ${o.order_id}.${tier.accelerator ? ' Also due: CV rewrite and LinkedIn profile rewrite by ' + o.due_date + '.' : ''}${tier.breakthrough ? ' Breakthrough: agree the 30 day plan, book two 30 minute check-ins in weeks 2 and 4, and confirm which employers can see their anonymised profile.' : ''}`,
       status: 'Open', recurring: 'none', archived: false };
     await getSheetsClient().spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: TASKS_RANGE, valueInputOption: 'RAW', requestBody: { values: [taskToRow(task)] } });
   } catch (e) { console.error('Talent Suite call task failed:', e.message); }
@@ -21457,13 +21477,18 @@ async function tsAfterBooking(o, mins, when, tier, rescheduled) {
 
 function tsConfirmationEmail(o) {
   const tier = TS_TIERS[o.tier] || { name: o.tier };
-  const accel = !!tier.accelerator;
+  const accel = !!tier.accelerator, rewriteOnly = !!tier.noCall, bt = !!tier.breakthrough;
   const link = tsCallUrl(o);
+  const first = flEsc(String(o.candidate_name).split(' ')[0]), aim = flEsc(o.target_role || 'your target roles');
   const ukDate = new Date(o.due_date + 'T12:00:00Z').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' });
-  const intro = accel
-    ? `Hi ${flEsc(String(o.candidate_name).split(' ')[0])}, we have your payment and your CV. Ella from Live 2 Help will rewrite your CV and improve your LinkedIn profile for ${flEsc(o.target_role || 'your target roles')}, then take you through interview coaching in a 45 minute session.`
+  const intro = bt
+    ? `Hi ${first}, welcome to Career Breakthrough. We have your payment and your CV. Ella from Live 2 Help will rewrite your CV and LinkedIn profile for ${aim}, then run a 60 minute strategy and interview coaching session. After that you get two 30 minute check-ins, 30 days of email support, priority in our talent pool and, with your permission, your anonymised profile put in front of up to 3 matched employers.`
+    : rewriteOnly
+    ? `Hi ${first}, we have your payment and your CV. Ella from Live 2 Help will rewrite your CV for ${aim} and email it back to you. This service does not include a call or LinkedIn work. You can upgrade to the Career Accelerator for the difference in price at any time before your CV is delivered, just reply to this email.`
+    : accel
+    ? `Hi ${first}, we have your payment and your CV. Ella from Live 2 Help will rewrite your CV and improve your LinkedIn profile for ${aim}, then take you through interview coaching in a 45 minute session.`
     : `Hi ${flEsc(String(o.candidate_name).split(' ')[0])}, we have your payment and your CV. Next step: book your 30 minute call with Ella, a working recruiter, who will go through what you found in the free Career Toolkit and answer your questions about ${flEsc(o.target_role || 'your target roles')}.`;
-  const dueLabel = accel ? 'Your CV and LinkedIn rewrite by' : 'Please have your call by';
+  const dueLabel = rewriteOnly ? 'Your rewritten CV by' : accel ? 'Your CV and LinkedIn rewrite by' : 'Please have your call by';
   return `<div style="background:#0B0B18;padding:32px 24px;font-family:'Gill Sans MT','Gill Sans',Calibri,sans-serif;color:#fff;">
   <div style="max-width:560px;margin:0 auto;">
     <p style="color:#C9A84C;letter-spacing:2px;font-size:12px;margin:0 0 6px;">LIVE 2 HELP TALENT SUITE</p>
@@ -21474,9 +21499,9 @@ function tsConfirmationEmail(o) {
       <tr><td style="padding:6px 0;border-top:1px solid #2C2C4C;">Amount paid</td><td style="padding:6px 0;border-top:1px solid #2C2C4C;color:#fff;text-align:right;">£${flEsc(Number(o.amount_gbp).toFixed(2))}</td></tr>
       <tr><td style="padding:6px 0;border-top:1px solid #2C2C4C;">${dueLabel}</td><td style="padding:6px 0;border-top:1px solid #2C2C4C;color:#C9A84C;text-align:right;"><b>${flEsc(ukDate)}</b></td></tr>
     </table>
-    ${link ? `<p style="margin:0 0 16px;"><a href="${flEsc(link)}" style="display:inline-block;background:#C9A84C;color:#0B0B18;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:2px;">Book your ${accel ? '45' : '30'} minute call</a></p>
+    ${link ? `<p style="margin:0 0 16px;"><a href="${flEsc(link)}" style="display:inline-block;background:#C9A84C;color:#0B0B18;text-decoration:none;font-weight:bold;padding:12px 22px;border-radius:2px;">Book your ${tier.callMinutes || 30} minute call</a></p>
     <p style="color:#C9CCD6;margin:0 0 16px;">Pick any time that suits you, Monday to Friday. If you would rather we arrange it, just reply${o.coaching_availability ? ' (we have your availability: ' + flEsc(o.coaching_availability) + ')' : ''}.</p>`
-      : `<p style="color:#C9CCD6;margin:0 0 16px;">We will email you within one working day to arrange your call${o.coaching_availability ? ', using the availability you gave us' : ''}.</p>`}
+      : rewriteOnly ? '' : `<p style="color:#C9CCD6;margin:0 0 16px;">We will email you within one working day to arrange your call${o.coaching_availability ? ', using the availability you gave us' : ''}.</p>`}
     <p style="color:#C9CCD6;margin:0 0 14px;">We may email you a few quick questions so nothing is guessed. Your receipt comes separately from Stripe.</p>
     <p style="color:#B4B8C4;font-size:12px;margin:0;">Live 2 Help Recruitment Ltd, Company No. 11731080. Questions? Just reply to this email.</p>
   </div></div>`;
@@ -21487,14 +21512,14 @@ async function tsFulfil(order) {
   try {
     const task = { id: `task-ts-${Date.now()}-${crypto.randomBytes(2).toString('hex')}`, user: 'ella',
       title: `Talent Suite: ${tierName} for ${order.candidate_name} (due ${order.due_date})`, priority: 'High', dueDate: order.due_date,
-      context: `Paid £${Number(order.amount_gbp).toFixed(2)}. ${order.candidate_name} (${order.candidate_email}${order.candidate_phone ? ', ' + order.candidate_phone : ''}) targeting ${order.target_role}. CV: ${order.cv_file_link}${order.coaching_availability ? '. Availability for the call: ' + order.coaching_availability : ''}${order.candidate_notes ? '. Notes: ' + order.candidate_notes : ''}. Order ${order.order_id}. ${(TS_TIERS[order.tier] || {}).accelerator ? 'Deliver: CV rewrite, LinkedIn profile rewrite, then the 45 minute review and interview coaching session (they book it from their email; it appears here as a separate task).' : 'Deliver: the 30 minute Recruiter Review Call (they book it from their email; it appears here as a separate task) and a short written summary of next steps.'} Mark it In review and Delivered in Talent Suite.`,
+      context: `Paid £${Number(order.amount_gbp).toFixed(2)}. ${order.candidate_name} (${order.candidate_email}${order.candidate_phone ? ', ' + order.candidate_phone : ''}) targeting ${order.target_role}. CV: ${order.cv_file_link}${order.coaching_availability ? '. Availability for the call: ' + order.coaching_availability : ''}${order.candidate_notes ? '. Notes: ' + order.candidate_notes : ''}. Order ${order.order_id}. ${(TS_TIERS[order.tier] || {}).breakthrough ? 'Deliver: CV rewrite, LinkedIn profile rewrite, the 60 minute strategy and coaching session (they book it from their email), two 30 minute check-ins in weeks 2 and 4, 30 days of email support, priority talent pool flag, and up to 3 anonymised spec sends to matched employers once they agree.' : (TS_TIERS[order.tier] || {}).noCall ? 'Deliver: CV rewrite only, emailed back. No call, no LinkedIn. If they ask to upgrade, take the difference to the Career Accelerator.' : (TS_TIERS[order.tier] || {}).accelerator ? 'Deliver: CV rewrite, LinkedIn profile rewrite, then the 45 minute review and interview coaching session (they book it from their email; it appears here as a separate task).' : 'Deliver: the 30 minute Recruiter Review Call (they book it from their email; it appears here as a separate task) and a short written summary of next steps.'} Mark it In review and Delivered in Talent Suite.`,
       status: 'Open', recurring: 'none', archived: false };
     await getSheetsClient().spreadsheets.values.append({ spreadsheetId: SHEET_ID, range: TASKS_RANGE, valueInputOption: 'RAW', requestBody: { values: [taskToRow(task)] } });
   } catch (e) { console.error('Talent Suite task failed:', e.message); }
   try {
     await emailTransporter.sendMail({ from: MAIL_SENDER, to: order.candidate_email, replyTo: 'office@live2helprecruitment.co.uk',
-      subject: `Your ${tierName} is confirmed: book your call (${order.order_id})`, html: tsConfirmationEmail(order),
-      text: `Thank you, your ${tierName} is confirmed. Order ${order.order_id}, paid £${Number(order.amount_gbp).toFixed(2)}. ${tsCallUrl(order) ? 'Book your call here: ' + tsCallUrl(order) : 'We will email you to arrange your call.'}` });
+      subject: `Your ${tierName} is confirmed${tsCallUrl(order) ? ': book your call' : ''} (${order.order_id})`, html: tsConfirmationEmail(order),
+      text: `Thank you, your ${tierName} is confirmed. Order ${order.order_id}, paid £${Number(order.amount_gbp).toFixed(2)}. ${tsCallUrl(order) ? 'Book your call here: ' + tsCallUrl(order) : TS_TIERS[order.tier].noCall ? 'Your rewritten CV will be emailed to you by ' + order.due_date + '.' : 'We will email you to arrange your call.'}` });
   } catch (e) { console.error('Talent Suite confirmation email failed:', e.message); }
   try {
     await tsUsersTable.updateWhere(o => o.email === order.candidate_email, o => { o.review_requested = 'Yes'; o.status = 'review requested'; return o; });

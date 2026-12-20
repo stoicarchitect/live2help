@@ -18206,10 +18206,10 @@ async function cfAct(id, action){
 /* ---------- Talent Suite (Career Toolkit users) ---------- */
 const TSU = {list: [], orders: [], loaded: false, selO: new Set(), selU: new Set(), shownO: [], shownU: []};
 const TSO_STATUS = {pending_payment:'Awaiting payment', paid:'Paid, not started', in_review:'In review', delivered:'Delivered', abandoned:'Abandoned checkout', refunded:'Refunded'};
-const TSO_TIER = {recruiter_call:'Recruiter Review Call', career_accelerator:'Career Accelerator', cv_review:'Expert CV Review (retired)', cv_review_coaching:'CV Review + Interview Coaching (retired)'};
+const TSO_TIER = {recruiter_call:'Recruiter Review Call', cv_rewrite:'CV Rewrite Only', career_accelerator:'Career Accelerator', career_breakthrough:'Career Breakthrough', cv_review:'Expert CV Review (retired)', cv_review_coaching:'CV Review + Interview Coaching (retired)'};
 function tsoCallLine(o){
-  if(!['recruiter_call','career_accelerator'].includes(o.tier) || !['paid','in_review','delivered'].includes(o.status)) return '';
-  const mins = o.tier === 'career_accelerator' ? 45 : 30;
+  if(!['recruiter_call','career_accelerator','career_breakthrough'].includes(o.tier) || !['paid','in_review','delivered'].includes(o.status)) return '';
+  const mins = o.tier === 'career_breakthrough' ? 60 : o.tier === 'career_accelerator' ? 45 : 30;
   if(o.call_slot){
     const when = new Date(o.call_slot).toLocaleString('en-GB', {timeZone:'Europe/London', weekday:'short', day:'numeric', month:'short', hour:'2-digit', minute:'2-digit'});
     return '<div class="pool-muted" style="color:var(--gold);font-weight:bold;">Call: ' + esc(when) + ' (' + mins + ' min)</div>';

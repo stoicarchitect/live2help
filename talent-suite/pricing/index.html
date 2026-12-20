@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>Talk to a Recruiter - Live 2 Help Talent Suite</title>
-<meta name="description" content="Get a working recruiter on your side. Recruiter Review Call £24.99, or the Career Accelerator £49.99 with a hand-rewritten CV, an improved LinkedIn profile and interview coaching.">
+<meta name="description" content="Get a working recruiter on your side. From a £24.99 Recruiter Review Call to the full Career Breakthrough. Most people choose the Career Accelerator at £49.99: a hand-rewritten CV, an improved LinkedIn profile and interview coaching.">
 <meta property="og:type" content="website">
 <meta property="og:site_name" content="Live 2 Help Recruitment">
 <meta property="og:title" content="Talk to a Recruiter - Live 2 Help Talent Suite">
@@ -46,6 +46,19 @@
   .tier p { font-size: 14.5px; color: var(--grey); margin: 0 0 12px; }
   .tier ul { margin: 0; padding-left: 20px; font-size: 14px; color: var(--grey); }
   .tier ul li { margin-bottom: 5px; } .tier ul li::marker { color: var(--gold); }
+  /* build 93: anchor, hero and decoy styling */
+  .tier .tag.dark { background: var(--navy); color: var(--gold); }
+  .tier.hero { border-color: var(--gold); background: linear-gradient(180deg, #FFFDF6 0%, #fff 60%); }
+  .tier.hero .price { font-size: 44px; }
+  .tier.premium { background: var(--navy); border-color: var(--navy-2); color: #fff; }
+  .tier.premium h2, .tier.premium .price { color: #fff; } .tier.premium p, .tier.premium ul, .tier.premium .price small { color: #C9CCD6; }
+  .tier.premium.sel { border-color: var(--gold); }
+  .tier.quiet { box-shadow: none; }
+  .tier.quiet .price { font-size: 30px; }
+  .value { margin: 0 0 12px; font-size: 13.5px; color: var(--grey); background: var(--lightbg); border-radius: 8px; padding: 8px 10px; }
+  .value s { color: var(--muted); } .value b { color: var(--ok); }
+  .premium .value { background: rgba(255,255,255,.06); color: #C9CCD6; } .premium .value b { color: var(--gold-l); }
+  .why { text-align: center; color: var(--grey); font-size: 14px; margin: -8px 0 24px; }
 
   .card { background: #fff; border: 1px solid var(--border); border-radius: 14px; padding: 28px 26px; }
   .card h2 { font-size: 21px; margin: 0 0 4px; color: var(--navy); }
@@ -100,21 +113,38 @@
   <div class="banner hidden" id="cancelled">Payment cancelled. Nothing has been charged. Your details are still here if you want to try again.</div>
 
   <div class="tiers" role="radiogroup" aria-label="Choose a service">
-    <div class="tier" data-tier="recruiter_call" role="radio" tabindex="0" aria-checked="false">
+    <div class="tier premium" data-tier="career_breakthrough" role="radio" tabindex="0" aria-checked="false">
+      <span class="tag dark">Fullest support</span><span class="radio"></span>
+      <h2>Career Breakthrough</h2>
+      <div class="price">£149.99 <small>one-off</small></div>
+      <div class="value">30 days of recruiter support, about <b>£5 a day</b></div>
+      <p>For when you want a recruiter alongside you for the whole search, not just one session.</p>
+      <ul><li>Everything in the Career Accelerator</li><li>A 60 minute strategy and interview coaching session</li><li>Two 30 minute follow-up check-ins over the next 30 days</li><li>30 days of email support for applications, interviews and offers</li><li>Priority place in the Live 2 Help talent pool</li><li>With your permission, your anonymised profile put in front of up to 3 matched employers</li></ul>
+    </div>
+    <div class="tier hero" data-tier="career_accelerator" role="radio" tabindex="0" aria-checked="false">
+      <span class="tag">Most popular &middot; Best value</span><span class="radio"></span>
+      <h2>Career Accelerator</h2>
+      <div class="price">£49.99 <small>one-off</small></div>
+      <div class="value">Separately: <s>£69.98</s> &nbsp;You save <b>£19.99</b>, and LinkedIn and coaching are included</div>
+      <p>The full service. Your CV and LinkedIn profile improved by hand, then a 45 minute session to review your results and get you ready for interviews.</p>
+      <ul><li>Your CV rewritten by hand: polished, screening-safe and aimed at your target roles</li><li>Your LinkedIn profile improved: headline, About section and experience</li><li>A 45 minute session with a working recruiter, booked online</li><li>Interview coaching on the questions you are most likely to face</li><li>Honest advice on salary and offers</li></ul>
+    </div>
+    <div class="tier quiet" data-tier="cv_rewrite" role="radio" tabindex="0" aria-checked="false">
+      <span class="radio"></span>
+      <h2>CV Rewrite Only</h2>
+      <div class="price">£44.99 <small>one-off</small></div>
+      <p>Your CV rewritten by hand and emailed back. No call, no LinkedIn work and no interview coaching.</p>
+      <ul><li>Your CV rewritten by hand for your target roles</li><li>Back with you within 3 UK working days</li></ul>
+    </div>
+    <div class="tier quiet" data-tier="recruiter_call" role="radio" tabindex="0" aria-checked="false">
       <span class="radio"></span>
       <h2>Recruiter Review Call</h2>
       <div class="price">£24.99 <small>one-off</small></div>
       <p>A 30 minute one to one with a working recruiter. Bring your results from the free Career Toolkit and get the human view on what they mean.</p>
-      <ul><li>30 minute video call, booked online at a time that suits you</li><li>We go through your free Career Toolkit results together</li><li>A recruiter's view of how hiring managers and screening software read your CV</li><li>Ask anything: applications, career change, gaps, salary, where to apply</li><li>A short written summary of your next steps</li></ul>
-    </div>
-    <div class="tier" data-tier="career_accelerator" role="radio" tabindex="0" aria-checked="false">
-      <span class="tag">Best value</span><span class="radio"></span>
-      <h2>Career Accelerator</h2>
-      <div class="price">£49.99 <small>one-off</small></div>
-      <p>The full service. Your CV and LinkedIn profile improved by hand, then a 45 minute session to review your results and get you ready for interviews.</p>
-      <ul><li>Everything in the Recruiter Review Call</li><li>Your CV rewritten by hand: polished, screening-safe and aimed at your target roles</li><li>Your LinkedIn profile improved: headline, About section and experience</li><li>Interview coaching: practice on the questions you are most likely to face</li><li>Honest advice on salary and offers</li></ul>
+      <ul><li>30 minute video call, booked online</li><li>We go through your free Career Toolkit results together</li><li>A short written summary of your next steps</li></ul>
     </div>
   </div>
+  <p class="why">Not sure? For just £5 more than a CV rewrite, the Career Accelerator adds your LinkedIn profile, a recruiter call and interview coaching.</p>
 
   <form class="card" id="intake" novalidate>
     <h2>Your details</h2>
@@ -130,8 +160,8 @@
       <div class="drop" id="drop" tabindex="0"><b>Upload your CV</b><br><span id="dropText" style="font-size:13px;color:var(--muted);">PDF or Word (.docx), up to 5MB</span></div>
       <input type="file" id="cv" accept=".pdf,.docx" class="hidden">
     </div>
-    <div class="field hidden" id="linkedinField"><label for="linkedin_url">Your LinkedIn profile link <span class="req">*</span></label><input type="text" id="linkedin_url" placeholder="e.g. linkedin.com/in/your-name" autocomplete="url"><div class="hint">So we can improve your profile as part of the Career Accelerator.</div></div>
-    <div class="field"><label for="coaching_availability">When are you usually free for your call?</label><input type="text" id="coaching_availability" placeholder="e.g. weekday lunchtimes, or mornings before 12"><div class="hint">Optional. You pick your exact time online once you have paid. Calls run Monday to Friday, in UK time.</div></div>
+    <div class="field hidden" id="linkedinField"><label for="linkedin_url">Your LinkedIn profile link <span class="req">*</span></label><input type="text" id="linkedin_url" placeholder="e.g. linkedin.com/in/your-name" autocomplete="url"><div class="hint">So we can improve your profile as part of your service.</div></div>
+    <div class="field" id="availField"><label for="coaching_availability">When are you usually free for your call?</label><input type="text" id="coaching_availability" placeholder="e.g. weekday lunchtimes, or mornings before 12"><div class="hint">Optional. You pick your exact time online once you have paid. Calls run Monday to Friday, in UK time.</div></div>
     <div class="field"><label for="candidate_notes" id="notesLabel">Anything we should know?</label><textarea id="candidate_notes" placeholder="e.g. returning after a career break, changing sector, an interview next week"></textarea></div>
     <input type="text" id="website" class="hp" tabindex="-1" autocomplete="off" aria-hidden="true">
     <div class="field"><label class="check"><input type="checkbox" id="start_now"> <span>I ask Live 2 Help to start work within the 14-day cancellation period. I understand that I can cancel before the service is complete, and that I lose my right to cancel once the service has been fully delivered. I agree to the <a href="../terms/" target="_blank" rel="noopener">Terms of Service</a>.</span></label></div>
@@ -146,8 +176,9 @@
 
   <section class="faq">
     <details><summary>What happens after I pay?</summary><p>You get a confirmation email straight away with your order reference and a secure link to book your session. Pick any free time Monday to Friday, and your calendar invite arrives instantly. We may email you a few quick questions beforehand so nothing is guessed.</p></details>
-    <details><summary>What is the difference between the two?</summary><p>The Recruiter Review Call is a 30 minute conversation: we go through your free Career Toolkit results, give you a recruiter's view and answer your questions. The Career Accelerator adds the hands-on work: we rewrite your CV by hand, improve your LinkedIn profile and coach you for interviews in a 45 minute session.</p></details>
-    <details><summary>How long does it take?</summary><p>You can usually book a call within a couple of working days. For the Career Accelerator, your rewritten CV and LinkedIn profile are with you within 3 UK working days of payment. Weekends and bank holidays are not counted.</p></details>
+    <details><summary>Which one should I choose?</summary><p>Most people choose the Career Accelerator: your CV and LinkedIn profile rewritten by hand plus a 45 minute coaching session. The Recruiter Review Call is a 30 minute conversation if you only want a recruiter's view. CV Rewrite Only is the CV on its own, with no call. Career Breakthrough is for people who want a recruiter alongside them for a full 30 day job search, with follow-up check-ins and introductions to matched employers.</p></details>
+    <details><summary>How does the employer introduction in Career Breakthrough work?</summary><p>We only share your profile with your permission. We send an anonymised version (no name or contact details) to up to 3 employers who match what you are looking for. If they are interested, we ask you before anything else happens. We cannot promise interviews or a job offer.</p></details>
+    <details><summary>How long does it take?</summary><p>You can usually book a call within a couple of working days. For the CV Rewrite Only, Career Accelerator and Career Breakthrough, your rewritten CV (and LinkedIn profile where included) is with you within 3 UK working days of payment. Weekends and bank holidays are not counted.</p></details>
     <details><summary>Can I get a refund?</summary><p>You can cancel before the service is complete by replying to your confirmation email. If we cannot help for any reason, we refund you in full.</p></details>
     <details><summary>Not ready to pay?</summary><p>Try our free <a href="../career/">Career Toolkit</a> first: a CV health check, job match score, CV rewrite and interview prep, with free credits every month.</p></details>
   </section>
@@ -162,7 +193,8 @@
 (function () {
   var API = 'https://api.live2helprecruitment.co.uk';
   var TURNSTILE_SITE_KEY = '';
-  var TIERS = { recruiter_call: { name: 'Recruiter Review Call', price: '£24.99' }, career_accelerator: { name: 'Career Accelerator', price: '£49.99' } };
+  var TIERS = { career_breakthrough: { name: 'Career Breakthrough', price: '£149.99', li: true }, career_accelerator: { name: 'Career Accelerator', price: '£49.99', li: true },
+    cv_rewrite: { name: 'CV Rewrite Only', price: '£44.99', noCall: true }, recruiter_call: { name: 'Recruiter Review Call', price: '£24.99' } };
   var LEGACY = { cv_review: 'recruiter_call', cv_review_coaching: 'career_accelerator' }; // old links and saved forms
   var tier = '', file = null, busy = false, tw = null;
   function $(id) { return document.getElementById(id); }
@@ -183,9 +215,11 @@
     if (LEGACY[t]) t = LEGACY[t];
     if (!TIERS[t]) return; tier = t;
     Array.prototype.forEach.call(document.querySelectorAll('.tier'), function (el) { var on = el.getAttribute('data-tier') === t; el.classList.toggle('sel', on); el.setAttribute('aria-checked', on ? 'true' : 'false'); });
-    $('linkedinField').classList.toggle('hidden', t !== 'career_accelerator');
+    $('linkedinField').classList.toggle('hidden', !TIERS[t].li);
+    $('availField').classList.toggle('hidden', !!TIERS[t].noCall);
     $('notesLabel').textContent = t === 'recruiter_call' ? 'What would you like to cover on the call?' : 'Anything we should know?';
-    $('what').innerHTML = '<b>' + TIERS[t].name + '</b> &nbsp;' + TIERS[t].price;
+    $('what').innerHTML = '<b>' + TIERS[t].name + '</b> &nbsp;' + TIERS[t].price + (t === 'cv_rewrite' ? '<br><a href="#" id="upsell" style="font-size:13.5px;">Get the Career Accelerator for £5 more</a>' : '');
+    var up = $('upsell'); if (up) up.addEventListener('click', function (e) { e.preventDefault(); pick('career_accelerator'); });
   }
   Array.prototype.forEach.call(document.querySelectorAll('.tier'), function (el) {
     el.addEventListener('click', function () { pick(el.getAttribute('data-tier')); });
@@ -248,7 +282,7 @@
     if (v('candidate_name').length < 2) return fail('Please add your full name.');
     if (!/^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/.test(v('candidate_email'))) return fail('Please check your email address.');
     if (v('target_role').length < 2) return fail('Please tell us the role or sector you are applying for.');
-    if (tier === 'career_accelerator' && !/linkedin\.com\/.+/i.test(v('linkedin_url'))) return fail('Please add the link to your LinkedIn profile so we can improve it.');
+    if (TIERS[tier].li && !/linkedin\.com\/.+/i.test(v('linkedin_url'))) return fail('Please add the link to your LinkedIn profile so we can improve it.');
     if (!file) return fail('Please upload your CV.');
     if (!$('start_now').checked) return fail('Please tick the box asking us to start within the cancellation period.');
     err('');
@@ -267,7 +301,7 @@
     fd.append('tier', tier);
     ['candidate_name', 'candidate_email', 'candidate_phone', 'target_role', 'candidate_notes'].forEach(function (k) { fd.append(k, v(k)); });
     fd.append('coaching_availability', v('coaching_availability'));
-    if (tier === 'career_accelerator') fd.append('linkedin_url', v('linkedin_url'));
+    if (TIERS[tier].li) fd.append('linkedin_url', v('linkedin_url'));
     fd.append('start_now', 'true');
     fd.append('website', $('website').value);
     fd.append('turnstileToken', (window.turnstile && tw !== null) ? window.turnstile.getResponse(tw) : '');

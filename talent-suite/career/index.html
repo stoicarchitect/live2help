@@ -158,6 +158,14 @@
   .plan .price small { font-size: 13px; color: #8D91A0; font-weight: normal; }
   .plan p { color: #C9CCD6; font-size: 14px; margin: 0 0 12px; }
   .plan ul { flex: 1; }
+  .plan.anchor { grid-column: 1 / -1; display: block; border-color: #3A3A5C; }
+  .packs { display: grid; grid-template-columns: repeat(3, 1fr); gap: 10px; width: 100%; }
+  @media (max-width: 560px) { .packs { grid-template-columns: 1fr; } }
+  .pack { position: relative; border: 1px solid #3A3A5C; border-radius: 10px; padding: 12px; text-align: center; background: rgba(255,255,255,.03); color: #fff; font-family: inherit; cursor: pointer; }
+  .pack b { display: block; font-size: 16px; } .pack .p { display: block; margin: 4px 0 0; color: var(--gold); font-weight: bold; font-size: 20px; }
+  .pack .u { display: block; color: #8D91A0; font-size: 12px; margin-top: 2px; }
+  .pack.best { border: 2px solid var(--gold); background: rgba(201,168,76,.12); }
+  .pack .t { position: absolute; top: -10px; left: 50%; transform: translateX(-50%); background: var(--gold); color: var(--navy); font-size: 10.5px; font-weight: bold; border-radius: 999px; padding: 1px 8px; white-space: nowrap; }
   .upsell { margin: 0 0 18px; }
   .topup { position: relative; z-index: 1; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 14px; border: 1px solid var(--gold); border-radius: 12px; padding: 16px 18px; margin: 0 0 16px; background: rgba(201,168,76,.08); }
   .topup b { color: #fff; font-size: 17px; } .topup .p { color: var(--gold); font-weight: bold; font-size: 22px; margin-left: 6px; }
@@ -320,11 +328,14 @@
       <h2>Want a recruiter in your corner?</h2>
       <p class="sub">The toolkit shows you what to fix. For roles that really matter, a working Live 2 Help recruiter can go through it with you and do the hard parts by hand.</p>
       <div class="plans" id="plans">
+        <div class="plan anchor"><div><h3 style="display:inline;">Career Breakthrough</h3> <span class="price" style="font-size:22px;display:inline;margin-left:8px;">£149.99</span></div>
+          <p style="margin:6px 0 0;">30 days with a recruiter alongside you: everything in the Accelerator, a 60 minute strategy session, two check-ins, email support and introductions to matched employers. <a href="../pricing/?tier=career_breakthrough" data-buy style="color:#C9A84C;">See Career Breakthrough</a></p></div>
         <div class="plan"><h3>Recruiter Review Call</h3><div class="price">£24.99 <small>one-off</small></div>
           <p>A 30 minute one to one with a working recruiter. Bring your results from this toolkit and get the human view on what they mean.</p>
           <ul><li>We go through your toolkit results together</li><li>How hiring managers and screening software read your CV</li><li>Ask anything: applications, career change, salary</li><li>A short written summary of your next steps</li></ul>
           <a class="btn btn-ghost" style="color:#fff;border-color:#C9A84C;" href="../pricing/?tier=recruiter_call" data-buy>Book a Recruiter Review Call</a></div>
-        <div class="plan best"><span class="tag">Best value</span><h3>Career Accelerator</h3><div class="price">£49.99 <small>one-off</small></div>
+        <div class="plan best"><span class="tag">Most popular &middot; Best value</span><h3>Career Accelerator</h3><div class="price">£49.99 <small>one-off</small></div>
+          <p style="margin:0 0 8px;font-size:13px;">Separately: <s>£69.98</s> &nbsp;<b style="color:#E8C96A;">Save £19.99</b></p>
           <p>The full service: your CV and LinkedIn profile improved by hand, plus a 45 minute session to get you ready for interviews.</p>
           <ul><li>Everything in the Recruiter Review Call</li><li>Your CV rewritten by hand and aimed at your target roles</li><li>Your LinkedIn profile improved</li><li>Interview coaching, plus honest advice on salary and offers</li></ul>
           <a class="btn btn-gold" href="../pricing/?tier=career_accelerator" data-buy>Choose Career Accelerator</a></div>
@@ -521,19 +532,24 @@
   var MSG_OUT = 'You\u2019ve used this month\u2019s free credits. Credits refresh on the 1st, or get it done by a recruiter now.';
   function upsellHtml(text) {
     return '<div class="card premium upsell"><p class="eyebrow">Keep going</p><h2>' + esc(text) + '</h2>' +
-      '<div class="topup"><div><b>Top up 10 credits</b><span class="p">£5</span><span class="s">Use them straight away. Top-up credits never expire and are used after your free monthly credits.</span></div>' +
-      '<button class="btn btn-gold" data-topup>Buy 10 credits</button></div>' +
+      '<div class="topup"><div style="width:100%;"><b>Top up credits</b><span class="s">Use them straight away. Top-up credits never expire and are used after your free monthly credits.</span></div>' +
+      '<div class="packs">' +
+      '<button class="pack" data-topup="10"><b>10 credits</b><span class="p">£5</span><span class="u">50p a credit</span></button>' +
+      '<button class="pack" data-topup="25"><b>25 credits</b><span class="p">£11.99</span><span class="u">48p a credit</span></button>' +
+      '<button class="pack best" data-topup="30"><span class="t">Best value</span><b>30 credits</b><span class="p">£12.99</span><span class="u">43p a credit &middot; 5 extra for £1</span></button>' +
+      '</div></div>' +
       '<p class="eyebrow" style="margin:6px 0 10px;">Or get it done by a recruiter</p>' +
       '<div class="plans">' + $('plans').innerHTML + '</div></div>';
   }
   document.addEventListener('click', function (e) {
     var b = e.target && e.target.closest ? e.target.closest('[data-topup]') : null;
     if (!b || b.disabled) return;
+    var pack = b.getAttribute('data-topup') || '10', was = b.innerHTML;
     b.disabled = true; b.textContent = 'Opening secure payment...';
     try { sessionStorage.setItem('l2h_ts_topup_before', String(user ? (user.credits.topup || 0) : 0)); } catch (e2) {}
-    api('/api/talent-suite/credits/checkout', {}).then(function (j) {
+    api('/api/talent-suite/credits/checkout', { pack: pack }).then(function (j) {
       if (j.url) { window.location.href = j.url; return; }
-      b.disabled = false; b.textContent = 'Buy 10 credits';
+      b.disabled = false; b.innerHTML = was;
       alert(j.error || 'The payment page could not be opened. Please try again.');
     });
   });
