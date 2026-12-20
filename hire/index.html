@@ -587,6 +587,7 @@ footer b{color:var(--text);font-family:var(--display);font-weight:500}
       '<h3 class="sec2">Fixes for your hiring process</h3><ul class="list">'+plist(h.gaps.map(function(g){return {gap:g.gap,t:g.q.area,x:g.q.fix}}))+'</ul>'+
       '<h3 class="sec2">Fixes for your offer</h3><ul class="list">'+plist(o.weak.map(function(w){return {gap:w.gap,t:w.q.k,x:w.q.fix}}))+'</ul>'+
       '<p class="note" style="margin-top:12px">If a candidate mentions a counter-offer, ask: "What would your current employer need to change for you to stay, and would that fix why you started looking?"</p>'+
+      feeCompare(c,m)+
       '<div class="cta"><p><strong>Want a recruiter to fix this for you?</strong><br><span class="note">A recruiter will talk through your report and your live vacancies. 15 minutes, no obligation.</span></p><a class="btn" href="mailto:office@live2helprecruitment.co.uk?subject=My%20Hiring%20Report">Talk to a recruiter</a></div>'+
       '<p class="note" style="margin-top:10px">office@live2helprecruitment.co.uk - 01902 945444</p>'+
       '<p class="note" style="margin-top:6px">Part of the <a href="../talent-suite/" style="color:inherit;text-decoration:underline">Live 2 Help Talent Suite</a> of free hiring and career tools.</p>'+
@@ -598,6 +599,19 @@ footer b{color:var(--text);font-family:var(--display);font-weight:500}
       try{navigator.clipboard.writeText(t).then(function(){d(true)},function(){d(false)})}catch(e){d(false)}
     });
     $('#again').addEventListener('click',function(){S={stage:'start',in:null,lead:null,health:null,offer:null,benchP:null,bench:null};drawSteps();window.scrollTo(0,0)});
+  }
+
+  /* Build 94: set our fee against what the empty role is costing them (contrast), with Perm Bridge Cover
+     recommended for roles under £30k and the permanent fee shown first as the anchor */
+  function feeCompare(c,m){
+    var sal=+c.salary||0, net=Math.max(0,m.net||0); if(!sal||!net) return '';
+    var pct=sal<=22000?12:sal<=30000?15:sal<=40000?20:25, fee=Math.round(sal*pct/100), wks=Math.max(1,Math.round(fee/net)), cover=sal<30000;
+    var box=function(t,big,sub,hl){return '<div style="flex:1;min-width:220px;border:'+(hl?'2px solid #C9A84C':'1px solid rgba(128,128,128,.35)')+';border-radius:10px;padding:16px;position:relative">'+(hl?'<span style="position:absolute;top:-10px;right:12px;background:#C9A84C;color:#0B0B18;font-size:11px;font-weight:bold;border-radius:999px;padding:1px 9px">Recommended for this role</span>':'')+'<b>'+t+'</b><div style="font-size:26px;font-weight:bold;margin:4px 0">'+big+'</div><div class="note">'+sub+'</div></div>'};
+    return '<h3 class="sec2">What it costs to fix</h3><p class="note">This vacancy is costing you about <b>'+gbp(net)+' a week</b>. Our fee for a '+gbp(sal)+' role is '+gbp(fee)+', about <b>'+wks+' week'+(wks===1?'':'s')+'</b> of what the empty role is already costing you.</p>'+
+      '<div style="display:flex;flex-wrap:wrap;gap:14px;margin:14px 0 6px">'+
+      box('Permanent placement',gbp(fee),'Paid on the day your new starter begins ('+pct+'% of salary).',!cover)+
+      box('Perm Bridge Cover','£0 today','They start straight away on our payroll. The same '+gbp(fee)+' fee is due only when they join yours.',cover)+'</div>'+
+      '<p class="note">Retained search, trial and temporary options are in our <a href="https://careers.live2helprecruitment.co.uk/docs/live2help-pricing-2026.pdf" target="_blank" rel="noopener" style="color:inherit;text-decoration:underline">pricing brochure</a>.</p>';
   }
 
   function render(){

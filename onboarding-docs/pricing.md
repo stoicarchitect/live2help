@@ -1,6 +1,6 @@
 ---
 title: Recruitment Pricing 2026
-subtitle: Permanent · Retained · Temporary · Perm Bridge
+subtitle: Retained · Permanent · Perm Bridge · Temporary
 version: Professional · Transparent · Results Driven
 signing: none
 ---
@@ -11,18 +11,17 @@ Live 2 Help Recruitment delivers a premium, end-to-end placement service across 
 
 We recruit across Engineering, Manufacturing, Technical, Sales, Operations, Supply Chain, Finance, Technology and Office roles, with the same rigour at every level.
 
-## Permanent Recruitment
+## What an Empty Role Costs You
 
-Fees are a percentage of the candidate's agreed starting gross annual salary, tiered by band to reflect the sourcing and assessment involved.
+Every week a role stays empty, the work it should be doing is either lost or covered by overtime and stretched colleagues. We count a role as worth at least its salary, so a £30,000 role that sits empty is costing you around **£577 a week**.
 
-| Salary Band | Placement Fee |
-|---|---|
-| Up to and including £22,000 | 12% |
-| £22,001 to £30,000 | 15% |
-| £30,001 to £40,000 | 20% |
-| £40,001 and above | 25% |
+| Role Salary | Cost of One Empty Week | Cost of an 8 Week Search |
+|---|---|---|
+| £24,000 | £462 | £3,692 |
+| £30,000 | £577 | £4,615 |
+| £40,000 | £769 | £6,154 |
 
-A salary exactly on a band boundary takes the lower rate. For example, a £30,000 role is charged at 15%.
+Work out the figure for your own role in two minutes with our free Hiring Toolkit at careers.live2helprecruitment.co.uk/hire. Every fee below is set against that cost.
 
 ## Retained Search - Senior and Director Roles
 
@@ -36,81 +35,42 @@ For senior leadership, director-level and specialist roles, a retained search gi
 
 The commitment fee is non-refundable and is credited against the total fee on a successful hire.
 
-## Temporary Placements - Contracts of up to 3 Months
+## Permanent Recruitment
 
-For temporary staff you employ directly on your own payroll. Choose one of two options at instruction. Your choice is confirmed in writing and stays fixed once the candidate starts.
+Fees are a percentage of the candidate's agreed starting gross annual salary, tiered by band to reflect the sourcing and assessment involved. You only pay when your new starter begins.
 
-**Option A - Fixed Placement Fee**
-
-One fee, invoiced at the end of the candidate's second week, with no further charges for the length of the contract. If the candidate leaves before then, there is no fee and we provide a free replacement.
-
-| Annual Equivalent Salary | Fixed Fee |
-|---|---|
-| Up to and including £25,000 | £2,500 |
-| £25,001 to £35,000 | £3,500 |
-| £35,001 and above | £5,000 |
-
-**Option B - Monthly Fee**
-
-A fee invoiced at the start of each calendar month. No replacement is included and fees already paid are non-refundable.
-
-| Annual Equivalent Salary | Monthly Fee |
-|---|---|
-| Up to and including £25,000 | £1,000 per month |
-| £25,001 to £35,000 | £1,200 per month |
-| £35,001 and above | £1,500 per month |
-
-**Converting to permanent**
-
-Under either option, converting the candidate to a permanent employee carries a one-off conversion fee. Under Option B, it replaces any further monthly invoices.
-
-| Annual Equivalent Salary | Conversion Fee |
-|---|---|
-| Up to and including £25,000 | £1,500 |
-| £25,001 to £35,000 | £2,000 |
-| £35,001 and above | £3,000 |
-
-**Which option suits you?**
-
-| | Option A | Option B |
+| Salary Band | Placement Fee | Equal To |
 |---|---|---|
-| £30,000 contract, runs the full 3 months | £3,500 | £3,600 |
-| Same contract, converted to permanent after 2 months | £5,500 | £4,400 |
-| Free replacement if the candidate leaves early | Yes | No |
+| Up to and including £22,000 | 12% | About 6 weeks of the role's salary |
+| £22,001 to £30,000 | 15% | About 8 weeks of the role's salary |
+| £30,001 to £40,000 | 20% | About 10 weeks of the role's salary |
+| £40,001 and above | 25% | About 13 weeks of the role's salary |
 
-Option A is the lower-cost, lower-risk choice when the contract runs its full term. Option B suits clients who expect to convert the candidate early.
+A salary exactly on a band boundary takes the lower rate. For example, a £30,000 role is charged at 15%.
 
-## Perm Bridge - Try Before You Hire
+## Perm Bridge Cover - Start Now, Pay the Fee Later
 
-Perm Bridge lets you see a new starter at work before you commit to a permanent contract. They work for you on site, but we employ them and pay them weekly through our own payroll. Nobody goes onto your payroll until you are sure.
+**Recommended for production, warehouse, operative and site roles.**
 
-**Two ways to use it**
+Perm Bridge Cover gets your new starter working straight away without the fee up front. We employ them and pay them weekly through our own payroll while you get ready, and our standard permanent fee is only due on the day they move onto your payroll.
 
-| | Perm Bridge Trial | Perm Bridge Cover |
+| | Permanent Placement | Perm Bridge Cover |
 |---|---|---|
-| Best for | Assessing a new starter for up to 12 weeks before offering a permanent contract | Covering a worker you have already chosen until your payroll is ready |
-| Who employs the worker | Live 2 Help | Live 2 Help |
-| You pay | A weekly hourly charge, plus a reducing conversion fee if you hire early | A weekly hourly charge, plus our permanent fee when they transfer |
+| Due on day one | The full placement fee | **Nothing** |
+| When they can start | Once your payroll and onboarding are set up | **As soon as they are ready** |
+| Payroll, holiday, sick pay and starter paperwork | Yours from day one | **Ours until they join you** |
+| Our placement fee | On the start date | **Only when they join your payroll** |
+| 3-month replacement guarantee | From the start date | **From the day they join your payroll** |
 
-**The hourly charge**
+**The weekly charge while we cover**
 
-You pay one hourly rate for each hour worked, confirmed in writing before the worker starts. It covers the worker's pay, their holiday accrual (12.07%), employer National Insurance and any pension contributions, plus our margin:
+You pay one hourly rate for each hour worked, confirmed in writing before the worker starts. Most of it is the cost you would carry anyway if they were on your payroll: their pay, holiday accrual (12.07%), employer National Insurance and any pension contributions. The only addition is our margin:
 
 | Worker's Hourly Pay Rate | Our Margin per Hour |
 |---|---|
 | Up to £14.99 | £3.00 |
 | £15.00 to £19.99 | £3.50 |
 | £20.00 and above | £4.50 |
-
-**Hiring them permanently (Perm Bridge Trial)**
-
-The sooner you offer a permanent contract, the more of our search cost is still to recover, so the conversion fee falls the longer the worker stays with us. After 12 complete weeks, it is nil.
-
-| Annual Equivalent Salary | Weeks 1 to 8 | Weeks 9 to 12 | After 12 Weeks |
-|---|---|---|---|
-| Up to and including £25,000 | £1,500 | £750 | Nil |
-| £25,001 to £35,000 | £2,000 | £1,000 | Nil |
-| £35,001 and above | £3,000 | £1,500 | Nil |
 
 **Worked example - Production Operative at £14.00 per hour, 40 hours a week**
 
@@ -123,22 +83,54 @@ The sooner you offer a permanent contract, the more of our search cost is still 
 | Our margin | £3.00 |
 | **Hourly charge** | **£20.68** |
 
-That is £827.20 for a 40-hour week. Over a full 12-week trial, the total is £9,926.40 and the worker joins your payroll with no conversion fee. If you offer a permanent contract in week 6 instead, the conversion fee is £2,000. Figures use 2026/27 National Insurance rates and are for illustration only. Every assignment is quoted in writing before it starts.
+| | Permanent Placement | Perm Bridge Cover |
+|---|---|---|
+| Paid on day one | £4,368 | **£0** |
+| Weekly cost while they cover | Their wages on your payroll | £827.20, of which only £120 is our margin |
+| When they join your payroll | Nothing further | £4,368 |
 
-**What you get with Perm Bridge**
+On a salary of £29,120, the placement fee is the same either way. With Cover, it is simply paid later, and your new starter is working for you from the first week. Figures use 2026/27 National Insurance rates and are for illustration only. Every assignment is quoted in writing before it starts.
 
-- No payroll setup until you are certain, and no notice or exit costs on your side if it does not work out
+**What you get with Perm Bridge Cover**
+
+- Your new starter on site without waiting for your payroll, onboarding or month end
 - Your nominated contact confirms the hours each week, and you receive one simple weekly invoice, payable within 7 days by bank transfer or Pay by Bank
 - A replacement worker at no extra cost if the first one is not right
-- Our 3-month replacement guarantee starts on the day they join your payroll, so a trial gives you up to 6 months of cover in total
+- Our 3-month replacement guarantee starts on the day they join your payroll, so you have cover for the whole time they are with us and three months after
 
-After 12 weeks in the same role, agency workers are legally entitled to the same basic pay and conditions as your own staff. We plan every trial to finish by then, and we will talk you through it in good time.
+If you found the worker yourself and only need us to employ them for now, no placement fee is due when they transfer. After 12 weeks in the same role, agency workers are legally entitled to the same basic pay and conditions as your own staff. We will talk you through it in good time.
+
+## Other Ways to Hire
+
+Some clients need something different. These options are available on request, and we will help you choose the right one.
+
+**Perm Bridge Trial - up to 12 weeks before you decide**
+
+A worker we introduce works for you on our payroll for up to 12 weeks, on the same hourly charge as Perm Bridge Cover. If you take them onto your payroll early, a conversion fee applies, falling the longer they stay with us:
+
+| Annual Equivalent Salary | Weeks 1 to 8 | Weeks 9 to 12 | After 12 Weeks |
+|---|---|---|---|
+| Up to and including £25,000 | £1,500 | £750 | Nil |
+| £25,001 to £35,000 | £2,000 | £1,000 | Nil |
+| £35,001 and above | £3,000 | £1,500 | Nil |
+
+**Temporary Placements - contracts of up to 3 months on your own payroll**
+
+Choose one option at instruction. Your choice is confirmed in writing and stays fixed once the candidate starts.
+
+| Annual Equivalent Salary | Option A - Fixed Fee | Option B - Monthly Fee | Converting to Permanent |
+|---|---|---|---|
+| Up to and including £25,000 | £2,500 | £1,000 per month | £1,500 |
+| £25,001 to £35,000 | £3,500 | £1,200 per month | £2,000 |
+| £35,001 and above | £5,000 | £1,500 per month | £3,000 |
+
+Option A is invoiced at the end of the candidate's second week and includes a free replacement if they leave before then. Option B is invoiced at the start of each calendar month, with no replacement, and fees already paid are non-refundable. Under Option B, the conversion fee replaces any further monthly invoices.
 
 ## Key Terms at a Glance
 
 | | |
 |---|---|
-| Invoicing | Permanent fees on the candidate's start date. Perm Bridge invoiced weekly for confirmed hours |
+| Invoicing | Permanent fees on the candidate's start date. Perm Bridge invoiced weekly for confirmed hours, and the placement fee when they join your payroll |
 | Payment | Due within 14 days (Perm Bridge within 7 days), by bank transfer or our secure Pay by Bank link |
 | Late payment | A flat 1% of the original invoice value for each month overdue. Never interest, never compounding |
 | Cancellation | 50% of the fee if an accepted offer is withdrawn before the start date |
@@ -177,7 +169,7 @@ For a Perm Bridge worker, the three months start on the day they join your payro
 - A tailored interview preparation pack for every candidate who represents your business
 - Pre-start handover documentation, so your new hire arrives informed and ready
 - Structured check-ins at Week 1 and Month 1
-- Perm Bridge, so you can see a new starter at work before you commit
+- Perm Bridge Cover, so your new starter can begin before your payroll is ready
 - A direct, responsive point of contact throughout
 - Transparent pricing with no hidden charges
 - A commitment to long-term partnerships, not one-off transactions

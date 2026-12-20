@@ -2573,6 +2573,7 @@ h1,h2,.view-head h2,#leadClientsHeader h2,#clientsHeader h2,.modal h2{font-famil
         </div>
         <div class="actions" id="rmDuplicateRow" style="margin-top:8px;display:none;">
           <button class="cancel" style="color:#8a6a12;border-color:var(--gold);" onclick="duplicateRole(editingRoleId)">Duplicate this role</button>
+          <button class="cancel" style="color:#0B0B18;border-color:var(--gold);" onclick="roleQuote(editingRoleId)" title="A one page quote for the client: permanent fee, Perm Bridge Cover (recommended) and other options">Make a client quote</button>
         </div>
         <div class="actions" id="rmDeleteRow" style="margin-top:8px;">
           <button class="cancel" style="color:var(--danger);border-color:var(--danger);" onclick="deleteRole()">Delete role record</button>
@@ -8993,7 +8994,7 @@ function openFeedbackModal(id, preset){
    Email templates (round 2): merge fields, pickers, Outlook
    ============================================================ */
 
-const TPL_FIELDS = ['first_name','candidate_name','role','company','company_address','contact_name','contact_first_name','interviewer','salary','start_date','interview_date','interview_time','interview_location','interview_format','invoice_ref','fee_amount','prospectus_link','pricing_link','call_point_line','role_line','partnership_line','partnership_link','signature'];
+const TPL_FIELDS = ['first_name','candidate_name','role','company','company_address','contact_name','contact_first_name','interviewer','salary','start_date','interview_date','interview_time','interview_location','interview_format','invoice_ref','fee_amount','prospectus_link','pricing_link','call_point_line','role_line','partnership_line','partnership_link','vacancy_line','signature'];
 
 function senderProfile(){
   const u = signedInUser || {};
@@ -13341,6 +13342,52 @@ async function ipMarkSent(){
 <script>
 /* ---------- Duplicate role ---------- */
 let duplicatingFromId = null;
+
+/* Build 94: one page client quote for a role (anchor, contrast, recommended option).
+   Opens in a new window to print or save as PDF. Figures are estimates from the role's pay band. */
+function roleQuote(id){
+  const r = id ? mergedRoles().find(x => x.id === id) : null;
+  if(!r){ showToast('Save the role first, then make a quote'); return; }
+  const hourly = r.pay_basis === 'hourly';
+  const hours = parseFloat(r.hours_per_week) || (hourly ? 40 : 37.5);
+  const annual = roleAnnualMid(r);
+  if(!(annual > 0)){ showToast('Add a salary or hourly rate to the role first'); return; }
+  const rate = hourly ? bandMidpoint(r.salary_band) : annual / 52 / hours;
+  const pct = feeRateFor(annual), fee = Math.round(annual * pct / 100), weekCost = Math.round(annual / 52);
+  const margin = rate < 15 ? 3 : rate < 20 ? 3.5 : 4.5;
+  const hol = rate * 0.1207, ni = Math.max(0, (rate + hol) * hours - 96) * 0.15 / hours;
+  const charge = rate + hol + ni + margin;
+  const g0 = n => '\u00A3' + Math.round(n).toLocaleString('en-GB');
+  const g2 = n => '\u00A3' + Number(n).toLocaleString('en-GB', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  const today = new Date().toLocaleDateString('en-GB', {day: 'numeric', month: 'long', year: 'numeric'});
+  const senior = annual >= 40000;
+  const card = (title, big, sub, rows, hl, tag) => '<div class="c' + (hl ? ' hl' : '') + '">' + (tag ? '<span class="tag">' + tag + '</span>' : '') +
+    '<h3>' + title + '</h3><div class="big">' + big + '</div><div class="sub">' + sub + '</div><ul>' + rows.map(x => '<li>' + x + '</li>').join('') + '</ul></div>';
+  const cards = [];
+  if(senior) cards.push(card('Retained Search', g0(annual * 0.25), '25% in two stages: 10% on instruction, 15% on start', ['Exclusive, priority search for senior and specialist roles', 'Commitment fee credited against the total']));
+  cards.push(card('Permanent Placement', g0(fee), 'Due on the day they start (' + pct + '% of salary)', ['Equal to about ' + Math.round(pct * 0.52) + ' weeks of the role\u2019s salary', 'You run payroll, holiday and sick pay from day one', '3-month replacement guarantee from the start date']));
+  if(!senior) cards.push(card('Perm Bridge Cover', '\u00A30 today', 'Our ' + g0(fee) + ' fee is due only when they join your payroll', [
+    'They start as soon as they are ready, on our payroll',
+    'About ' + g2(charge) + ' an hour for hours worked (' + g0(charge * hours) + ' a week at ' + hours + ' hours). Only ' + g2(margin) + ' an hour is our margin; the rest is pay, holiday and employer NI you would carry anyway',
+    'We handle their pay, holiday, sick pay and starter paperwork', '3-month replacement guarantee from the day they join you'], true, 'Recommended'));
+  const html = '<!DOCTYPE html><html lang="en-GB"><head><meta charset="utf-8"><title>Hiring options - ' + esc(r.company) + ' - ' + esc(r.role) + '</title><style>' +
+    'body{margin:0;font-family:"Gill Sans MT","Gill Sans",Calibri,sans-serif;color:#1A1A1A;background:#fff}.hd{background:#0B0B18;color:#fff;padding:28px 36px;border-bottom:4px solid #C9A84C}' +
+    '.hd p{margin:0;color:#C9A84C;letter-spacing:2px;font-size:12px}.hd h1{margin:6px 0 4px;font-size:26px}.hd .m{color:#C9CCD6;font-size:14px}.w{padding:24px 36px}' +
+    '.cost{background:#FBF6E8;border:1px solid #EADBB0;border-radius:8px;padding:14px 18px;font-size:15px;margin-bottom:20px}.cost b{color:#0B0B18;font-size:20px}' +
+    '.g{display:grid;grid-template-columns:repeat(' + cards.length + ',1fr);gap:16px}.c{position:relative;border:1px solid #DDD;border-radius:10px;padding:20px}.c.hl{border:2px solid #C9A84C;background:#FFFDF6}' +
+    '.tag{position:absolute;top:-11px;right:16px;background:#C9A84C;color:#0B0B18;font-size:11px;font-weight:bold;border-radius:999px;padding:2px 10px}' +
+    '.c h3{margin:0 0 6px;color:#0B0B18;font-size:18px}.big{font-size:32px;font-weight:bold;color:#0B0B18}.sub{font-size:13px;color:#6B6F7B;margin:2px 0 10px}.c ul{padding-left:18px;margin:0;font-size:13.5px;color:#444}.c li{margin-bottom:6px}.c li::marker{color:#C9A84C}' +
+    '.oth{margin-top:20px;font-size:13.5px;color:#444}.ft{margin-top:22px;border-top:1px solid #EEE;padding-top:12px;font-size:11.5px;color:#6B6F7B}.pr{margin:18px 36px 0;text-align:right}@media print{.pr{display:none}}</style></head><body>' +
+    '<div class="pr"><button onclick="window.print()" style="background:#C9A84C;border:0;padding:10px 18px;font-weight:bold;border-radius:6px;cursor:pointer">Print or save as PDF</button></div>' +
+    '<div class="hd"><p>LIVE 2 HELP RECRUITMENT</p><h1>Your hiring options</h1><div class="m">' + esc(r.company) + ' &middot; ' + esc(r.role) + ' &middot; ' + (hourly ? g2(rate) + ' an hour, ' + hours + ' hours a week' : g0(annual) + ' a year') + ' &middot; ' + today + '</div></div>' +
+    '<div class="w"><div class="cost">While this role stays empty, it is costing you around <b>' + g0(weekCost) + ' a week</b> in lost output, overtime and stretched colleagues. Every option below is set against that cost.</div>' +
+    '<div class="g">' + cards.join('') + '</div>' +
+    '<div class="oth"><b>Other options, on request:</b> ' + (senior ? 'Perm Bridge Cover, ' : 'Retained Search for senior roles, ') + 'Perm Bridge Trial (up to 12 weeks before you decide) and temporary placements on your own payroll. Full fees are in our pricing brochure.</div>' +
+    '<div class="ft">Figures are estimates based on ' + (hourly ? 'the midpoint hourly rate' : 'the salary') + ' for this role and 2026/27 National Insurance rates. Perm Bridge charges are confirmed in writing before any worker starts. All work is under our Terms of Engagement. Live 2 Help Recruitment Ltd, Company No. 11731080 &middot; office@live2helprecruitment.co.uk &middot; 01902 945444</div></div></body></html>';
+  const w = window.open('', '_blank');
+  if(!w){ showToast('Allow pop-ups to open the quote'); return; }
+  w.document.open(); w.document.write(html); w.document.close();
+}
 
 function duplicateRole(id){
   const src = id ? mergedRoles().find(x => x.id === id) : null;
@@ -24162,6 +24209,8 @@ function c47EmailRender(err){
   const ctx = m.ctx, t = ctx.type || 'lead';
   // Build 52: the rates email books its own 3 working day follow-up (Dan can still change or untick it)
   if(m.tpl === C47_RATES_TPL && !m.ratesSet){ m.ratesSet = true; if(!m.fu) m.fu = c47WorkingDays(3); m.task = true; }
+  // Build 94: the rates email quotes the company's Hiring Toolkit result, so make sure funnel leads are loaded
+  if(m.tpl === C47_RATES_TPL && !B3._flLoad){ B3._flLoad = b2Api('/api/funnel-leads').then(r => { B3.funnelLeads = b2List(r); }).catch(() => {}); }
   const box = b46Shell('c47MailOv');
   const tp = c47Templates(t);
   const opt = x => '<option value="' + c47Attr(x.id) + '"' + (m.tpl === x.id ? ' selected' : '') + '>' + esc(x.name) + '</option>';
@@ -24282,6 +24331,10 @@ function c47Vars(ctx, m){
   if(ctx.type !== 'candidate'){
     if(c47RecentCall(ctx)) v.call_point_line = ' [ONE LINE ON WHAT YOU DISCUSSED]';
     if(m.role) v.role_line = ' We already have your ' + m.role + ' role in mind and can start sourcing as soon as onboarding is complete.';
+    // Build 94: quote their own Hiring Toolkit result (contrast: the weekly cost of the empty role)
+    const fl = (B3.funnelLeads || []).filter(x => ctx.company && c47n(x.company) === c47n(ctx.company) && Number(x.net_per_week) > 0)
+      .sort((a, b) => String(b.date || b.created_at || '').localeCompare(String(a.date || a.created_at || '')))[0];
+    if(fl) v.vacancy_line = '\n\nWhen you used our Hiring Toolkit, your ' + (fl.role || 'open') + ' vacancy came out at about £' + Math.round(Number(fl.net_per_week)).toLocaleString('en-GB') + ' a week for every week it stays empty. That is the cost we are here to stop.';
     if(m.partner && m.partnerUrl){
       const sn = (B2.templates || []).find(x => x.id === 'tpl-snippet-partnership');
       v.partnership_link = m.partnerUrl;

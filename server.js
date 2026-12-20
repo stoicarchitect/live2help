@@ -8837,6 +8837,7 @@ const DEFAULT_TEMPLATES = [
     "body": "Hi {{contact_first_name}},\n\nThank you for your time on the phone today.\n\nAs promised, here is a short summary of how we work:\n- A screened shortlist, usually within 5 to 7 working days\n- Every candidate checked against your brief before you see them\n- You only pay if you hire\n\n[ADD ANYTHING SPECIFIC YOU DISCUSSED]\n\nIf you send over the job description, I will get started straight away.\n\n{{signature}}",
     "updated_by": "system"
   },
+  /* Build 94: leads with Perm Bridge Cover; {{vacancy_line}} quotes the company's Hiring Toolkit result when they have one. */
   /* Build 52: after a call or meeting where the lead asks for our rates. Links come from the dashboard
      ({{prospectus_link}}, {{pricing_link}}); {{call_point_line}} asks for one line on the call when a call
      is logged in the last 14 days, and {{role_line}} names the role when one is picked. */
@@ -8845,7 +8846,7 @@ const DEFAULT_TEMPLATES = [
     "name": "Rates and prospectus after a call",
     "category": "Lead",
     "subject": "Our rates and prospectus - {{company}}",
-    "body": "Hi {{contact_first_name}},\n\nThank you for taking the time to speak with us.{{call_point_line}}\n\nAs promised, here are our prospectus and pricing brochure:\n\nProspectus: {{prospectus_link}}\nPricing: {{pricing_link}}\n\nThe prospectus shows how we work and the sectors we cover, and the pricing brochure sets out our fees clearly so there are no surprises later.{{role_line}}{{partnership_line}}\n\nTake a look when convenient. If you are happy with everything, just reply to this email and Daniel will send over our onboarding pack so we can get started straight away.\n\n{{signature}}",
+    "body": "Hi {{contact_first_name}},\n\nThank you for taking the time to speak with us.{{call_point_line}}\n\nAs promised, here are our prospectus and pricing brochure:\n\nProspectus: {{prospectus_link}}\nPricing: {{pricing_link}}{{vacancy_line}}\n\nFor production, warehouse and site roles, we usually recommend Perm Bridge Cover as the easiest way to start. Your new starter begins straight away on our payroll, you pay nothing up front, and our fee is only due when they move onto your payroll. Until then you get one simple weekly invoice for the hours they work, and we handle their pay, holiday and sick pay.\n\nThe pricing brochure also sets out our permanent and retained fees in full, so there are no surprises later.{{role_line}}{{partnership_line}}\n\nTake a look when convenient. If you are happy with everything, just reply to this email and Daniel will send over our onboarding pack so we can get started straight away.\n\n{{signature}}",
     "updated_by": "system"
   },
   /* Build 52.2: the optional Talent Partnership paragraph, added to the rates email with a tick box.
