@@ -19106,7 +19106,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '21 Dec 2026 - build 95 (Perm Bridge self-certification form: Send self-certify form on a week with sick days of up to 7 days, status, remind, cancel, view the locked PDF, dates differ and accident checks; includes build 92 SSP and build 91)';
+var PAGE_BUILD = '21 Dec 2026 - build 98 (Cintergroup: client groups, group pill on client cards, group companies shown as onboarded, Venesta now the Cintergroup head office; includes build 95)';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -20036,6 +20036,8 @@ function buildTagApply(){
     const id = onbId(a.name), o = ONB.byId.get(id);
     if(ONB.error) return `<div class="d41-sec"><span class="d41-eyebrow">Onboarding</span><div class="p41-note">Onboarding is not available right now. ${h(ONB.error)}</div></div>`;
     const [ol, oc] = onbOverall(o);
+    if(o && o.via_group) return `<div class="d41-sec"><span class="d41-eyebrow">Onboarding</span>
+      <div class="p41-row"><div class="m"><div><b>Onboarded through ${h(o.via_group)}</b></div><div class="s">The group's Terms of Engagement and Data Sharing Agreement cover ${h(a.name)}, so nothing needs signing again.${o.group_note ? ' ' + h(o.group_note) : ''}</div></div><span class="p41-pill ok">Onboarded</span></div></div>`; // page build 97
     if(!o) return `<div class="d41-sec"><span class="d41-eyebrow">Onboarding</span>
       <div class="p41-row"><div class="m"><div><b>Not started</b></div><div class="s">${a.type === 'lead' ? 'Get the agreements signed before ' + h(a.name) + ' becomes a client.' : 'Track the agreements, welcome pack and site form for ' + h(a.name) + '.'}</div></div><button class="p41-btn pri sm" data-onb41="start">Start onboarding</button></div></div>`;
     const admin = isAdmin41(), x = ONB.x[id] || {};
@@ -20497,7 +20499,7 @@ function buildTagApply(){
     return `<div class="p41-tw"><table><thead><tr><th>Company</th><th>Contacts</th><th>Type and stage</th><th>Health</th><th>Live roles</th><th>Last contact</th></tr></thead><tbody>
       ${list.map(a => `<tr class="click" tabindex="0" data-acc="${h(a.key)}"><td class="co"><b>${h(a.name)}</b><span>${h([a.address, a.postcode].filter(Boolean).join(', ') || 'No address yet')}</span></td>
         <td>${a.contacts.length} · ${h((a.contacts[0] || {}).name || 'None')}</td>
-        <td>${a.type === 'client' ? '<span class="p41-pill ok">Client</span>' : '<span class="p41-pill">Lead</span>'} ${a.stage ? `<span class="p41-pill gold">${h(stageLbl(a.stage))}</span>` : ''}${(a.type === 'client' || ONB.byId.has(onbId(a.name))) && !ONB.error ? (() => { const ob = ONB.byId.get(onbId(a.name)); if(ob && ob.status === 'complete') return ` <span class="p41-pill ok" title="Agreements signed and countersigned, welcome pack viewed, site form in">Onboarded</span>`; const [l, c] = onbOverall(ob); return ` <span class="p41-pill ${c}" title="Onboarding">Onboarding: ${l}</span>`; })() : ''}</td>
+        <td>${a.type === 'client' ? '<span class="p41-pill ok">Client</span>' : '<span class="p41-pill">Lead</span>'}${a.care && a.care.group ? ` <span class="p41-pill gold" title="Group company">${h(a.care.group.name)}</span>` : ''} ${a.stage ? `<span class="p41-pill gold">${h(stageLbl(a.stage))}</span>` : ''}${(a.type === 'client' || ONB.byId.has(onbId(a.name))) && !ONB.error ? (() => { const ob = ONB.byId.get(onbId(a.name)); if(ob && ob.status === 'complete') return ` <span class="p41-pill ok" title="Agreements signed and countersigned, welcome pack viewed, site form in">Onboarded</span>`; const [l, c] = onbOverall(ob); return ` <span class="p41-pill ${c}" title="Onboarding">Onboarding: ${l}</span>`; })() : ''}</td>
         <td>${hp41(a.health) || '<span class="p41-pill">Not scored</span>'}</td><td>${a.roles.length}</td><td>${a.last ? fmt41(a.last, true) : '<span class="p41-pill warn">Never</span>'}</td></tr>`).join('')}
       </tbody></table></div>`;
   }
@@ -20527,7 +20529,7 @@ function buildTagApply(){
     const commsSorted = a.comms.slice().sort((x, y) => String(y.timestamp).localeCompare(String(x.timestamp))).slice(0, 15);
     const hist = lead ? String(lead.history || '').split('\n').filter(Boolean).reverse().map(x => { const [d, s, who] = x.split('|'); return {d, s, who}; }) : [];
     $('drawer41Body').innerHTML = `
-      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${a.type === 'client' ? '<span class="p41-pill ok">Client</span>' : '<span class="p41-pill">Lead</span>'}${(ONB.byId.get(onbId(a.name)) || {}).status === 'complete' ? '<span class="p41-pill ok">Onboarded</span>' : ''}${a.stage ? `<span class="p41-pill gold">${h(stageLbl(a.stage))}</span>` : ''}${hp41(a.health)}<button class="p41-btn sm" data-x41="close" style="margin-left:auto">Close</button></div>
+      <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">${a.type === 'client' ? '<span class="p41-pill ok">Client</span>' : '<span class="p41-pill">Lead</span>'}${a.care && a.care.group ? `<span class="p41-pill gold" title="Group company">Part of ${h(a.care.group.name)}</span>` : ''}${(ONB.byId.get(onbId(a.name)) || {}).status === 'complete' ? '<span class="p41-pill ok">Onboarded</span>' : ''}${a.stage ? `<span class="p41-pill gold">${h(stageLbl(a.stage))}</span>` : ''}${hp41(a.health)}<button class="p41-btn sm" data-x41="close" style="margin-left:auto">Close</button></div>
       <div><h2>${h(a.name)}</h2><div style="color:var(--muted)">${h([a.address, a.postcode].filter(Boolean).join(', ') || 'No address recorded')}</div></div>
       <div class="p41-bar">${(() => { const me = a.contacts.find(x => x.email), mp = a.contacts.find(x => x.phone); const at = x => `data-c47-type="${h(a.type)}" data-c47-name="${h(x.name || '')}" data-c47-company="${h(a.name)}"`; return (me ? `<a class="p41-btn sm" href="mailto:${h(me.email)}" ${at(me)} title="Email ${h(me.name || '')}">Email</a>` : '') + (mp ? `<a class="p41-btn sm" href="tel:${h(String(mp.phone).replace(/\s+/g, ''))}" ${at(mp)} title="Call ${h(mp.name || '')}">Call</a>` : ''); })()}<button class="p41-btn pri sm" data-x41="log">Log contact</button>${a.type === 'client' ? '<button class="p41-btn sm" data-x41="edit" title="Company address and payment terms">Edit company</button>' : ''}<button class="p41-btn sm" data-x41="addc">+ Contact</button>${lead ? '<button class="p41-btn sm" data-x41="lead">Open in pipeline</button>' : ''}<button class="p41-btn sm" data-x41="task">+ Task</button></div>
       ${a.health && a.health.why.length ? `<div class="p41-note"><b>Health:</b> ${h(a.health.why.join(', '))}</div>` : ''}
