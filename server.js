@@ -19324,7 +19324,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '21 Dec 2026 - build 99 (Perm Bridge invoice emails go where Daniel chooses: change address in review, waiting emails follow the placement contact, one waiting copy per email; Shaun at MSF to @cintergroup.co.uk; includes build 98: Venesta Ltd becomes the Cintergroup head office client; The Sanitaryware Company and TBS Amwell folded in as the Gravesend and Royston sites; future invoices to Cinter Group Limited; includes build 97.1)';
+const SERVER_BUILD = '21 Dec 2026 - build 99.1 (bank feed marks weekly Perm Bridge invoices paid; includes build 99: Perm Bridge invoice emails go where Daniel chooses: change address in review, waiting emails follow the placement contact, one waiting copy per email; Shaun at MSF to @cintergroup.co.uk; includes build 98: Venesta Ltd becomes the Cintergroup head office client; The Sanitaryware Company and TBS Amwell folded in as the Gravesend and Royston sites; future invoices to Cinter Group Limited; includes build 97.1)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -25523,6 +25523,19 @@ async function bankRules() {
 
 // build 63: marks one invoice paid from a bank payment. Never overwrites a paid invoice, never creates one.
 async function bankMarkInvoicePaid(number, tx, how) {
+  // build 99.1: a weekly Perm Bridge invoice is marked paid in Perm Bridge
+  const bridgeRec = (await bridgeInvoicesTable.list()).find(i => i.id === String(number) && i.kind === 'invoice');
+  if (bridgeRec) {
+    if (bridgeRec.status === 'paid') return { ok: false, error: `Invoice ${number} is already paid` };
+    if (bridgeRec.status === 'void') return { ok: false, error: `Invoice ${number} has been credited` };
+    if (isPreview()) return { ok: false, preview: true };
+    const paidAt = String(tx.settled_at || tx.date || todayISO()).slice(0, 10);
+    await bridgeInvoicesTable.upsert({ ...bridgeRec, status: 'paid', paid_at: paidAt, payment_method: 'bank_transfer' });
+    await bridgeSkipWaitingInvoiceMail(bridgeRec.id, 'Paid before it was sent (bank feed)').catch(() => {});
+    kpiCache.clear();
+    auditLog('bank', 'invoice_paid_bank_feed', 'bridge_invoice', bridgeRec.id, `${bridgeRec.company} ${bridgeRec.candidate_name} week ${bridgeRec.week_start}, ${formatCurrency(num0(tx.amount))} ${how} bank item ${tx.id}`);
+    return { ok: true, company: bridgeRec.company, amount: bridgeRec.total };
+  }
   const found = await findInvoice(number);
   if (!found) return { ok: false, error: `Invoice ${number} was not found` };
   if (lc(found.inv.status) === 'paid') return { ok: false, error: `Invoice ${number} is already paid` };
@@ -25546,7 +25559,21 @@ const num0 = v => { const x = parseFloat(String(v == null ? '' : v).replace(/[£
 
 async function bankInvoices() {
   const rows = await readInvoiceRows();
-  return withLateCharges(rows.filter(r => r && r[0]).map(rowToInvoice));
+  const placementInv = await withLateCharges(rows.filter(r => r && r[0]).map(rowToInvoice));
+  // build 99.1: weekly Perm Bridge invoices are matched to bank payments the same way (they share the invoice number sequence)
+  const bridgeInv = await bankBridgeInvoices().catch(e => { console.error('Bank: Perm Bridge invoices not read:', e.message); return []; });
+  const taken = new Set(placementInv.map(i => String(i.number)));
+  return placementInv.concat(bridgeInv.filter(i => !taken.has(i.number)));
+}
+async function bankBridgeInvoices() {
+  const all = (await bridgeInvoicesTable.list()).filter(r => r.kind === 'invoice');
+  const names = new Map();
+  for (const co of new Set(all.map(r => r.company))) {
+    const b = await clientBillingFor(co).catch(() => null);
+    names.set(co, [b && b.reg_name].filter(Boolean));
+  }
+  return all.map(r => ({ number: r.id, company: r.company, payerNames: names.get(r.company) || [], amount: num0(r.total), amountDue: num0(r.total), dueDate: r.due_date, date: r.date, paymentDate: r.status === 'paid' ? r.paid_at : '',
+    status: r.status === 'paid' ? 'paid' : r.status === 'void' ? 'void' : 'pending', candidateName: r.candidate_name, src: 'bridge' }));
 }
 
 async function bankPatch(id, fields) { return bankTxTable.updateWhere(o => o.id === id, o => Object.assign(o, fields)); }

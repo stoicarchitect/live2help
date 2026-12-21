@@ -175,3 +175,23 @@ eq(corporationTax(100000, 20), 20000, 'flat rate setting overrides');
   eq(after.recurring.length, before.recurring.length, 'a refund never creates a recurring cost');
 }
 console.log(`bank: all ${n} checks passed`);
+
+// Build 99.1: weekly Perm Bridge invoices are matched like placement invoices, also by the client's registered name
+{
+  const { matchPayments: mp } = await import('../bank.js');
+  const tx = (id, amount, counterparty, reference) => ({ id, direction: 'IN', kind: 'client_payment', status: 'SETTLED', amount: String(amount), counterparty, reference, match_status: '' });
+  const inv = [
+    { number: 'L2H-2026-061', company: 'MSF', payerNames: ['Multi-surface Fabrications Ltd'], amount: 871.50, amountDue: 871.50, status: 'pending', src: 'bridge' },
+    { number: 'L2H-2026-062', company: 'MSF', payerNames: ['Multi-surface Fabrications Ltd'], amount: 902.40, amountDue: 902.40, status: 'pending', src: 'bridge' },
+    { number: 'L2H-2026-063', company: 'MSF', payerNames: ['Multi-surface Fabrications Ltd'], amount: 902.40, amountDue: 902.40, status: 'pending', src: 'bridge' },
+  ];
+  const r1 = mp([tx('a', 871.50, 'MULTI-SURFACE FABRICATIONS', 'PAYMENT')], inv);
+  if (r1.auto.length !== 1 || r1.auto[0].invoice.number !== 'L2H-2026-061') throw new Error('bridge invoice matched by registered name and amount');
+  const r2 = mp([tx('b', 902.40, 'MULTI SURFACE FAB', 'L2H-2026-063')], inv);
+  if (r2.auto.length !== 1 || r2.auto[0].invoice.number !== 'L2H-2026-063') throw new Error('bridge invoice matched by number');
+  const r3 = mp([tx('c', 902.40, 'MULTI-SURFACE FABRICATIONS', 'BACS')], inv);
+  if (r3.auto.length || r3.confirm.length !== 1) throw new Error('two weeks with the same amount go to confirm');
+  const r4 = mp([tx('d', 2676.30, 'MULTI-SURFACE FABRICATIONS', 'BACS')], inv);
+  if (r4.auto.length || !/all open invoices/.test(r4.confirm[0].reason)) throw new Error('one payment for every week goes to confirm');
+  console.log('bank build 99.1 (Perm Bridge) checks passed');
+}

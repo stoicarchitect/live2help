@@ -215,7 +215,7 @@ export function matchPayments(txns, invoices) {
       continue;
     }
     if (paidRefHits.length) { confirm.push({ tx, candidates: paidRefHits, reason: 'Reference names an invoice already marked paid: duplicate or overpayment?' }); continue; }
-    const byName = open.filter(i => nameMatches(tx.counterparty, i.company));
+    const byName = open.filter(i => [i.company, ...(i.payerNames || [])].some(c => nameMatches(tx.counterparty, c))); // build 99.1: also the client's registered name
     const byAmount = byName.filter(i => same(amt, owed(i)));
     if (byAmount.length === 1) { auto.push({ tx, invoice: byAmount[0], how: 'payer name and amount' }); continue; }
     if (byAmount.length > 1) { confirm.push({ tx, candidates: byAmount, reason: 'Two invoices for this client have the same amount' }); continue; }
