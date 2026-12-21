@@ -19106,7 +19106,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '21 Dec 2026 - build 98 (Cintergroup: client groups, group pill on client cards, group companies shown as onboarded, Venesta now the Cintergroup head office; includes build 95)';
+var PAGE_BUILD = '21 Dec 2026 - build 98.1 (client groups in the client and CRM lists: Cintergroup parent row with website and head office, + to open its companies, Cintergroup head office listed first; includes build 98)';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -20478,7 +20478,7 @@ function buildTagApply(){
     ].map(([k,v,n]) => `<div class="p41-stat"><span class="k">${k}</span><span class="v">${v}</span><span class="n">${n}</span></div>`).join('');
     if(CRM.filter === 'onbrep'){ onbReportRender(); return; }
     if(!list.length){ $('crm41List').innerHTML = `<div class="p41-panel"><div class="p41-empty">${CRM.accounts.length ? 'No accounts match that search.' : 'No accounts yet. Add a client or a lead to get started.'}</div></div>`; return; }
-    $('crm41List').innerHTML = (CRM.filter === 'noonb' && isAdmin41() ? `<div class="p41-note" style="margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:220px">These clients have no signed Terms or Data Sharing Agreement on file. Start onboarding for all of them, then open each one to confirm who signs and press Send. If a client already signed paper copies, use Add client's upload instead.</span><button class="p41-btn pri sm" data-onbbulk="1">Start onboarding for all ${list.length}</button></div>` : '') + accTable(list);
+    $('crm41List').innerHTML = (CRM.filter === 'noonb' && isAdmin41() ? `<div class="p41-note" style="margin-bottom:10px;display:flex;gap:10px;align-items:center;flex-wrap:wrap"><span style="flex:1;min-width:220px">These clients have no signed Terms or Data Sharing Agreement on file. Start onboarding for all of them, then open each one to confirm who signs and press Send. If a client already signed paper copies, use Add client's upload instead.</span><button class="p41-btn pri sm" data-onbbulk="1">Start onboarding for all ${list.length}</button></div>` : '') + accTable(list, !!q);
   }
   // build 49.6: onboarding report - average days to onboard and what is outstanding, by step
   async function onbReportRender(){
@@ -20497,10 +20497,9 @@ function buildTagApply(){
       ${r.open.length ? `<div class="p41-tw"><table><thead><tr><th>Company</th><th>Status</th><th>Open for</th><th>Waiting on</th></tr></thead><tbody>${r.open.map(o => `<tr class="click" tabindex="0" data-acc="${h(keyOf(o.company))}"><td class="co"><b>${h(o.company)}</b><span>${o.sent ? 'Pack sent' : 'Pack not sent yet'}${o.paused ? ' · reminders paused' : ''}</span></td><td>${(() => { const [l, c] = onbOverall({status:o.status}); return `<span class="p41-pill ${c}">${l}</span>`; })()}</td><td>${d(o.days_open)}</td><td>${o.waiting_on.map(k => `<span class="p41-pill">${h(STEP[k] || k)}</span>`).join(' ')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="p41-panel"><div class="p41-empty">Every client that has started onboarding is fully onboarded.</div></div>'}`;
   }
   // page build 98.1: companies in a client group sit under a parent row (website and head office) that opens with +
-  function accTable(list){
+  function accTable(list, searching){
     CRM.grpOpen = CRM.grpOpen || new Set();
     const G = CRM.groups || new Map();
-    const searching = !!document.activeElement && /^(crm41Q|)$/.test('') && list.length < CRM.accounts.length;
     const items = [], placed = new Set();
     list.forEach(a => {
       const g = a.care && a.care.group && G.get(a.care.group.id);
@@ -20536,7 +20535,7 @@ function buildTagApply(){
     const isC = tab === 'clients'; const host = $(isC ? 'clientsList41' : 'leadsList41'); if(!host) return;
     const q = ((host.querySelector('[data-lq41]') || {}).value || '').toLowerCase();
     const list = CRM.accounts.filter(a => a.type === (isC ? 'client' : 'lead')).filter(a => !q || [a.name, a.address, a.postcode, ...a.contacts.flatMap(c => [c.name, c.email, c.title])].join(' ').toLowerCase().includes(q));
-    host.querySelector('.lst').innerHTML = list.length ? accTable(list) : `<div class="p41-panel"><div class="p41-empty">${q ? 'Nothing matches that search.' : (isC ? 'No clients yet.' : 'No lead clients yet.')}</div></div>`;
+    host.querySelector('.lst').innerHTML = list.length ? accTable(list, !!q) : `<div class="p41-panel"><div class="p41-empty">${q ? 'Nothing matches that search.' : (isC ? 'No clients yet.' : 'No lead clients yet.')}</div></div>`;
   }
   document.addEventListener('input', e => { const t = e.target; if(t && t.dataset && t.dataset.lq41) listRender(t.dataset.lq41); });
   ['loadClients','loadLeadClients'].forEach(fn => { const orig = window[fn]; if(typeof orig !== 'function') return; window[fn] = async function(){ const r = await orig.apply(this, arguments); CRM.loaded = 0; const t = fn === 'loadClients' ? 'clients' : 'leadClients'; if($(t === 'clients' ? 'clientsView' : 'leadClientsView') && $(t === 'clients' ? 'clientsView' : 'leadClientsView').classList.contains('visible')) listLoad(t); return r; }; });
