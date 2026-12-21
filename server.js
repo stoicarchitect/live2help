@@ -41,6 +41,7 @@ import * as bridgeStarter from './bridge-starter.js'; // build 77.2: starter det
 import * as bridgeDocs from './bridge-docs.js'; // build 77.2: Perm Bridge contract and ADF
 import * as bridgePay from './bridge-payroll.js'; // build 78: Perm Bridge weekly hours confirmation and weekly payroll
 import * as ssp from './ssp.js'; // build 92: Statutory Sick Pay for Perm Bridge workers
+import * as selfCert from './selfcert.js'; // build 95: online self-certification of sickness
 import { scoreCredit, termsGate as creditTermsGate, worsened as creditWorsened } from './credit-check.js'; // build 76.6
 import { computeOwnerKpi, computeMyKpi, vatAlertsDue, vatAlertText, monthKey, KPI_SETTING_DEFAULTS, KPI_SETTING_KEYS, personKey } from './kpi-owner.js'; // build 62
 
@@ -327,7 +328,7 @@ const TABLE_GROUPS = {
   'Applicant Roles': 'candidates', 'Candidate Details': 'candidates', 'Submission Drafts': 'candidates',
   'Interview Packs': 'candidates', 'Offer Details': 'candidates', 'Compliance': 'candidates', 'Signatures': 'candidates',
   'Pool CV Index': 'candidates', 'Pool Match Scores': 'candidates', 'Spec CVs': 'candidates', 'Spec Sends': 'candidates',
-  'Spec Checkins': 'candidates', 'Referrals': 'candidates', 'Pool Releases': 'candidates', 'Candidate Employers': 'candidates', 'Credit Checks': 'clients', 'Bridge Placements': 'clients', 'Bridge Timesheets': 'clients', 'Bridge Invoices': 'clients', 'Bridge Documents': 'clients', 'Bridge Starters': 'clients', 'Bridge Confirmations': 'clients',
+  'Spec Checkins': 'candidates', 'Referrals': 'candidates', 'Pool Releases': 'candidates', 'Candidate Employers': 'candidates', 'Credit Checks': 'clients', 'Bridge Placements': 'clients', 'Bridge Timesheets': 'clients', 'Bridge Invoices': 'clients', 'Bridge Documents': 'clients', 'Bridge Starters': 'clients', 'Bridge Confirmations': 'clients', 'Bridge Self Certs': 'clients',
   'Client Sites': 'clients', 'Client Terms': 'clients', 'Client Feedback': 'clients', 'Comms Log': 'clients',
   'Lead Pipeline': 'clients', 'Funnel Leads': 'clients', 'Site Details': 'clients', 'Reply Links': 'clients',
   'Contact Links': 'clients', 'Employees': 'hr', 'Holiday Requests': 'hr', 'Absences': 'hr', 'HR Documents': 'hr', 'Reviews': 'hr', 'Commission': 'hr',
@@ -12751,7 +12752,7 @@ app.post('/api/storage/preview-seed', requireAdmin, async (req, res) => {
   } catch (e) { console.error('Preview seed error:', e.message); res.status(500).json({ error: e.message }); }
 });
 
-const NOT_IN_READABLE_BACKUP = new Set(['Bridge Pay Runs', 'Bridge Payslips', 'Bank Transactions', 'Payroll Runs', 'Commission Ledger', 'Payroll Settings', 'Report Runs', 'Mailbox Log', 'Mail Suggestions', 'Mail Do Not Log']);
+const NOT_IN_READABLE_BACKUP = new Set(['Bridge Self Certs', 'Bridge Pay Runs', 'Bridge Payslips', 'Bank Transactions', 'Payroll Runs', 'Commission Ledger', 'Payroll Settings', 'Report Runs', 'Mailbox Log', 'Mail Suggestions', 'Mail Do Not Log']);
 // Nightly: everything held in the live database, as a readable dated Google Sheet in the backup folder
 async function backupDatabaseToDrive(drive, folderId, date) {
   if (!pgLivePool) return null;
@@ -18866,7 +18867,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '18 Dec 2026 - build 92 (Perm Bridge Statutory Sick Pay from day one: sick days on weeks, SSP in weekly and monthly payroll and the pay file, never invoiced, fit note and self-certification alerts, worker contract 1.3 sickness section)';
+const SERVER_BUILD = '21 Dec 2026 - build 95 (Perm Bridge online self-certification of sickness: Send self-certify form on a week with sick days, the worker fills it in on their phone, 14 day single use link, locked PDF kept internal, sick record set to self-certified, dates differ and accident at work alerts)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -28067,7 +28068,7 @@ app.post('/api/bridge/placements/:id/comparator', requireDan, async (req, res) =
 });
 // what Daniel Brown sees under Needs attention
 app.get('/api/bridge/alerts', requireDan, async (req, res) => {
-  try { const d = await bridgeLoad(); res.json({ data: bridge.bridgeAlerts({ placements: d.placements, timesheets: d.timesheets, today: londonToday() }).concat(ssp.sspAlerts({ placements: d.placements, timesheets: d.timesheets })) }); } // build 92: fit notes and self-certification
+  try { const d = await bridgeLoad(); res.json({ data: bridge.bridgeAlerts({ placements: d.placements, timesheets: d.timesheets, today: londonToday() }).concat(ssp.sspAlerts({ placements: d.placements, timesheets: d.timesheets })).concat(selfCert.selfCertAlerts({ placements: d.placements, certs: await bridgeCertsTable.list().catch(() => []) })) }); } // build 92: fit notes and self-certification. build 95: self-cert dates and accidents at work
   catch (e) { res.status(500).json({ error: e.message }); }
 });
 // every 10 minutes and in the daily job: moves whose day has come, and assignments that can close
@@ -28727,6 +28728,32 @@ async function bridgeMailPlan(pl) {
     return { ...base, label: 'Payslip to the worker', to, subject: em.subject, text: em.text, name: p.candidate_name, company: p.company,
       attachments: [{ filename: ps.name || `Payslip ${p.candidate_name} ${ps.pay_date}.${f.ext}`, content: f.buf, contentType: f.type }],
       after: async actor => { const cur = (await bridgePayslipsTable.list()).find(x => x.id === ps.id) || ps; await bridgePayslipsTable.upsert({ ...cur, emailed_at: new Date().toISOString(), emailed_to: to }); auditLog(actor, 'emailed', 'bridge_payslip', p.candidate_name, `pay date ${ps.pay_date}, to ${to}`); } };
+  }
+  // build 95: the self-certification form link to the worker (or a reminder), and their copy of the completed form
+  if (pl.mail === 'selfcert') {
+    const c = (await bridgeCertsTable.list()).find(x => x.id === pl.cert_id);
+    if (!c) throw new Error('That self-certification form no longer exists');
+    const state = selfCert.stateOf(c);
+    if (!['draft', 'sent', 'opened'].includes(state)) throw new Error(`This form is ${selfCert.STATE_LABELS[state].toLowerCase()}, so there is nothing to send`);
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === c.placement_id) || {};
+    // the link lasts 14 days from when the first email actually goes. A reminder keeps the same end date.
+    const expires = c.sent_at ? c.expires_at : selfCert.expiresFrom(new Date().toISOString());
+    const em = selfCert.requestEmail({ name: p.candidate_name, company: p.company, spell: { days: String(c.spell_days || '').split(',').filter(Boolean) }, link: bridgeCertLink(c), expires, sender: dan.fullName, reminder: !!pl.reminder });
+    return { ...base, label: pl.reminder ? 'Self-certification reminder' : 'Self-certification form', to: c.sent_to || p.worker_email, subject: em.subject, text: em.text, name: p.candidate_name, company: p.company,
+      after: async actor => {
+        const cur = (await bridgeCertsTable.list()).find(x => x.id === c.id) || c, now = new Date().toISOString();
+        await bridgeCertsTable.upsert({ ...cur, status: cur.status === 'draft' ? 'sent' : cur.status, sent_at: cur.sent_at || now, expires_at: cur.sent_at ? cur.expires_at : selfCert.expiresFrom(now), reminded_at: pl.reminder ? now : (cur.reminded_at || ''), updated_at: now });
+        auditLog(actor, 'emailed', 'bridge_selfcert', `${p.candidate_name} sick from ${c.spell_start}`, `${pl.reminder ? 'reminder' : 'self-certification form'}, to ${cur.sent_to || p.worker_email}`);
+      } };
+  }
+  if (pl.mail === 'selfcert_copy') {
+    const c = (await bridgeCertsTable.list()).find(x => x.id === pl.cert_id);
+    if (!c || !c.submitted_at || !c.pdf) throw new Error('That form has not been completed');
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === c.placement_id) || {};
+    const em = selfCert.copyEmail({ name: p.candidate_name, answers: bridgeParse(c.answers, {}), submittedAt: c.submitted_at, sender: dan.fullName });
+    return { ...base, label: 'Self-certification copy to the worker', to: c.sent_to || p.worker_email, subject: em.subject, text: em.text, name: p.candidate_name, company: p.company,
+      attachments: [{ filename: `Self-certificate ${p.candidate_name || ''} ${c.spell_start}.pdf`, content: Buffer.from(c.pdf, 'base64'), contentType: 'application/pdf' }],
+      after: async actor => { const cur = (await bridgeCertsTable.list()).find(x => x.id === c.id) || c; await bridgeCertsTable.upsert({ ...cur, copy_sent_at: new Date().toISOString(), updated_at: new Date().toISOString() }); auditLog(actor, 'emailed', 'bridge_selfcert', `${p.candidate_name} sick from ${c.spell_start}`, `copy of the completed form, to ${cur.sent_to || p.worker_email}`); } };
   }
   throw new Error('Unknown Perm Bridge email');
 }
@@ -29476,6 +29503,188 @@ async function bridgeHoursAnswer(req, res, status) {
 }
 app.post('/api/bridge-hours/:token/confirm', (req, res) => bridgeHoursAnswer(req, res, 'confirmed'));
 app.post('/api/bridge-hours/:token/query', (req, res) => bridgeHoursAnswer(req, res, 'queried'));
+
+/* ======================================================================
+   Build 95: online self-certification of sickness (Daniel Brown only, internal record).
+   Rules: selfcert.js (pure, tested in scripts/test-selfcert.mjs). The worker's page is sign/selfcert/ on the careers site.
+   - "Send self-certify form" shows on a Perm Bridge week with sick days ticked, when the spell is 7 calendar days or less
+     and nothing is recorded for it yet. The email waits in Emails to review.
+   - One record per spell (Bridge Self Certs). The link lasts 14 days from when the email goes and can be used once.
+     Cancel stops the link, and a new one can then be sent.
+   - On submission the answers, the time, IP address, device and form fingerprint are kept with a locked PDF. Every week of
+     the spell is marked Self-certified (a fit note already recorded is left alone). Pay never changes on its own: dates that
+     differ from the timesheet raise "Self-cert dates differ" under Needs attention. An accident at work raises its own alert.
+   - The worker's copy with the PDF waits in Emails to review. Nothing goes to the client.
+   - The table holds health information: owner only routes, left out of the readable Sheet backup (in the database dump only).
+   ====================================================================== */
+const bridgeCertsTable = makeSimpleTable({
+  tab: 'Bridge Self Certs',
+  header: ['id', 'placement_id', 'timesheet_id', 'spell_start', 'spell_end', 'spell_days', 'token', 'status', 'sent_to', 'sent_at', 'opened_at', 'expires_at', 'reminded_at',
+    'answers', 'submitted_at', 'ip', 'user_agent', 'form_version', 'form_hash', 'data_hash', 'pdf', 'dates_differ', 'differ_text', 'differ_checked_at', 'differ_checked_by',
+    'work_accident', 'accident_checked_at', 'accident_checked_by', 'copy_sent_at', 'cancelled_at', 'cancelled_by', 'created_by', 'created_at', 'updated_at'],
+  path: null, label: 'Bridge self-certification',
+});
+const bridgeCertLink = c => `${BRIDGE_SIGN_URL}selfcert/?t=${encodeURIComponent(c.token)}`;
+let bridgeCertChain = Promise.resolve(); // one change at a time, so a double tap cannot submit or send twice
+const bridgeCertLock = fn => { const run = bridgeCertChain.then(fn); bridgeCertChain = run.catch(() => {}); return run; };
+function bridgeCertOut(c, waiting) {
+  const a = c.submitted_at ? bridgeParse(c.answers, {}) : null;
+  return { id: c.id, placement_id: c.placement_id, timesheet_id: c.timesheet_id, spell_start: c.spell_start, spell_end: c.spell_end, spell_days: c.spell_days, state: selfCert.stateOf(c), state_label: selfCert.STATE_LABELS[selfCert.stateOf(c)],
+    sent_to: c.sent_to, sent_at: c.sent_at, opened_at: c.opened_at, expires_at: c.expires_at, reminded_at: c.reminded_at, submitted_at: c.submitted_at, copy_sent_at: c.copy_sent_at,
+    dates_differ: c.dates_differ === 'yes', differ_text: c.differ_text || '', differ_checked_at: c.differ_checked_at || '', work_accident: c.work_accident === 'yes', accident_checked_at: c.accident_checked_at || '',
+    cancelled_at: c.cancelled_at, created_at: c.created_at, link: c.token && selfCert.isLive(c) ? bridgeCertLink(c) : '', outbox_id: (waiting && waiting[c.id]) || '',
+    summary: a ? { first_day: a.first_day, last_day: a.last_day, still_off: a.still_off, calendar_days: a.calendar_days, reason: (selfCert.REASONS.find(r => r[0] === a.reason) || [, ''])[1], saw_doctor: a.saw_doctor, signature: a.signature } : null };
+}
+async function bridgeCertWaiting() {
+  const w = {};
+  (await emailOutboxTable.list()).filter(o => o.kind === 'bridge_mail' && o.status === 'pending').forEach(o => { try { const pl = JSON.parse(o.payload || '{}'); if (pl.mail === 'selfcert' && pl.cert_id) w[pl.cert_id] = o.id; } catch (e) { /* not ours */ } });
+  return w;
+}
+// every week with sick days: its spell, whether the form can be sent, and the form already made for it
+app.get('/api/bridge/selfcerts', requireDan, async (req, res) => {
+  try {
+    const d = await bridgeLoad(), certs = await bridgeCertsTable.list(), waiting = await bridgeCertWaiting();
+    const weeks = d.timesheets.filter(t => ssp.parseDates(t.sick_dates).length).map(t => {
+      const p = d.placements.find(x => x.id === t.placement_id); if (!p) return null;
+      const w = selfCert.weekInfo(p, d.timesheets, t.id, certs);
+      return { timesheet_id: t.id, can_send: w.can_send, reason: w.reason, spell: w.spell, cert: w.cert ? bridgeCertOut(w.cert, waiting) : null, worker_email: p.worker_email || '' };
+    }).filter(Boolean);
+    res.json({ data: certs.map(c => bridgeCertOut(c, waiting)), weeks });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// make the form for the spell this week's sick days belong to, and write its email to Emails to review.
+// remind: true writes a reminder for a form already sent and not yet completed.
+app.post('/api/bridge/timesheets/:id/selfcert', requireDan, (req, res) => bridgeCertLock(async () => {
+  try {
+    const d = await bridgeLoad();
+    const t = d.timesheets.find(x => x.id === req.params.id);
+    if (!t) return res.status(404).json({ error: 'Timesheet not found' });
+    const p = d.placements.find(x => x.id === t.placement_id);
+    if (!bridgeNeed(res, p)) return;
+    const b = req.body || {}, certs = await bridgeCertsTable.list();
+    const w = selfCert.weekInfo(p, d.timesheets, t.id, certs);
+    if (!w.has_sick) return res.status(409).json({ error: w.reason });
+    if (b.remind === true) {
+      const c = w.cert;
+      if (!c || !['sent', 'opened'].includes(w.state)) return res.status(409).json({ error: w.state === 'draft' ? 'The form has not been sent yet. Review and send it first.' : 'There is no open form to remind them about.' });
+      const q = await bridgeMailQueue({ mail: 'selfcert', cert_id: c.id, reminder: true }, req);
+      return res.json({ ok: true, data: bridgeCertOut(c), ...q });
+    }
+    if (!w.can_send) return res.status(409).json({ error: w.reason });
+    const to = String(b.worker_email || p.worker_email || '').trim();
+    if (!EMAIL_OK(to)) return res.status(400).json({ error: 'The worker has no email address. Edit the placement and add it.' });
+    const now = new Date().toISOString();
+    const row = { id: 'sc-' + Date.now().toString(36) + crypto.randomBytes(3).toString('hex'), placement_id: p.id, timesheet_id: t.id, spell_start: w.spell.start, spell_end: w.spell.end, spell_days: w.spell.days.join(','),
+      token: crypto.randomBytes(24).toString('hex'), status: 'draft', sent_to: to, sent_at: '', opened_at: '', expires_at: selfCert.expiresFrom(now), reminded_at: '', answers: '', submitted_at: '',
+      form_version: selfCert.FORM_VERSION, form_hash: selfCert.formHash(), dates_differ: '', work_accident: '', created_by: actorOf(req), created_at: now, updated_at: now };
+    if (isPreview()) return res.json({ ok: true, preview: true, message: 'Preview mode: nothing was made or queued.' });
+    await bridgeCertsTable.upsert(row);
+    auditLog(auditActorOf(req), 'created', 'bridge_selfcert', `${p.candidate_name} sick from ${row.spell_start}`, `self-certification form for ${row.spell_days.split(',').map(ssp.ukShort).join(', ')}`);
+    const q = await bridgeMailQueue({ mail: 'selfcert', cert_id: row.id }, req);
+    res.json({ ok: true, data: bridgeCertOut(row), ...q });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+}));
+// stop the link (it stops working at once). A new form can then be sent from the week.
+app.post('/api/bridge/selfcerts/:id/cancel', requireDan, (req, res) => bridgeCertLock(async () => {
+  try {
+    const c = (await bridgeCertsTable.list()).find(x => x.id === req.params.id);
+    if (!c) return res.status(404).json({ error: 'Form not found' });
+    if (c.submitted_at) return res.status(409).json({ error: 'This form has been completed, so it cannot be cancelled. It stays on the record.' });
+    if (c.status === 'cancelled') return res.json({ ok: true, data: bridgeCertOut(c) });
+    const now = new Date().toISOString();
+    const row = { ...c, status: 'cancelled', cancelled_at: now, cancelled_by: actorOf(req), token: crypto.randomBytes(24).toString('hex'), updated_at: now };
+    await bridgeCertsTable.upsert(row);
+    const mine = (await emailOutboxTable.list()).filter(o => o.kind === 'bridge_mail' && o.status === 'pending' && (() => { try { const pl = JSON.parse(o.payload || '{}'); return pl.mail === 'selfcert' && pl.cert_id === c.id; } catch (e) { return false; } })());
+    for (const o of mine) await emailOutboxTable.updateWhere(x => x.id === o.id && x.status === 'pending', x => ({ ...x, status: 'skipped', handled_by: 'system', handled_at: now, note: 'Self-certification link cancelled' })).catch(() => {});
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === c.placement_id) || {};
+    auditLog(auditActorOf(req), 'cancelled', 'bridge_selfcert', `${p.candidate_name || ''} sick from ${c.spell_start}`, 'link stopped');
+    res.json({ ok: true, data: bridgeCertOut(row) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+}));
+// Dates checked / Accident checked: clears the alert, kept on the record
+app.post('/api/bridge/selfcerts/:id/checked', requireDan, async (req, res) => {
+  try {
+    const c = (await bridgeCertsTable.list()).find(x => x.id === req.params.id);
+    if (!c || !c.submitted_at) return res.status(404).json({ error: 'Completed form not found' });
+    const what = (req.body || {}).what;
+    if (!['dates', 'accident'].includes(what)) return res.status(400).json({ error: 'Say what was checked' });
+    const now = new Date().toISOString(), me = actorOf(req);
+    const row = what === 'dates' ? { ...c, differ_checked_at: now, differ_checked_by: me, updated_at: now } : { ...c, accident_checked_at: now, accident_checked_by: me, updated_at: now };
+    await bridgeCertsTable.upsert(row);
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === c.placement_id) || {};
+    auditLog(auditActorOf(req), what === 'dates' ? 'dates_checked' : 'accident_checked', 'bridge_selfcert', `${p.candidate_name || ''} sick from ${c.spell_start}`, String((req.body || {}).note || '').slice(0, 300));
+    res.json({ ok: true, data: bridgeCertOut(row) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/bridge/selfcerts/:id/pdf', requireDan, async (req, res) => {
+  try {
+    const c = (await bridgeCertsTable.list()).find(x => x.id === req.params.id);
+    if (!c || !c.pdf) return res.status(404).json({ error: 'Nothing has been completed yet' });
+    auditLog(auditActorOf(req), 'viewed', 'bridge_selfcert', c.id, 'PDF opened');
+    res.setHeader('Content-Type', 'application/pdf'); res.setHeader('Content-Disposition', `inline; filename=self-certificate-${c.spell_start}.pdf`); res.setHeader('Cache-Control', 'no-store');
+    res.send(Buffer.from(c.pdf, 'base64'));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/bridge/selfcerts/:id/copy', requireDan, async (req, res) => {
+  try {
+    const c = (await bridgeCertsTable.list()).find(x => x.id === req.params.id);
+    if (!c || !c.submitted_at) return res.status(409).json({ error: 'The form has not been completed yet' });
+    res.json({ ok: true, ...(await bridgeMailQueue({ mail: 'selfcert_copy', cert_id: c.id }, req)) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- the public self-certification page (sign/selfcert/) ----
+async function bridgeCertByToken(req, res) {
+  const t = String(req.params.token || '');
+  if (!/^[a-f0-9]{48}$/.test(t)) { res.status(404).json({ error: 'This link is not valid' }); return null; }
+  const row = (await bridgeCertsTable.list()).find(x => x.token === t);
+  if (!row || row.status === 'cancelled') { res.status(404).json({ error: 'This link is not valid. It may have been replaced by a newer one, please check your email.' }); return null; }
+  return row;
+}
+app.get('/api/bridge-selfcert/:token', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store'); res.set('X-Robots-Tag', 'noindex, nofollow');
+    const c = await bridgeCertByToken(req, res); if (!c) return;
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === c.placement_id) || {};
+    const state = selfCert.stateOf(c);
+    if (state === 'sent' && !isPreview()) await bridgeCertsTable.upsert({ ...c, opened_at: new Date().toISOString(), updated_at: new Date().toISOString() }).catch(() => {});
+    const a = c.submitted_at ? bridgeParse(c.answers, {}) : null;
+    res.json({ state: state === 'sent' ? 'opened' : state, worker: p.candidate_name || '', company: p.company || '', role: p.role || '', spell_start: c.spell_start, spell_end: c.spell_end, spell_days: c.spell_days,
+      usual_days: ssp.qualDays(p), today: londonToday(), max_days: selfCert.MAX_DAYS, expires_at: c.expires_at, reasons: selfCert.REASONS, declaration: selfCert.DECLARATION, form_hash: selfCert.formHash(),
+      submitted_at: c.submitted_at || '', done: a ? { first_day: a.first_day, last_day: a.last_day, still_off: a.still_off } : null, preview: isPreview() });
+  } catch (e) { res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
+});
+app.post('/api/bridge-selfcert/:token', (req, res) => bridgeCertLock(async () => {
+  try {
+    const c = await bridgeCertByToken(req, res); if (!c) return;
+    if (isPreview()) return res.status(409).json({ error: 'This is the preview, nothing can be sent here.' });
+    const state = selfCert.stateOf(c);
+    if (state === 'completed') return res.status(409).json({ error: 'You have already completed this form. Thank you.', code: 'DONE' });
+    if (state === 'expired') return res.status(410).json({ error: 'This link has expired. Please call us on 01902 945444 and we will send you a new one.', code: 'EXPIRED' });
+    const b = req.body || {};
+    if (b.form_hash && b.form_hash !== selfCert.formHash()) return res.status(409).json({ error: 'The form has been updated. Please reload the page and fill it in again.', code: 'RELOAD' });
+    const { errors, data } = selfCert.cleanAnswers(b, { today: londonToday() });
+    if (errors.length) return res.status(400).json({ error: errors[0], errors });
+    const d = await bridgeLoad();
+    const p = d.placements.find(x => x.id === c.placement_id) || {};
+    // compare with the spell as it is now (sick days can be added after the form was sent)
+    const spell = selfCert.spellsOf(p, d.timesheets).find(s => s.days.includes(c.spell_start)) || { start: c.spell_start, end: c.spell_end, days: String(c.spell_days || '').split(',').filter(Boolean), timesheet_ids: [c.timesheet_id] };
+    const differ = selfCert.datesDiffer(data, spell), differTxt = differ ? selfCert.differText(data, spell) : '';
+    const now = new Date().toISOString();
+    const row = { ...c, status: 'completed', answers: JSON.stringify(data), submitted_at: now, ip: onbIp(req), user_agent: onbClean(req.get('user-agent'), 300), form_version: selfCert.FORM_VERSION, form_hash: selfCert.formHash(),
+      data_hash: selfCert.dataHash(data), spell_end: spell.end, spell_days: spell.days.join(','), dates_differ: differ ? 'yes' : 'no', differ_text: differTxt, work_accident: data.work_accident, updated_at: now };
+    row.pdf = (await selfCert.buildPdf({ PDFDocument, logo: bridgeLogo(), placement: p, cert: row, answers: data })).toString('base64');
+    await bridgeCertsTable.upsert(row);
+    // every week of the spell is recorded as self-certified (a fit note already recorded stays)
+    for (const t of d.timesheets.filter(x => spell.timesheet_ids.includes(x.id) && x.sick_evidence !== 'fit_note'))
+      await bridgeTimesheetsTable.upsert({ ...t, sick_evidence: 'self_cert', sick_evidence_note: `Self-certification form completed online ${selfCert.londonStamp(now)}${differ ? ' (dates differ, check)' : ''}`.slice(0, 300), sick_evidence_at: now, sick_evidence_by: 'self-cert link' });
+    auditLog('self-cert link', 'submitted', 'bridge_selfcert', `${p.candidate_name || ''} sick from ${c.spell_start}`, `${data.first_day} to ${data.still_off ? 'still off' : data.last_day}${differ ? '. Dates differ: ' + differTxt : ''}${data.work_accident === 'yes' ? '. Accident at work reported' : ''}`);
+    const al = selfCert.danAlert({ placement: p, answers: data, differ, differTxt });
+    mailDan(al.subject, al.text).catch(() => {});
+    await bridgeMailQueue({ mail: 'selfcert_copy', cert_id: row.id }, req).catch(e => console.error('Self-cert copy not queued:', e.message));
+    res.json({ ok: true });
+  } catch (e) { console.error('POST bridge-selfcert error:', e.message); res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
+}));
 
 
 /* ============================================================

@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="en-GB">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex,nofollow">
+<meta name="referrer" content="no-referrer">
+<meta name="theme-color" content="#0B0B18">
+<title>Self-certification of sickness - Live 2 Help</title>
+<link rel="icon" href="/assets/logo.png" type="image/png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;700&family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+<style>
+:root{--navy:#0B0B18;--gold:#C9A84C;--bg:#F5F3EE;--ink:#1F2130;--grey:#4A4D5C;--muted:#6B6F80;--rule:#E3E1DA;--ok-bg:#E6F4EC;--bad:#B4382B;--bad-bg:#FBE9E6;--warn-bg:#FBF0DC;--f-display:'Poppins',system-ui,sans-serif;--f-body:'DM Sans',system-ui,sans-serif}
+*{box-sizing:border-box}
+html,body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.6 var(--f-body);-webkit-text-size-adjust:100%}
+button,input,select,textarea{font:inherit;color:inherit}
+.top{background:var(--navy);border-bottom:3px solid var(--gold);padding:18px 16px}
+.top-in{max-width:760px;margin:0 auto}.top img{height:44px;display:block}
+main{max-width:760px;margin:0 auto;padding:22px 16px 80px}
+h1{font-family:var(--f-display);font-weight:600;font-size:clamp(22px,5vw,30px);line-height:1.2;margin:4px 0 6px;color:var(--navy)}
+.eyebrow{font-family:var(--f-display);font-size:12px;font-weight:600;letter-spacing:.12em;text-transform:uppercase;color:var(--gold)}
+.lead{color:var(--grey);margin:0 0 18px}
+.card{background:#fff;border:1px solid var(--rule);border-radius:14px;padding:20px;margin-bottom:16px}
+.card h2{font-family:var(--f-display);font-weight:600;font-size:18px;color:var(--navy);margin:0 0 12px;padding-bottom:6px;border-bottom:1.5px solid var(--gold)}
+label.f{display:block;font-size:14px;color:var(--grey);margin-bottom:12px}
+label.f>span{display:block;margin-bottom:5px;font-weight:500;color:var(--ink)}
+.hint{font-size:13px;color:var(--muted);margin:-6px 0 12px}
+.in{width:100%;border:1px solid #D6D3C9;border-radius:10px;padding:11px 12px;background:#fff;min-height:44px}
+.in:focus{outline:none;border-color:var(--navy);box-shadow:0 0 0 3px rgba(201,168,76,.35)}
+.row2{display:grid;grid-template-columns:1fr 1fr;gap:12px}@media(max-width:520px){.row2{grid-template-columns:1fr}}
+.dob{display:grid;grid-template-columns:70px 70px 100px;gap:8px}
+.choice{display:flex;flex-wrap:wrap;gap:10px;margin:2px 0 14px}
+.choice label{flex:1 1 140px;display:flex;align-items:center;gap:10px;border:1px solid #D6D3C9;border-radius:10px;padding:11px 12px;cursor:pointer;min-height:46px;background:#fff}
+.choice input{width:20px;height:20px;accent-color:var(--navy);flex:none}
+.choice label:has(input:checked){border-color:var(--navy);background:#FAF8F2;box-shadow:inset 0 0 0 1px var(--navy)}
+.q{font-weight:500;color:var(--ink);margin:0 0 6px}
+.err{color:var(--bad);background:var(--bad-bg);border-radius:10px;padding:10px 12px;font-size:14px;margin:0 0 12px}.err:empty{display:none}
+.consent{display:flex;gap:10px;align-items:flex-start;background:#FAF8F2;border-radius:10px;padding:12px;margin:6px 0 14px;font-size:14.5px;color:var(--grey);cursor:pointer}
+.consent input{width:20px;height:20px;margin-top:2px;flex:none;accent-color:var(--navy)}
+.btn{display:inline-flex;align-items:center;justify-content:center;border:1px solid var(--gold);background:var(--gold);color:var(--navy);border-radius:10px;padding:12px 22px;font-weight:600;cursor:pointer;min-height:46px}
+.btn[disabled]{opacity:.55;cursor:not-allowed}
+.center{text-align:center;padding:48px 8px}.center .big{font-family:var(--f-display);font-weight:600;color:var(--navy);font-size:22px;margin:12px 0 6px}
+.ok-box{background:var(--ok-bg);color:#1F5E3D;border-radius:12px;padding:16px}
+.prev{background:var(--warn-bg);color:#A86B12;border-radius:10px;padding:10px 14px;font-size:14px;margin-bottom:16px}
+.file{font-size:14px;color:var(--grey);margin-top:6px}
+.foot{color:var(--muted);font-size:13px;text-align:center;margin-top:30px}
+.spin{width:28px;height:28px;border:3px solid #E5E1D6;border-top-color:var(--gold);border-radius:50%;animation:sp .9s linear infinite;margin:0 auto}@keyframes sp{to{transform:rotate(360deg)}}
+.hide{display:none}
+.hrs{width:100%;border-collapse:collapse;margin:4px 0 6px}.hrs td{padding:10px 4px;border-bottom:1px solid var(--rule)}.hrs td:last-child{text-align:right;font-weight:600;color:var(--navy)}
+.btns{display:flex;gap:10px;flex-wrap:wrap}.btn.alt{background:#fff;color:var(--navy);border-color:#D6D3C9}
+textarea.in{min-height:96px;resize:vertical}
+.bad-box{background:var(--warn-bg);color:#7A4E0C;border-radius:12px;padding:16px}
+.f.hide,label.f.hide{display:none}
+.days{display:flex;flex-wrap:wrap;gap:8px;margin:2px 0 14px}.days label{display:flex;align-items:center;gap:6px;border:1px solid #D6D3C9;border-radius:10px;padding:9px 12px;cursor:pointer;background:#fff;min-height:44px}
+.days input{width:18px;height:18px;accent-color:var(--navy)}.days label:has(input:checked){border-color:var(--navy);background:#FAF8F2}
+.sick{background:#FAF8F2;border-radius:10px;padding:12px;margin:0 0 14px;font-size:15px}
+.chk{display:flex;gap:10px;align-items:center;margin:0 0 14px;font-size:15px;cursor:pointer}.chk input{width:20px;height:20px;accent-color:var(--navy)}
+</style>
+</head>
+<body>
+<header class="top"><div class="top-in"><img src="/assets/logo3-transparent.png" alt="Live 2 Help Recruitment"></div></header>
+<main id="app"><div class="center"><div class="spin"></div></div></main>
+<script>
+/* Build 95: self-certification of sickness for Perm Bridge workers. The questions follow HMRC form SC2. */
+(function(){
+  'use strict';
+  var API = 'https://api.live2helprecruitment.co.uk';
+  var qs = new URLSearchParams(location.search), T = qs.get('t') || '';
+  if(/^(localhost|127\.)/.test(location.hostname) && qs.get('api')) API = qs.get('api');
+  var app = document.getElementById('app'), D = null, busy = false;
+  var DAYS = ['', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
+  function $(id){ return document.getElementById(id); }
+  function esc(s){ return String(s == null ? '' : s).replace(/[&<>"']/g, function(c){ return {'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]; }); }
+  function call(body){
+    return fetch(API + '/api/bridge-selfcert/' + encodeURIComponent(T), {method: body ? 'POST' : 'GET', headers: body ? {'Content-Type': 'application/json'} : {}, body: body ? JSON.stringify(body) : undefined, cache: 'no-store', referrerPolicy: 'no-referrer'})
+      .then(function(r){ return r.json().catch(function(){ return {}; }).then(function(j){ if(!r.ok){ var e = new Error(j.error || 'Something went wrong'); e.code = j.code; throw e; } return j; }); });
+  }
+  function day(iso){ if(!iso) return ''; return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', {weekday: 'long', day: 'numeric', month: 'long', timeZone: 'UTC'}); }
+  function short(iso){ return new Date(iso + 'T00:00:00Z').toLocaleDateString('en-GB', {weekday: 'short', day: 'numeric', month: 'short', timeZone: 'UTC'}).replace(',', ''); }
+  function fail(msg){ app.innerHTML = '<div class="center"><div class="big">This link is not working</div><p class="lead">' + esc(msg) + '</p><p>Please call us on 01902 945444 and we will sort it out.</p></div>'; }
+  function load(){
+    if(!/^[a-f0-9]{48}$/.test(T)){ fail('The link is incomplete.'); return; }
+    call().then(function(d){ D = d; render(); }).catch(function(e){ fail(e.message); });
+  }
+  function doneView(){
+    var a = D.done || {};
+    app.innerHTML = '<p class="eyebrow">Self-certification</p><h1>Thank you' + (D.worker ? ', ' + esc(String(D.worker).split(/\s+/)[0]) : '') + '</h1>' +
+      '<div class="ok-box">Your form is with us. ' + (a.first_day ? 'Off sick from ' + esc(day(a.first_day)) + (a.still_off ? ' (still off)' : ' to ' + esc(day(a.last_day))) + '. ' : '') + 'We will email you a copy.' +
+      (a.still_off ? '<br><br>If you are still off after ' + D.max_days + ' days in a row, please get a fit note from your GP and send it to us.' : '') + '</div><p class="foot">Live 2 Help Recruitment Ltd. Questions? Call 01902 945444.</p>';
+  }
+  function yn(name, label){
+    return '<p class="q">' + label + '</p><div class="choice"><label><input type="radio" name="' + name + '" value="yes"> Yes</label><label><input type="radio" name="' + name + '" value="no"> No</label></div>';
+  }
+  function radio(name){ var x = document.querySelector('input[name="' + name + '"]:checked'); return x ? x.value : ''; }
+  function render(){
+    if(D.state === 'completed'){ doneView(); return; }
+    if(D.state === 'expired'){ app.innerHTML = '<div class="center"><div class="big">This link has expired</div><p class="lead">Please call us on 01902 945444 and we will send you a new one.</p></div>'; return; }
+    var first = String(D.worker || '').split(/\s+/)[0];
+    var sick = String(D.spell_days || '').split(',').filter(Boolean);
+    var usual = D.usual_days || [1,2,3,4,5];
+    app.innerHTML = (D.preview ? '<div class="prev">Preview: nothing can be sent here.</div>' : '') +
+      '<p class="eyebrow">Self-certification of sickness</p><h1>Your sickness form</h1>' +
+      '<p class="lead">' + (first ? 'Hi ' + esc(first) + '. ' : '') + 'For up to ' + D.max_days + ' days off sick you can sign your own sickness certificate. It takes about two minutes. We keep it with your pay records as the record of your sickness and your Statutory Sick Pay.</p>' +
+      '<div class="sick">We have you down as off sick on <b>' + sick.map(short).map(esc).join(', ') + '</b>' + (D.company ? ' while working at ' + esc(D.company) : '') + '.</div>' +
+      '<div class="card"><h2>When you were sick</h2>' +
+        '<div class="row2"><label class="f"><span>First day of sickness</span><input class="in" type="date" id="first" max="' + esc(D.today) + '" value="' + esc(D.spell_start) + '"></label>' +
+        '<label class="f"><span>Last day of sickness</span><input class="in" type="date" id="last" max="' + esc(D.today) + '" value="' + esc(D.spell_end) + '"></label></div>' +
+        '<label class="chk"><input type="checkbox" id="still"> I am still off sick</label>' +
+        '<p class="q">The days you would normally have worked</p><p class="hint" style="margin:0 0 8px">Tick every day of the week you usually work.</p><div class="days">' +
+        [1,2,3,4,5,6,7].map(function(n){ return '<label><input type="checkbox" class="ud" value="' + n + '"' + (usual.indexOf(n) >= 0 ? ' checked' : '') + '> ' + DAYS[n] + '</label>'; }).join('') + '</div></div>' +
+      '<div class="card"><h2>Your sickness</h2>' +
+        '<label class="f"><span>What was wrong with you?</span><textarea class="in" id="desc" maxlength="1000" placeholder="In your own words, for example: high temperature and a bad cough"></textarea></label>' +
+        '<p class="q">Which of these best describes it?</p><div class="choice">' + (D.reasons || []).map(function(r){ return '<label><input type="radio" name="reason" value="' + esc(r[0]) + '"> ' + esc(r[1]) + '</label>'; }).join('') + '</div>' +
+        yn('acc', 'Was it caused by an accident or injury at work?') +
+        '<label class="f hide" id="accBox"><span>What happened at work?</span><textarea class="in" id="accTxt" maxlength="1000" placeholder="Where, when and what happened"></textarea></label>' +
+        yn('doc', 'Did you see a doctor or other healthcare professional?') + '</div>' +
+      '<div class="card"><h2>Who you told</h2><p class="hint" style="margin:0 0 12px">The person you reported your sickness to, and when you told them.</p>' +
+        '<label class="f"><span>Who did you tell?</span><input class="in" id="tName" maxlength="120" placeholder="For example: Daniel Brown, or the site manager"></label>' +
+        '<div class="row2"><label class="f"><span>Date</span><input class="in" type="date" id="tDate" max="' + esc(D.today) + '" value="' + esc(D.spell_start) + '"></label><label class="f"><span>Time</span><input class="in" type="time" id="tTime" placeholder="07:30"></label></div></div>' +
+      '<div class="card"><h2>Declaration</h2><label class="consent"><input type="checkbox" id="decl"> ' + esc(D.declaration) + '</label>' +
+        '<label class="f"><span>Your full name (typed as your signature)</span><input class="in" id="sig" maxlength="120" autocomplete="name"></label>' +
+        '<div class="err" id="err"></div><button class="btn" id="go">Send my form</button></div>' +
+      '<p class="foot">Live 2 Help Recruitment Ltd. This form stays with Live 2 Help and is not shared with the company you work at. Questions? Call 01902 945444.</p>';
+    $('still').onchange = function(){ $('last').disabled = this.checked; };
+    Array.prototype.forEach.call(document.querySelectorAll('input[name="acc"]'), function(x){ x.onchange = function(){ $('accBox').classList.toggle('hide', radio('acc') !== 'yes'); }; });
+    $('go').onclick = submit;
+  }
+  function submit(){
+    if(busy) return; $('err').textContent = '';
+    var still = $('still').checked, first = $('first').value, last = $('last').value;
+    var msg = '';
+    if(!first) msg = 'Enter the first day you were sick.';
+    else if(!still && !last) msg = 'Enter the last day you were sick, or tick that you are still off sick.';
+    else if(!still && last < first) msg = 'The last day is before the first day.';
+    else {
+      var to = still ? D.today : last;
+      var len = Math.round((new Date(to + 'T00:00:00Z') - new Date(first + 'T00:00:00Z')) / 86400000) + 1;
+      if(len > D.max_days) msg = 'That is ' + len + ' days off sick. You can only self-certify up to ' + D.max_days + ' days in a row. After that we need a fit note from your doctor. Please ask your GP for one and call us on 01902 945444.';
+    }
+    if(!msg && !$('desc').value.trim()) msg = 'Tell us briefly what was wrong.';
+    if(!msg && !radio('reason')) msg = 'Choose what best describes your sickness.';
+    if(!msg && !radio('acc')) msg = 'Tell us if it was caused by an accident or injury at work.';
+    if(!msg && radio('acc') === 'yes' && !$('accTxt').value.trim()) msg = 'Tell us what happened at work.';
+    if(!msg && !radio('doc')) msg = 'Tell us if you saw a doctor or other healthcare professional.';
+    if(!msg && !$('tName').value.trim()) msg = 'Tell us who you told that you were sick.';
+    if(!msg && (!$('tDate').value || !$('tTime').value)) msg = 'Enter the date and time you told them.';
+    if(!msg && !$('decl').checked) msg = 'Please tick the declaration.';
+    if(!msg && $('sig').value.trim().length < 2) msg = 'Type your full name as your signature.';
+    if(msg){ $('err').textContent = msg; $('err').scrollIntoView({block: 'center', behavior: 'smooth'}); return; }
+    var usual = Array.prototype.map.call(document.querySelectorAll('.ud:checked'), function(x){ return Number(x.value); });
+    busy = true; $('go').disabled = true; $('go').textContent = 'Sending...';
+    call({ first_day: first, last_day: still ? '' : last, still_off: still, usual_days: usual, description: $('desc').value.trim(), reason: radio('reason'), work_accident: radio('acc'), accident_details: $('accTxt').value.trim(),
+      saw_doctor: radio('doc'), told_name: $('tName').value.trim(), told_date: $('tDate').value, told_time: $('tTime').value, declare: true, signature: $('sig').value.trim(), form_hash: D.form_hash })
+      .then(function(){ D.state = 'completed'; D.done = { first_day: first, last_day: last, still_off: still }; doneView(); window.scrollTo(0, 0); })
+      .catch(function(e){ busy = false; $('go').disabled = false; $('go').textContent = 'Send my form'; if(e.code === 'DONE'){ load(); return; } $('err').textContent = e.message; });
+  }
+  load();
+})();
+</script>
+</body>
+</html>

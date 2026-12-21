@@ -19142,7 +19142,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '18 Dec 2026 - build 92 (Perm Bridge sick days and Statutory Sick Pay from day one: sick days on each week, SSP in payroll, never invoiced, self-certification and fit note record, working days per worker, SSP settings; includes build 91 three submission versions) preview';
+var PAGE_BUILD = '21 Dec 2026 - build 95 (Perm Bridge self-certification form: Send self-certify form on a week with sick days of up to 7 days, status, remind, cancel, view the locked PDF, dates differ and accident checks; includes build 92 SSP and build 91) preview';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -19475,6 +19475,7 @@ function buildTagApply(){
     try{
       const [s, p, t, i, dc, sr, cf] = await Promise.all([api41('/api/bridge/summary'), api41('/api/bridge/placements'), api41('/api/bridge/timesheets'), api41('/api/bridge/invoices'), api41('/api/bridge/documents').catch(() => ({data:[]})), api41('/api/bridge/starters').catch(() => ({data:[], accountant_email:''})), api41('/api/bridge/confirmations').catch(() => ({data:[]}))]);
       PB.conf = cf.data || [];
+      PB.sc = await api41('/api/bridge/selfcerts').catch(() => ({data:[], weeks:[]})); // page build 95: self-certification forms
       PB.sum = s; PB.pl = p.data || []; PB.modes = p.modes || {}; PB.st = p.settings || {}; PB.ts = t.data || []; PB.inv = i.data || []; PB.docs = dc.data || []; PB.starters = sr.data || []; PB.accEmail = sr.accountant_email || ''; PB.err = '';
     }catch(e){ PB.err = e.message; }
     pbRender();
@@ -19669,14 +19670,14 @@ function buildTagApply(){
       }
       const tConf = (PB.conf || []).filter(c => c.timesheet_id === t.id);
       const tWaiting = tConf.filter(c => c.outbox_id && c.status === 'pending' && !c.sent_at).map(c => c.outbox_id);
-      o += '<div class="p41-row"><div class="m"><b>' + h(pbPName(t.placement_id)) + '</b>, week of ' + pbDate(t.week_start) + pbSickPill(t) + '<div class="s">' + t.std_hours + 'h + ' + t.ot_hours + 'h overtime' + (parseFloat(t.hol_hours) ? ' + ' + t.hol_hours + 'h holiday taken (' + pbMoney(t.hol_taken_pay) + ')' : '') + pbSickText(t) + '. Cost ' + pbMoney(t.cost) + ', charge ' + pbMoney(t.net) + ', margin ' + pbMoney(t.margin) + (t.approved_by ? (/^Auto-confirmed/.test(t.approved_by) ? '. ' + h(t.approved_by) : '. Confirmed by ' + h(t.approved_by)) : '') + (t.invoice_number ? '. Invoice ' + h(t.invoice_number) : '') + (t.pay_run ? '. In the payroll for the week of ' + pbDate(String(t.pay_run).slice(3)) : (t.payroll_month ? '. Paid in the ' + h(t.payroll_month) + ' monthly payroll' : '')) + '</div>' + pbConfLine(t) + '</div>' +
+      o += '<div class="p41-row"><div class="m"><b>' + h(pbPName(t.placement_id)) + '</b>, week of ' + pbDate(t.week_start) + pbSickPill(t) + '<div class="s">' + t.std_hours + 'h + ' + t.ot_hours + 'h overtime' + (parseFloat(t.hol_hours) ? ' + ' + t.hol_hours + 'h holiday taken (' + pbMoney(t.hol_taken_pay) + ')' : '') + pbSickText(t) + '. Cost ' + pbMoney(t.cost) + ', charge ' + pbMoney(t.net) + ', margin ' + pbMoney(t.margin) + (t.approved_by ? (/^Auto-confirmed/.test(t.approved_by) ? '. ' + h(t.approved_by) : '. Confirmed by ' + h(t.approved_by)) : '') + (t.invoice_number ? '. Invoice ' + h(t.invoice_number) : '') + (t.pay_run ? '. In the payroll for the week of ' + pbDate(String(t.pay_run).slice(3)) : (t.payroll_month ? '. Paid in the ' + h(t.payroll_month) + ' monthly payroll' : '')) + '</div>' + pbConfLine(t) + pbScLine(t) + '</div>' +
         '<div class="p41-bar"><span class="p41-pill ' + (t.status === 'draft' ? 'warn' : 'ok') + '">' + h(t.status) + '</span>' +
         (t.status === 'draft' ? '<button class="p41-btn sm" onclick="pb77.editSheet(\'' + t.id + '\')">Edit</button>' +
           (tWaiting.length ? '<button class="gold-btn" onclick="pb77.reviewConf(\'' + t.id + '\')">Review and send (' + tWaiting.length + ')</button>' : '<button class="p41-btn sm" onclick="pb77.ask(\'' + t.id + '\')">' + (tConf.length ? 'Send to confirm again' : 'Send to confirm') + '</button>') +
           '<button class="p41-btn sm" onclick="pb77.approve(\'' + t.id + '\')">Client confirmed</button><button class="p41-btn sm" onclick="pb77.delSheet(\'' + t.id + '\')">Delete</button>' : '') +
         (t.status === 'approved' ? '<button class="p41-btn sm" onclick="pb77.invoiceSheet(\'' + t.id + '\')">Raise invoice</button>' : '') +
         (t.status !== 'draft' && !t.pay_run && !t.payroll_month ? '<button class="p41-btn sm" onclick="pb77.sickDays(\'' + t.id + '\')">Sick days</button>' : '') +
-        (String(t.sick_dates || '') ? '<button class="p41-btn sm" onclick="pb77.sickRecord(\'' + t.id + '\')">Sick record</button>' : '') + '</div></div>';
+        (String(t.sick_dates || '') ? pbScButtons(t) + '<button class="p41-btn sm" onclick="pb77.sickRecord(\'' + t.id + '\')">Sick record</button>' : '') + '</div></div>';
     });
     return o + '</div></div>';
   }
@@ -19713,6 +19714,37 @@ function buildTagApply(){
   /* ---- build 78: weekly payroll ---- */
   const PB_CONF_LABEL = {pending:'Waiting', confirmed:'Confirmed', queried:'Queried', auto:'Auto-confirmed', resolved:'Query sorted'};
   const PB_CONF_CLS = {pending:'', confirmed:'ok', queried:'warn', auto:'ok', resolved:'ok'};
+  // page build 95: the self-certification form for the spell a week's sick days belong to
+  const PB_SC_CLS = {draft:'warn', sent:'', opened:'', completed:'ok', expired:'warn', cancelled:''};
+  const pbScWeek = t => ((PB.sc && PB.sc.weeks) || []).find(w => w.timesheet_id === t.id) || null;
+  function pbScLine(t){
+    const w = pbScWeek(t); if(!w) return '';
+    const c = w.cert, sp = w.spell || {};
+    const span = sp.start ? pbDate(sp.start) + (sp.end !== sp.start ? ' to ' + pbDate(sp.end) : '') + ' (' + sp.length + ' day' + (sp.length === 1 ? '' : 's') + ')' : '';
+    if(!c) return w.can_send ? '<div class="s" style="font-size:12.5px;color:var(--muted);margin-top:3px">Self-certification: not sent yet. Spell ' + span + '.</div>' : (/fit note from their doctor/.test(w.reason) ? '<div class="s" style="font-size:12.5px;color:#A86B12;margin-top:3px">' + h(w.reason) + '</div>' : '');
+    let o = '<div class="s" style="font-size:12.5px;display:flex;gap:6px;flex-wrap:wrap;align-items:center;margin-top:3px"><span>Self-certification:</span><span class="p41-pill ' + (PB_SC_CLS[c.state] || '') + '" title="' + h(c.sent_to || '') + '">' + h(c.state === 'draft' ? 'Email waiting in Emails to review' : c.state_label) + '</span>';
+    if(c.state === 'sent' || c.state === 'opened') o += '<span style="color:var(--muted)">sent ' + pbDate(String(c.sent_at).slice(0, 10)) + ', link works until ' + pbDate(String(c.expires_at).slice(0, 10)) + (c.reminded_at ? ', reminded ' + pbDate(String(c.reminded_at).slice(0, 10)) : '') + '</span>';
+    if(c.state === 'completed' && c.summary){ const a = c.summary; o += '<span style="color:var(--muted)">' + h(pbDate(a.first_day)) + (a.still_off ? ', still off' : ' to ' + h(pbDate(a.last_day))) + '. ' + h(a.reason) + '. Signed by ' + h(a.signature) + ' ' + pbDate(String(c.submitted_at).slice(0, 10)) + '</span>'; }
+    if(c.dates_differ && !c.differ_checked_at) o += '<span class="p41-pill warn" style="white-space:normal">Dates differ: ' + h(c.differ_text) + '</span>';
+    if(c.work_accident && !c.accident_checked_at) o += '<span class="p41-pill warn">Accident at work reported</span>';
+    if(c.state === 'expired' || c.state === 'cancelled') o += '<span style="color:var(--muted)">Spell ' + span + '</span>';
+    return o + '</div>';
+  }
+  function pbScButtons(t){
+    const w = pbScWeek(t); if(!w) return '';
+    const c = w.cert, id = '\'' + t.id + '\'';
+    let o = '';
+    if(w.can_send) o += '<button class="gold-btn" onclick="pb77.scSend(' + id + ')"' + (w.worker_email ? '' : ' title="Add the worker\'s email on the placement first"') + '>Send self-certify form</button>';
+    if(!c) return o;
+    const cid = '\'' + c.id + '\'';
+    if(c.state === 'draft' && c.outbox_id) o += '<button class="gold-btn" onclick="pb77.review(\'' + c.outbox_id + '\')">Review and send form</button>';
+    if(c.state === 'sent' || c.state === 'opened') o += c.outbox_id ? '<button class="gold-btn" onclick="pb77.review(\'' + c.outbox_id + '\')">Review and send reminder</button>' : '<button class="p41-btn sm" onclick="pb77.scRemind(' + id + ')">Remind</button>';
+    if(['draft','sent','opened'].includes(c.state)) o += '<button class="p41-btn sm" onclick="pb77.scCancel(' + cid + ')">Cancel link</button>';
+    if(c.state === 'completed') o += '<button class="p41-btn sm" onclick="pb77.scPdf(' + cid + ')">View form</button>' + (c.copy_sent_at ? '' : (c.outbox_id ? '' : '<button class="p41-btn sm" onclick="pb77.scCopy(' + cid + ')">Send their copy</button>'));
+    if(c.state === 'completed' && c.dates_differ && !c.differ_checked_at) o += '<button class="p41-btn sm" onclick="pb77.scChecked(' + cid + ', \'dates\')">Dates checked</button>';
+    if(c.state === 'completed' && c.work_accident && !c.accident_checked_at) o += '<button class="p41-btn sm" onclick="pb77.scChecked(' + cid + ', \'accident\')">Accident checked</button>';
+    return o;
+  }
   function pbConfLine(t){
     const cs = (PB.conf || []).filter(c => c.timesheet_id === t.id);
     if(!cs.length) return t.status === 'draft' ? '<div class="s" style="color:var(--muted);font-size:12.5px">Not sent to be confirmed.</div>' : '';
@@ -19952,6 +19984,13 @@ function buildTagApply(){
     // page build 92: sick days after confirmation, and the self-certification or fit note record
     sickDays: id => { PB.sickTs = id || ''; PB.evTs = ''; pbRender(); },
     sickRecord: id => { PB.evTs = id || ''; PB.sickTs = ''; pbRender(); },
+    // page build 95: the self-certification form. Every email waits in Emails to review and opens straight away to read
+    scSend: id => { const w = pbScWeek(PB.ts.find(x => x.id === id) || {}) || {}; const sp = w.spell || {}; if(!w.worker_email){ toast41('The worker has no email address. Edit the placement and add it first.'); return; } if(confirm('Send ' + pbPName((PB.ts.find(x => x.id === id) || {}).placement_id) + ' the self-certification form for ' + pbDate(sp.start) + (sp.end !== sp.start ? ' to ' + pbDate(sp.end) : '') + '?\n\nThe email opens for you to read first. It goes to ' + w.worker_email + '. The link works for 14 days and the completed form stays internal.')) pbDo(async () => { const r = await post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/selfcert', {}); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else if(r.message) toast41(r.message); return r; }, ''); },
+    scRemind: id => pbDo(async () => { const r = await post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/selfcert', {remind: true}); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else if(r.message) toast41(r.message); return r; }, ''),
+    scCancel: id => { if(confirm('Cancel this self-certification link? It stops working straight away. You can then send a new one from the week.')) pbDo(() => post41('/api/bridge/selfcerts/' + encodeURIComponent(id) + '/cancel', {}), 'Link cancelled.'); },
+    scCopy: id => pbDo(async () => { const r = await post41('/api/bridge/selfcerts/' + encodeURIComponent(id) + '/copy', {}); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else if(r.message) toast41(r.message); return r; }, ''),
+    scPdf: id => window.open(authUrl(API_BASE + '/api/bridge/selfcerts/' + encodeURIComponent(id) + '/pdf'), '_blank'),
+    scChecked: (id, what) => { const n = prompt(what === 'dates' ? 'What did you find? (kept on the record, for example: timesheet right, they misremembered)' : 'What did you do? (kept on the record, for example: checked with Shaun, in the accident book)'); if(n !== null) pbDo(() => post41('/api/bridge/selfcerts/' + encodeURIComponent(id) + '/checked', {what, note: n}), 'Saved.'); },
     saveSick: id => pbDo(async () => { const t0 = PB.ts.find(x => x.id === id) || {}; const r = await b2Api('/api/bridge/timesheets/' + encodeURIComponent(id) + '/sick', {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({sick_dates: pbSickRead('pbLtSk', t0.week_start)})}); PB.sickTs = ''; return r; }, 'Sick days saved. The invoice is unchanged.'),
     saveEvidence: id => pbDo(async () => { const r = await post41('/api/bridge/timesheets/' + encodeURIComponent(id) + '/sick-evidence', {evidence: pbVal('pbEvK'), note: pbVal('pbEvN')}); PB.evTs = ''; return r; }, 'Sickness record saved.'),
     saveSheet: id => pbDo(async () => { const t0 = PB.ts.find(x => x.id === id) || {}; const r = await b2Api('/api/bridge/timesheets/' + encodeURIComponent(id), {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify({std_hours: pbVal('pbEdS'), ot_hours: pbVal('pbEdO') || 0, hol_hours: pbVal('pbEdH') || 0, sick_dates: pbSickRead('pbEdSk', t0.week_start)})}); PB.editTs = ''; if(r.restarted) pbAskResult(r.ask, '', true); else toast41('Hours saved.'); return r; }, ''),
