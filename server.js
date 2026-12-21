@@ -18951,7 +18951,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '21 Dec 2026 - build 95 (Perm Bridge online self-certification of sickness: Send self-certify form on a week with sick days, the worker fills it in on their phone, 14 day single use link, locked PDF kept internal, sick record set to self-certified, dates differ and accident at work alerts)';
+const SERVER_BUILD = '21 Dec 2026 - build 96 (Venesta contact emails to @cintergroup.co.uk: dry run emailed to Daniel Brown first, MSF left as it is, old addresses kept as mail sync aliases; includes build 95)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
