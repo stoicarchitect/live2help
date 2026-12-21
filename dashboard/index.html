@@ -19106,7 +19106,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '21 Dec 2026 - build 98.1 (client groups in the client and CRM lists: Cintergroup parent row with website and head office, + to open its companies, Cintergroup head office listed first; includes build 98)';
+var PAGE_BUILD = '21 Dec 2026 - build 99 (Perm Bridge: Change address in the review pop-up, Invoice to keeps an address that is not a client contact as Another address; includes build 98.1: client groups in the client and CRM lists: Cintergroup parent row with website and head office, + to open its companies, Cintergroup head office listed first; includes build 98)';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -19244,6 +19244,9 @@ function buildTagApply(){
   const days41 = s => { const d = D41(s); return isNaN(d) ? null : Math.round((D41(todayISO41()) - d) / 864e5); };
   const toast41 = m => (typeof showToast === 'function') ? showToast(m) : null;
   const api41 = (p, o) => b2Api(p, o);
+  // build 99: a saved invoice address that is not one of the client's contacts stays as it is, as "Another address"
+  const pbSameAddr = (a, b) => String(a || '').trim().toLowerCase() === String(b || '').trim().toLowerCase();
+  const pbBcOther = f => !!String(f.billing_email || '').trim() && !pbContacts(f.company).some(x => pbSameAddr(x.email, f.billing_email));
   const post41 = (p, b) => b2Post(p, b);
   const norm41 = s => String(s || '').toLowerCase().replace(/\b(ltd|limited|plc|llp|uk|group)\b/g,'').replace(/[^a-z0-9]+/g,' ').trim();
   const money41 = n => '£' + Number(n || 0).toLocaleString('en-GB', {minimumFractionDigits: Number(n) % 1 ? 2 : 0, maximumFractionDigits: 2});
@@ -19782,7 +19785,8 @@ function buildTagApply(){
       fld('pbF_val', 'Margin per hour (£), or the amount', f.charge_value, 'size="8" onkeydown="pb77.typedMargin()"') + '<span id="pbF_band" class="s" style="font-size:12.5px;color:var(--muted);padding-bottom:8px"></span></div>';
     o += '<div class="p41-bar" style="align-items:flex-end"><label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Hours confirmed by (site manager at the client)<select class="p41-in" id="pbF_hc" onchange="pb77.hcPick()"><option value="">' + (f.company ? 'Choose who confirms the hours' : 'Choose the client first') + '</option>' + pbContacts(f.company).map(x => '<option value="' + h(x.email) + '"' + (x.email === f.hours_confirm_email ? ' selected' : '') + '>' + h(x.name) + ' (' + h(x.email) + ')' + (x.via ? ' - linked' : '') + '</option>').join('') + '<option value="__other"' + (f.hours_confirm_name && !pbContacts(f.company).some(x => x.email === f.hours_confirm_email) ? ' selected' : '') + '>Someone else (type their details)</option></select></label>' +
       '<span id="pbHcOther" style="display:' + (f.hours_confirm_name && !pbContacts(f.company).some(x => x.email === f.hours_confirm_email) ? 'flex' : 'none') + ';gap:8px;align-items:flex-end">' + fld('pbF_hcn', 'Site manager name', f.hours_confirm_name, 'size="18"') + fld('pbF_hce', 'Site manager email', f.hours_confirm_email, 'size="24"') + '</span></div>';
-    o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_terms', 'Payment terms (days)', f.terms_days || PB.st.terms_days || 7, 'size="6"') + '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Invoice to (contact at the client)<select class="p41-in" id="pbF_contact" onchange="pb77.prev()"><option value="">' + (f.company ? 'Choose contact' : 'Choose the client first') + '</option>' + pbContacts(f.company).map(x => '<option value="' + h(x.email) + '"' + (x.email === f.billing_email ? ' selected' : '') + '>' + h(x.name) + ' (' + h(x.email) + ')' + (x.via ? ' - linked' : '') + '</option>').join('') + '</select></label>' + fld('pbF_po', 'Client PO number (only if they gave you one)', f.po_number, 'size="12"') + fld('pbF_wemail', 'Worker email (for the contract link)', f.worker_email, 'size="26"') +
+    o += '<div class="p41-bar" style="align-items:flex-end">' + fld('pbF_terms', 'Payment terms (days)', f.terms_days || PB.st.terms_days || 7, 'size="6"') + '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Invoice to (contact at the client)<select class="p41-in" id="pbF_contact" onchange="pb77.bcPick();pb77.prev()"><option value="">' + (f.company ? 'Choose contact' : 'Choose the client first') + '</option>' + pbContacts(f.company).map(x => '<option value="' + h(x.email) + '"' + (pbSameAddr(x.email, f.billing_email) ? ' selected' : '') + '>' + h(x.name) + ' (' + h(x.email) + ')' + (x.via ? ' - linked' : '') + '</option>').join('') + '<option value="__other"' + (pbBcOther(f) ? ' selected' : '') + '>Another address (type it)</option></select></label>' +
+      '<span id="pbBcOther" style="display:' + (pbBcOther(f) ? 'flex' : 'none') + ';gap:8px;align-items:flex-end">' + fld('pbF_bcn', 'Invoice contact name', f.billing_name, 'size="18"') + fld('pbF_bce', 'Invoice email', f.billing_email, 'size="26"') + '</span>' + fld('pbF_po', 'Client PO number (only if they gave you one)', f.po_number, 'size="12"') + fld('pbF_wemail', 'Worker email (for the contract link)', f.worker_email, 'size="26"') +
       '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Pay frequency<select class="p41-in" id="pbF_pfreq"><option value="weekly"' + (f.pay_frequency !== 'monthly' ? ' selected' : '') + '>Weekly, every Friday (Perm Bridge payroll)</option><option value="monthly"' + (f.pay_frequency === 'monthly' ? ' selected' : '') + '>Monthly, with the team payroll</option></select></label>' +
       '<label style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Holiday<select class="p41-in" id="pbF_hmode" onchange="pb77.prev()"><option value="accrued"' + (f.holiday_mode !== 'rolled' ? ' selected' : '') + '>Accrued, paid when taken (usual)</option><option value="rolled"' + (f.holiday_mode === 'rolled' ? ' selected' : '') + '>Rolled up into each week (irregular hours only)</option></select></label>' +
       '<span style="display:flex;flex-direction:column;gap:3px;font-size:12.5px">Days they normally work (for sick pay)<span style="display:flex;gap:6px">' + PB_DAYS.map((d, i) => '<label style="font-size:12.5px"><input type="checkbox" id="pbF_qd' + (i + 1) + '"' + (pbQual(f).includes(i + 1) ? ' checked' : '') + '> ' + d + '</label>').join('') + '</span></span>' +
@@ -19794,7 +19798,7 @@ function buildTagApply(){
   function pbRead(){
     const g = pbVal;
     return { candidate_name: g('pbF_name'), candidate_ref: PB.form.candidate_ref || '', company: PB.form.company || g('pbF_company'), role: g('pbF_role'), start_date: g('pbF_start'), planned_transfer_date: g('pbF_transfer'), assignment_type: g('pbF_type'), client_found: !!($('pbF_found') && $('pbF_found').checked), ext_hire_until: g('pbF_type') === 'cover' ? g('pbF_ext') : '', site_address: g('pbF_site'), ...($('pbF_gstart') ? {guarantee_start: g('pbF_gstart')} : {}),
-      pay_rate: g('pbF_pay'), hours_per_week: g('pbF_hours'), charge_mode: g('pbF_mode'), charge_value: g('pbF_val'), terms_days: g('pbF_terms'), billing_name: pbContactName(g('pbF_contact'), PB.form.company || g('pbF_company')), billing_email: g('pbF_contact'), po_number: g('pbF_po'), worker_email: g('pbF_wemail'), hours_confirm_name: (g('pbF_hc') === '__other' || !g('pbF_hc')) ? g('pbF_hcn') : pbContactName(g('pbF_hc'), PB.form.company || g('pbF_company')), hours_confirm_email: (g('pbF_hc') === '__other' || !g('pbF_hc')) ? g('pbF_hce') : g('pbF_hc'),
+      pay_rate: g('pbF_pay'), hours_per_week: g('pbF_hours'), charge_mode: g('pbF_mode'), charge_value: g('pbF_val'), terms_days: g('pbF_terms'), billing_name: g('pbF_contact') === '__other' ? g('pbF_bcn') : pbContactName(g('pbF_contact'), PB.form.company || g('pbF_company')), billing_email: g('pbF_contact') === '__other' ? g('pbF_bce') : g('pbF_contact'), po_number: g('pbF_po'), worker_email: g('pbF_wemail'), hours_confirm_name: (g('pbF_hc') === '__other' || !g('pbF_hc')) ? g('pbF_hcn') : pbContactName(g('pbF_hc'), PB.form.company || g('pbF_company')), hours_confirm_email: (g('pbF_hc') === '__other' || !g('pbF_hc')) ? g('pbF_hce') : g('pbF_hc'),
       holiday_mode: g('pbF_hmode') === 'rolled' ? 'rolled' : 'accrued', pay_frequency: g('pbF_pfreq') === 'monthly' ? 'monthly' : 'weekly', qual_days: [1,2,3,4,5,6,7].filter(n => $('pbF_qd' + n) && $('pbF_qd' + n).checked).join(',') || '1,2,3,4,5', pension_on: !!($('pbF_pen') && $('pbF_pen').checked), ni_exempt: !!($('pbF_ni') && $('pbF_ni').checked) };
   }
   function pbContacts(company){ return company && typeof invContactsFor === 'function' ? invContactsFor(company) : []; }
@@ -19901,9 +19905,11 @@ function buildTagApply(){
     savePlacement: async () => {
       const b = pbRead(); const id = PB.form.id;
       try{
-        if(id) await api41('/api/bridge/placements/' + encodeURIComponent(id), {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(b)});
+        let r = null;
+        if(id) r = await api41('/api/bridge/placements/' + encodeURIComponent(id), {method:'PUT', headers:{'Content-Type':'application/json'}, body: JSON.stringify(b)});
         else await post41('/api/bridge/placements', b);
-        PB.form = null; toast41('Saved.'); await pbLoad();
+        const moved = (r && r.readdressed) || []; // build 99: waiting invoice emails follow a new invoice contact
+        PB.form = null; toast41(moved.length ? 'Saved. Invoice email' + (moved.length === 1 ? ' ' : 's ') + moved.join(', ') + ' waiting to be sent now go' + (moved.length === 1 ? 'es' : '') + ' to ' + (b.billing_email || 'the new contact') + '.' : 'Saved.'); await pbLoad();
       }catch(e){ const x = $('pbFErr'); if(x) x.textContent = e.message; }
     },
     end: id => { const r = prompt('Why is this bridge ending?'); if(r) pbDo(() => post41('/api/bridge/placements/' + encodeURIComponent(id) + '/end', {reason:r}), 'Bridge ended.'); },
@@ -19928,6 +19934,7 @@ function buildTagApply(){
       if(!finGet('l2h-payroll-email')){ toast41('Add your accountant\'s email first: KPI Reporting, Payroll, Accountant details.'); return; }
       pbDo(async () => { const r = await post41('/api/bridge/starters/' + encodeURIComponent(id) + '/email-accountant', {}); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else toast41(r.message); return r; }, '');
     },
+    bcPick: () => { const o = $('pbF_contact'); const x = $('pbBcOther'); if(x) x.style.display = o && o.value === '__other' ? 'flex' : 'none'; }, // build 99
     hcPick: () => { const o = $('pbF_hc'); const x = $('pbHcOther'); if(x) x.style.display = o && o.value === '__other' ? 'flex' : 'none'; },
     docMake: async (pid, kind, send) => {
       const p = PB.pl.find(x => x.id === pid) || {}; const body = {kind, send: !!send};
@@ -24935,7 +24942,7 @@ var BG47 = {missed:{}, lastOps:Date.now()};
 var RV = {cfg:null, items:[], i:0, viewed:{}, checked:false, busy:false, err:'', draft:null};
 function rvShowText(t){ return String(t || '').split('{{PORTAL_LINK}}').join('[their personal secure link is added when it is sent]'); }
 function rvOpen(cfg){
-  RV.cfg = cfg; RV.items = cfg.items || []; RV.i = 0; RV.viewed = {0:true}; RV.checked = false; RV.busy = false; RV.err = ''; RV.draft = null;
+  RV.cfg = cfg; RV.items = cfg.items || []; RV.i = 0; RV.viewed = {0:true}; RV.checked = false; RV.busy = false; RV.err = ''; RV.draft = null; RV.addr = null;
   rvRender();
 }
 function rvAllViewed(){ return RV.items.every((_, i) => RV.viewed[i]); }
@@ -24951,7 +24958,7 @@ function rvRender(){
     (c.intro ? '<div class="b46-sub">' + esc(c.intro) + '</div>' : '') + '</div>' +
     '<button onclick="rvClose()" style="background:none;border:none;font-size:22px;cursor:pointer;color:#999;align-self:flex-start;">&times;</button></div>' +
     tabs +
-    '<div class="rv-meta"><div><b>From</b>' + esc(it.from || '') + '</div><div><b>To</b>' + esc(it.to || '') + '</div><div><b>Subject</b><strong>' + esc(it.subject || '') + '</strong></div>' +
+    '<div class="rv-meta"><div><b>From</b>' + esc(it.from || '') + '</div>' + rvAddrHtml(it, c) + '<div><b>Subject</b><strong>' + esc(it.subject || '') + '</strong></div>' +
     '<div><b>Attached</b>' + (atts || '<span class="b46-sub">Nothing attached</span>') + '</div></div>' +
     '<div class="rv-body">' + esc(rvShowText(it.text)) + '</div>' +
     (it.canNote && c.noteId ? '<div class="rv-note"><label>Your personal note (optional). It is added to the email above.</label><textarea id="rvNote" rows="4" maxlength="2500" oninput="rvNoteInput(this.value)" placeholder="For example: well done on the placement this month. Let us catch up on Thursday.">' + esc(RV.draft !== null ? RV.draft : (it.note || '')) + '</textarea>' +
@@ -24967,6 +24974,27 @@ function rvRender(){
       '<button class="b46-btn gold" id="rvSend" onclick="rvSend()" ' + ((RV.busy || !RV.checked) ? 'disabled' : '') + '>' + (RV.busy ? 'Sending...' : esc(c.sendLabel || 'Send now')) + '</button></div>';
 }
 function rvClose(){ if(RV.busy) return; b46Close('rvOv'); }
+// Build 99 (page): change who a waiting Perm Bridge email goes to, right here in the review
+function rvAddrHtml(it, c){
+  const can = it.canAddress && c.addressId;
+  if(RV.addr && can) return '<div><b>To</b><input id="rvTo" type="email" value="' + esc(RV.addr.to) + '" style="width:100%;max-width:340px;padding:5px 7px;border:1px solid var(--gold);border-radius:2px;font-size:13px;"></div>' +
+    '<div><b>Cc</b><input id="rvCc" type="text" value="' + esc(RV.addr.cc) + '" placeholder="Optional, separate with commas" style="width:100%;max-width:340px;padding:5px 7px;border:1px solid #ddd;border-radius:2px;font-size:13px;"></div>' +
+    '<div><b></b><span style="display:inline-flex;gap:8px;"><button class="b46-btn gold" onclick="rvAddrSave()" ' + (RV.busy ? 'disabled' : '') + '>Use this address</button><button class="b46-btn" onclick="RV.addr=null;rvRender()" ' + (RV.busy ? 'disabled' : '') + '>Cancel</button></span></div>';
+  return '<div><b>To</b>' + esc(it.to || '') + (can ? ' <button class="b46-btn" style="padding:2px 9px;font-size:11.5px;margin-left:8px;" onclick="rvAddrEdit()" ' + (RV.busy ? 'disabled' : '') + '>Change address</button>' : '') + '</div>' +
+    (it.cc ? '<div><b>Cc</b>' + esc(it.cc) + '</div>' : '');
+}
+function rvAddrEdit(){ const it = RV.items[RV.i] || {}; RV.addr = {to: it.to || '', cc: it.cc || ''}; RV.err = ''; rvRender(); const f = document.getElementById('rvTo'); if(f){ f.focus(); f.select(); } }
+async function rvAddrSave(){
+  if(RV.busy || !RV.cfg.addressId) return;
+  const to = ((document.getElementById('rvTo') || {}).value || '').trim(), cc = ((document.getElementById('rvCc') || {}).value || '').trim();
+  RV.addr = {to, cc}; RV.busy = true; RV.err = ''; rvRender();
+  try{
+    const j = await b2Post('/api/outbox/' + encodeURIComponent(RV.cfg.addressId) + '/address', {to, cc});
+    RV.items[RV.i] = j.item; RV.cfg.token = j.token; RV.cfg.title = (j.item.label || 'Email') + ' to ' + j.item.to; RV.addr = null; RV.checked = false; RV.busy = false;
+    showToast('Address changed. Read the email again, then tick to send');
+    rvRender();
+  }catch(e){ RV.busy = false; RV.err = e.message; rvRender(); }
+}
 // Build 65 (page): Daniel Brown's note on Ella's performance report. The server checks it for money wording and rebuilds the email.
 function rvNoteInput(v){
   RV.draft = v; RV.checked = false;
@@ -24987,6 +25015,7 @@ async function rvSaveNote(){
 }
 async function rvSend(){
   if(!RV.checked || !rvAllViewed()) return;
+  if(RV.addr){ RV.err = 'Press Use this address to keep the new address, or Cancel, then send.'; rvRender(); return; }
   if(rvNoteUnsaved()){ RV.checked = false; RV.err = 'Your note has changes that are not saved yet. Save the note, read the email again, then send.'; rvRender(); return; }
   RV.busy = true; RV.err = ''; rvRender();
   try{ await RV.cfg.onSend(RV.cfg.token); RV.busy = false; b46Close('rvOv'); }
@@ -25026,7 +25055,7 @@ async function outboxReview(id, inline){
   try{
     const j = await b2Api('/api/outbox/' + encodeURIComponent(id));
     b46Close('obOv');
-    rvOpen({title: (j.item.label || 'Email') + ' to ' + j.item.to, intro: 'Read it exactly as they will get it.', items: [j.item], token: j.token, sendLabel: 'Send now', noteId: j.item.canNote ? id : '',
+    rvOpen({title: (j.item.label || 'Email') + ' to ' + j.item.to, intro: 'Read it exactly as they will get it.' + (j.item.canAddress ? ' To send it somewhere else, press Change address.' : ''), items: [j.item], token: j.token, sendLabel: 'Send now', noteId: j.item.canNote ? id : '', addressId: j.item.canAddress ? id : '',
       onSend: async tok => { await b2Post('/api/outbox/' + encodeURIComponent(id) + '/send', {reviewToken: tok}); showToast('Email sent'); await obxLoad(true); if(typeof renderHome === 'function') renderHome(); if(typeof inv78Visible === 'function' && inv78Visible()) loadInvoices(); else if(inline && window.pb77 && pb77.reload) pb77.reload(); else outboxOpen(); },
       onSkip: async () => { await b2Post('/api/outbox/' + encodeURIComponent(id) + '/skip', {}); showToast('Skipped'); await obxLoad(true); if(typeof renderHome === 'function') renderHome(); if(typeof inv78Visible === 'function' && inv78Visible()) loadInvoices(); else if(inline && window.pb77 && pb77.reload) pb77.reload(); else outboxOpen(); }});
   }catch(e){ showToast(e.message); if(!inline) outboxOpen(); }

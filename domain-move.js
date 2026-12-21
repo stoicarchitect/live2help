@@ -17,12 +17,16 @@ const isEmail = e => /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(String(e || '').trim());
 
 export function planDomainMove(src, opts) {
   const newDomain = lc(opts.newDomain);
-  const isTarget = c => opts.target.test(String(c || '')) && !opts.exclude.test(String(c || ''));
-  const isExcluded = c => opts.exclude.test(String(c || ''));
+  const exclude = opts.exclude || /$^/; // build 99: nothing excluded unless given
+  const isTarget = c => opts.target.test(String(c || '')) && !exclude.test(String(c || ''));
+  const isExcluded = c => exclude.test(String(c || ''));
+  // build 99: only some people (onlyName), and some addresses never move (keep), e.g. MSF: Shaun only, accounts@ stays
+  const keep = new Set((opts.keep || []).map(lc));
+  const named = n => !opts.onlyName || opts.onlyName.test(String(n || ''));
   const map = new Map(); // old email -> { old, new, name, company }
   const add = (email, name, company) => {
     const e = lc(email);
-    if (!isEmail(e) || domainOf(e) === newDomain || map.has(e)) return;
+    if (!isEmail(e) || domainOf(e) === newDomain || map.has(e) || keep.has(e) || !named(name)) return;
     map.set(e, { old: e, new: `${localOf(e)}@${newDomain}`, name: name || '', company: company || '' });
   };
   (src.clientRows || []).forEach(r => { if (isTarget(r.company)) add(r.email, r.contactName, r.company); });
@@ -63,6 +67,15 @@ export function planDomainMove(src, opts) {
     if (!isTarget(o.company)) return;
     const rec = o.recipients || {};
     ['signatory', 'welcome'].forEach(f => { const m = rec[f] && moved(rec[f].email); if (m) changes.push({ where: 'Onboarding', id: o.client_id, field: f, name: rec[f].name || m.name, company: o.company, old: m.old, new: m.new }); });
+  });
+  // build 99: Perm Bridge placements (invoice contact and who confirms the hours) and Perm Bridge emails still waiting
+  (src.bridgePlacements || []).forEach(p => {
+    ['billing_email', 'hours_confirm_email'].forEach(f => { const m = moved(p[f]); if (m) changes.push({ where: 'Perm Bridge', id: p.id, field: f, name: p.candidate_name ? `${m.name || m.old} (for ${p.candidate_name})` : m.name, company: p.company, old: m.old, new: m.new }); });
+  });
+  (src.waitingMail || []).forEach(o => {
+    let pl; try { pl = JSON.parse(o.payload || '{}'); } catch (e) { return; }
+    const m = moved(pl.to) || moved(o.to);
+    if (m) changes.push({ where: 'Emails to review', id: o.id, name: m.name, company: o.company || '', old: m.old, new: m.new });
   });
   return { addresses: [...map.values()], changes, notes };
 }

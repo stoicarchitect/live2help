@@ -43,6 +43,7 @@ import * as bridgePay from './bridge-payroll.js'; // build 78: Perm Bridge weekl
 import * as ssp from './ssp.js'; // build 92: Statutory Sick Pay for Perm Bridge workers
 import { planDomainMove, domainMoveText } from './domain-move.js'; // build 96: Venesta emails to @cintergroup.co.uk
 import * as selfCert from './selfcert.js'; // build 95: online self-certification of sickness
+import * as bridgeAddr from './bridge-address.js'; // build 99: who a Perm Bridge email goes to, and changing it in review
 import { scoreCredit, termsGate as creditTermsGate, worsened as creditWorsened } from './credit-check.js'; // build 76.6
 import { computeOwnerKpi, computeMyKpi, vatAlertsDue, vatAlertText, monthKey, KPI_SETTING_DEFAULTS, KPI_SETTING_KEYS, personKey } from './kpi-owner.js'; // build 62
 
@@ -11275,6 +11276,14 @@ async function domainMoveRun() {
       return;
     }
     if (!plan.addresses.length) { await settingsTable.upsert({ id: DOMAIN_MOVE_KEY, value: 'nothing to move ' + new Date().toISOString(), updated_by: 'system' }); return; }
+    const done = await domainMoveApply(plan, 'build 96, Cintergroup');
+    await settingsTable.upsert({ id: DOMAIN_MOVE_KEY, value: new Date().toISOString(), updated_by: 'system' });
+    await mailDan('Done: Venesta email addresses moved to @cintergroup.co.uk', `${done.length} change(s) made and recorded in the audit trail.\n\n${text}`);
+    console.log(`Domain move done: ${done.length} change(s)`);
+  } catch (e) { console.error('Domain move (build 96):', e.message); }
+}
+// build 99: writes a planned address move everywhere it was found. Used by build 96 (Venesta) and build 99 (Shaun at MSF)
+async function domainMoveApply(plan, label) {
     const sheets = getSheetsClient();
     const done = [];
     // Clients and Lead Clients: column G is the email
@@ -11313,16 +11322,32 @@ async function domainMoveRun() {
       for (const c of bill) { await pool.query(`update client_billing set ${c.field === 'ap_email' ? 'ap_email' : 'billing_email'} = $2, updated_by = 'system', updated_at = now() where client_id = $1`, [c.id, c.new]); done.push(c); }
       for (const c of onb) { await onbUpdate(pool, c.id, cur => { const rec = { ...(cur.recipients || {}) }; rec[c.field] = { ...(rec[c.field] || {}), email: c.new }; return { ...cur, recipients: rec }; }); done.push(c); }
     }
-    done.forEach(c => auditLog('system', 'updated', 'email address', `${c.name || c.old} - ${c.company || ''}`, `${c.where}${c.field ? ' ' + c.field : ''}: ${c.old} to ${c.new} (build 96, Cintergroup)`));
+    // build 99: Perm Bridge placements and Perm Bridge emails still waiting to be sent
+    const bp = plan.changes.filter(c => c.where === 'Perm Bridge');
+    if (bp.length) {
+      const pls = await bridgePlacementsTable.list();
+      for (const id of [...new Set(bp.map(c => c.id))]) {
+        const cur = pls.find(x => x.id === id); if (!cur) continue;
+        const next = { ...cur, updated_at: new Date().toISOString() };
+        bp.filter(c => c.id === id).forEach(c => { if (lc(next[c.field]) === c.old) next[c.field] = c.new; });
+        await bridgePlacementsTable.upsert(next); done.push(...bp.filter(c => c.id === id));
+      }
+    }
+    for (const c of plan.changes.filter(c => c.where === 'Emails to review')) {
+      const n = await emailOutboxTable.updateWhere(x => x.id === c.id && x.status === 'pending', x => {
+        let pl = {}; try { pl = JSON.parse(x.payload || '{}'); } catch (e) { pl = {}; }
+        if (lc(pl.to) === c.old) pl.to = c.new;
+        return { ...x, to: lc(x.to) === c.old ? c.new : x.to, payload: JSON.stringify(pl) };
+      }).catch(() => 0);
+      if (n) done.push(c);
+    }
+    done.forEach(c => auditLog('system', 'updated', 'email address', `${c.name || c.old} - ${c.company || ''}`, `${c.where}${c.field ? ' ' + c.field : ''}: ${c.old} to ${c.new} (${label})`));
     const al = (await settingsTable.listAll()).find(r => r.id === EMAIL_ALIASES_KEY);
     let aliases = {}; try { aliases = al && al.value ? JSON.parse(al.value) : {}; } catch (e) { aliases = {}; }
     plan.addresses.forEach(a => { aliases[a.old] = a.new; });
     await settingsTable.upsert({ id: EMAIL_ALIASES_KEY, value: JSON.stringify(aliases), updated_by: 'system' });
     mailDirCache = { at: 0, list: [] };
-    await settingsTable.upsert({ id: DOMAIN_MOVE_KEY, value: new Date().toISOString(), updated_by: 'system' });
-    await mailDan('Done: Venesta email addresses moved to @cintergroup.co.uk', `${done.length} change(s) made and recorded in the audit trail.\n\n${text}`);
-    console.log(`Domain move done: ${done.length} change(s)`);
-  } catch (e) { console.error('Domain move (build 96):', e.message); }
+    return done;
 }
 // build 96.1: the moved addresses (new ones) still on watch for a bounce
 async function domainMoveAliasesRead() {
@@ -11368,6 +11393,31 @@ async function domainMoveRevert(newEmail, reason) {
   return true;
 }
 setTimeout(domainMoveRun, 40000);
+
+/* Build 99: MSF is in Cintergroup too. Approved by Daniel Brown (21 Dec 2026): only Shaun's address moves to @cintergroup.co.uk for now.
+   accounts@msfl.uk.com stays as it is until the new accounts address is known. Shaun's old address is kept as an alias and a backup
+   note, and the build 96.1 bounce watch puts it back automatically if the new one bounces. Runs once (marker below). */
+const MSF_SHAUN_MOVE_KEY = '__domain-move-msf-shaun-v1';
+const MSF_SHAUN_MOVE_OPTS = { target: /\bmsf\b|multi[\s-]*surface/i, onlyName: /shaun/i, keep: ['accounts@msfl.uk.com'], newDomain: 'cintergroup.co.uk' };
+async function msfShaunMoveRun() {
+  try {
+    if (isPreview()) return;
+    if ((await settingsTable.listAll()).some(o => o.id === MSF_SHAUN_MOVE_KEY)) return;
+    const [srcBase, bridgePlacements, outbox] = await Promise.all([domainMoveSources(), bridgePlacementsTable.list(), emailOutboxTable.list()]);
+    const plan = planDomainMove({ ...srcBase, bridgePlacements: bridgePlacements.filter(p => MSF_SHAUN_MOVE_OPTS.target.test(String(p.company || ''))), waitingMail: outbox.filter(o => o.kind === 'bridge_mail' && o.status === 'pending') }, MSF_SHAUN_MOVE_OPTS);
+    const text = domainMoveText(plan, MSF_SHAUN_MOVE_OPTS.newDomain);
+    if (!plan.addresses.length) {
+      await settingsTable.upsert({ id: MSF_SHAUN_MOVE_KEY, value: 'nothing to move ' + new Date().toISOString(), updated_by: 'system' });
+      await mailDan('MSF: no address for Shaun was found to move', 'Build 99 looked for Shaun on the MSF contact rows and found no address to move to @cintergroup.co.uk. Nothing was changed. Update his contact by hand.').catch(() => {});
+      return;
+    }
+    const done = await domainMoveApply(plan, 'build 99, Shaun at MSF to Cintergroup');
+    await settingsTable.upsert({ id: MSF_SHAUN_MOVE_KEY, value: new Date().toISOString(), updated_by: 'system' });
+    await mailDan('Done: Shaun at MSF moved to @cintergroup.co.uk', `${done.length} change(s) made and recorded in the audit trail. accounts@msfl.uk.com was left as it is.\n\n${text}`).catch(() => {});
+    console.log(`MSF Shaun move done: ${done.length} change(s)`);
+  } catch (e) { console.error('MSF Shaun move (build 99):', e.message); }
+}
+setTimeout(msfShaunMoveRun, 55000);
 
 /* Build 97: client groups. A group (Cintergroup) holds several client companies. Each company keeps its own contacts,
    sites, roles and invoices (they are separate legal companies), but the group's signed Terms and DSA cover all of them,
@@ -19274,7 +19324,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '21 Dec 2026 - build 98 (Venesta Ltd becomes the Cintergroup head office client; The Sanitaryware Company and TBS Amwell folded in as the Gravesend and Royston sites; future invoices to Cinter Group Limited; includes build 97.1)';
+const SERVER_BUILD = '21 Dec 2026 - build 99 (Perm Bridge invoice emails go where Daniel chooses: change address in review, waiting emails follow the placement contact, one waiting copy per email; Shaun at MSF to @cintergroup.co.uk; includes build 98: Venesta Ltd becomes the Cintergroup head office client; The Sanitaryware Company and TBS Amwell folded in as the Gravesend and Royston sites; future invoices to Cinter Group Limited; includes build 97.1)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -22618,9 +22668,9 @@ async function outboxRender(o) {
   }
   if (o.kind === 'bridge_mail') {
     const plan = await bridgeMailPlan(p);
-    const item = { key: 'bridge_mail', label: plan.label + (plan.cc ? ` (Cc ${plan.cc})` : ''), to: plan.to, from: `${profileOf('dan').fullName} <${plan.from}>`, subject: plan.subject, text: plan.text, attachmentNames: plan.attachments.map(a => a.filename) };
+    const item = { key: 'bridge_mail', label: plan.label + (plan.cc ? ` (Cc ${plan.cc})` : ''), to: plan.to, cc: plan.cc || '', from: `${profileOf('dan').fullName} <${plan.from}>`, subject: plan.subject, text: plan.text, attachmentNames: plan.attachments.map(a => a.filename) };
     item.hash = onbEmailHash(item) + '|' + reviewHash({ cc: plan.cc || '' });
-    return { ...item, payload: p };
+    return { ...item, payload: p, canAddress: bridgeAddr.canReaddress(p) }; // build 99
   }
   throw new Error('Unknown email type');
 }
@@ -22643,7 +22693,7 @@ app.get('/api/outbox/:id', async (req, res) => {
     if (!o || (outboxOwnerOnly(o) && !ownerOnly(req))) return res.status(404).json({ error: 'Email not found' });
     if (o.status !== 'pending') return res.status(409).json({ error: `This email was already ${o.status}` });
     const it = await outboxRender(o);
-    res.json({ id: o.id, item: { label: it.label, to: it.to, from: it.from, subject: it.subject, text: it.text, attachmentNames: it.attachmentNames, note: it.note || '', canNote: !!it.canNote }, token: reviewTokenFor(actorOf(req), it.hash) });
+    res.json({ id: o.id, item: outboxItemOut(it), token: reviewTokenFor(actorOf(req), it.hash) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 app.post('/api/outbox/:id/skip', async (req, res) => {
@@ -26367,6 +26417,30 @@ app.post('/api/outbox/:id/note', async (req, res) => {
   } catch (e) { console.error('POST /api/outbox/:id/note error:', e.message); res.status(500).json({ error: e.message }); }
 });
 
+// build 99: what the review pop-up gets for one email
+function outboxItemOut(it) {
+  return { label: it.label, to: it.to, cc: it.cc || '', from: it.from, subject: it.subject, text: it.text, attachmentNames: it.attachmentNames, note: it.note || '', canNote: !!it.canNote, canAddress: !!it.canAddress };
+}
+// build 99: change who a waiting Perm Bridge email goes to, from the review pop-up. Daniel Brown only. Recorded in the Audit Trail
+app.post('/api/outbox/:id/address', async (req, res) => {
+  try {
+    if (!ownerOnly(req)) return res.status(403).json({ error: 'Only Daniel Brown can change who this email goes to' });
+    const o = (await emailOutboxTable.list()).find(x => x.id === req.params.id && x.kind === 'bridge_mail');
+    if (!o) return res.status(404).json({ error: 'Email not found' });
+    if (o.status !== 'pending') return res.status(409).json({ error: `This email was already ${o.status}` });
+    const p = (() => { try { return JSON.parse(o.payload || '{}'); } catch (e) { return {}; } })();
+    if (!bridgeAddr.canReaddress(p)) return res.status(400).json({ error: 'The address on this email is set by the system and cannot be changed here' });
+    const b = req.body || {};
+    const c = bridgeAddr.cleanAddresses(b.to, b.cc);
+    if (c.error) return res.status(400).json({ error: c.error });
+    const next = bridgeAddr.readdress(p, c.to, c.cc);
+    const it = await outboxRender({ ...o, payload: JSON.stringify(next) });
+    await emailOutboxTable.updateWhere(x => x.id === o.id && x.status === 'pending', x => ({ ...x, to: c.to, payload: JSON.stringify(next) }));
+    if (lc(p.to) !== lc(c.to) || lc(p.cc || '') !== lc(c.cc)) auditLog(auditActorOf(req), 'updated', 'bridge_email', `${it.label}${p.number ? ' ' + p.number : ''}`, `address changed in review from ${p.to || 'none'}${p.cc ? ' (Cc ' + p.cc + ')' : ''} to ${c.to}${c.cc ? ' (Cc ' + c.cc + ')' : ''}`);
+    res.json({ ok: true, item: outboxItemOut(it), token: reviewTokenFor(actorOf(req), it.hash) });
+  } catch (e) { console.error('POST /api/outbox/:id/address error:', e.message); res.status(500).json({ error: e.message }); }
+});
+
 // Weekly brief: Mondays, to Daniel Brown only
 async function reportsRunWeekly(today) {
   if (isPreview()) return { skipped: 'preview' };
@@ -28003,6 +28077,9 @@ async function bridgeRecipientFor(rec, ctx = {}) {
   const ok = a => EMAIL_OK(String(a || '').trim());
   const first = a => String(a || '').split(/[,;]/).map(x => x.trim()).filter(Boolean)[0] || '';
   const isCn = rec.kind === 'credit_note';
+  // build 99: an invoice goes to the placement's invoice contact first, so a corrected contact is used for Send again too
+  const pInv = !isCn && rec.placement_id ? placements.find(x => x.id === rec.placement_id) : null;
+  if (pInv && ok(pInv.billing_email)) return { to: pInv.billing_email.trim(), cc: '', source: 'Invoice contact on the placement' };
   if (!isCn && ok(first(rec.sent_to))) return { to: first(rec.sent_to), cc: '', source: 'Sent there last time' };
   if (isCn) {
     const orig = all.find(i => i.id === rec.credits_number);
@@ -28021,7 +28098,7 @@ async function bridgeRecipientFor(rec, ctx = {}) {
 }
 // the email for this invoice or credit note that is written to Emails to review and not yet sent or skipped
 function bridgeWaitingInvoiceMail(outbox, number) {
-  const o = outbox.filter(x => x.kind === 'bridge_mail' && x.status === 'pending').find(x => { try { const pl = JSON.parse(x.payload || '{}'); return (pl.mail === 'invoice' || pl.mail === 'fee_invoice') && pl.number === number; } catch (e) { return false; } });
+  const o = outbox.filter(x => x.kind === 'bridge_mail' && x.status === 'pending').sort((a, b) => String(b.created_at || '').localeCompare(String(a.created_at || ''))).find(x => { try { const pl = JSON.parse(x.payload || '{}'); return (pl.mail === 'invoice' || pl.mail === 'fee_invoice') && pl.number === number; } catch (e) { return false; } }); // build 99: the newest copy
   return o ? o.id : '';
 }
 async function bridgeSkipWaitingInvoiceMail(number, why) {
@@ -28261,8 +28338,15 @@ app.put('/api/bridge/placements/:id', requireDan, async (req, res) => {
     if (built.errors) return res.status(400).json({ error: built.errors.join('. ') + '.', errors: built.errors });
     const row = { ...built.row, updated_at: new Date().toISOString() };
     await bridgePlacementsTable.upsert(row);
+    // build 99: invoice emails still waiting for the old invoice contact go to the new one
+    let moved = [];
+    if (lc(cur.billing_email) !== lc(row.billing_email)) {
+      moved = bridgeAddr.followContact({ outbox: await emailOutboxTable.list(), invoices: await bridgeInvoicesTable.list(), placementId: row.id, oldEmail: cur.billing_email, newEmail: row.billing_email });
+      for (const m of moved) await emailOutboxTable.updateWhere(x => x.id === m.id && x.status === 'pending', x => ({ ...x, to: m.payload.to, payload: JSON.stringify(m.payload) }));
+      auditLog(auditActorOf(req), 'updated', 'bridge_placement', `${row.candidate_name} - ${row.company}`, `invoice contact changed from ${cur.billing_email || 'none'} to ${row.billing_email || 'none'}${moved.length ? `. Waiting invoice email${moved.length === 1 ? '' : 's'} ${moved.map(m => m.number).join(', ')} now go${moved.length === 1 ? 'es' : ''} to ${row.billing_email}` : ''}`);
+    }
     auditLog(auditActorOf(req), 'updated', 'bridge_placement', `${row.candidate_name} - ${row.company}`, `${cur.assignment_type !== row.assignment_type ? `type set to ${bridge.TYPES[row.assignment_type] || 'none'}, ` : ''}${(cur.client_found || 'No') !== (row.client_found || 'No') ? `client found this worker: ${row.client_found}, ` : ''}pay ${row.pay_rate}, charge ${row.charge_rate}${bridgeMarginNote(row, cur, st)}. Weeks already approved keep their figures.`);
-    res.json({ ok: true, data: { ...row, preview: bridge.ratePreview(row, st) } });
+    res.json({ ok: true, data: { ...row, preview: bridge.ratePreview(row, st) }, readdressed: moved.map(m => m.number) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -29193,8 +29277,8 @@ async function bridgeMailQueue(pl, req) {
   if (isPreview()) return { queued: false, preview: true, message: 'Preview mode: nothing was queued or sent.' };
   const plan = await bridgeMailPlan(pl);
   if (![plan.to].concat(plan.cc ? String(plan.cc).split(/[,;]/) : []).every(a => EMAIL_OK(String(a).trim()))) throw new Error('Check the email address');
-  const key = JSON.stringify(pl);
-  const waiting = (await emailOutboxTable.list()).filter(o => o.kind === 'bridge_mail' && o.status === 'pending' && o.payload === key);
+  const ident = bridgeAddr.mailIdentity(pl); // build 99: the same email to a different address replaces the earlier copy too
+  const waiting = (await emailOutboxTable.list()).filter(o => o.kind === 'bridge_mail' && o.status === 'pending' && (() => { try { return bridgeAddr.mailIdentity(JSON.parse(o.payload || '{}')) === ident; } catch (e) { return false; } })());
   for (const w of waiting) await emailOutboxTable.updateWhere(x => x.id === w.id && x.status === 'pending', x => ({ ...x, status: 'skipped', handled_by: 'system', handled_at: new Date().toISOString(), note: 'Replaced by a newer copy' })).catch(() => {});
   const ob = await outboxAdd({ kind: 'bridge_mail', company: plan.company, name: plan.name, to: plan.to, subject: plan.subject, payload: pl });
   auditLog(auditActorOf(req), 'queued_for_review', 'bridge_email', plan.label, `${plan.name || ''} to ${plan.to}`);
