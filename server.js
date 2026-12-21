@@ -11242,7 +11242,7 @@ setTimeout(seedGravesendSite, 25000);
    Step 1 (DOMAIN_MOVE_APPLY false): works out every change and emails the dry run to Daniel Brown. Nothing is written.
    Step 2 (true, after his approval): writes the changes once, records each in the audit trail, keeps the old addresses
    as aliases for mail sync, and sets a marker so it never runs again. */
-const DOMAIN_MOVE_APPLY = false;
+const DOMAIN_MOVE_APPLY = true; // build 96.1: approved by Daniel Brown after checking the dry run (21 Dec 2026)
 const DOMAIN_MOVE_KEY = '__domain-move-cintergroup-v1';
 const EMAIL_ALIASES_KEY = '__email-aliases';
 const DOMAIN_MOVE_OPTS = { target: /venesta/i, exclude: /\bmsf\b|multi[\s-]*surface/i, newDomain: 'cintergroup.co.uk' };
@@ -11278,8 +11278,14 @@ async function domainMoveRun() {
     const sheets = getSheetsClient();
     const done = [];
     // Clients and Lead Clients: column G is the email
+    const curRows = { Clients: await readClientRows(), 'Lead Clients': await readLeadClientRows() };
     for (const [where, tab] of [['Clients', CLIENT_TAB], ['Lead Clients', LEAD_CLIENT_TAB]]) {
-      const data = plan.changes.filter(c => c.where === where).map(c => ({ range: `${tab}!G${c.index + 2}`, values: [[c.new]] }));
+      // build 96.1: the old address is kept in the contact's notes as the backup, and is put back automatically if the new one bounces
+      const data = plan.changes.filter(c => c.where === where).map(c => {
+        const row = curRows[where][c.index] || [];
+        const notes = String(row[9] || '').replace(/\s*Backup email[^.]*\.\s*/g, ' ').trim();
+        return { range: `${tab}!G${c.index + 2}:J${c.index + 2}`, values: [[c.new, row[7] || '', row[8] || 'No', `${notes ? notes + ' ' : ''}Backup email (before the Cintergroup move, Dec 2026): ${c.old}.`]] };
+      });
       if (data.length) { await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: CLIENT_SHEET_ID, requestBody: { valueInputOption: 'RAW', data } }); done.push(...plan.changes.filter(c => c.where === where)); }
     }
     const links = await contactLinksTable.list();
@@ -11317,6 +11323,49 @@ async function domainMoveRun() {
     await mailDan('Done: Venesta email addresses moved to @cintergroup.co.uk', `${done.length} change(s) made and recorded in the audit trail.\n\n${text}`);
     console.log(`Domain move done: ${done.length} change(s)`);
   } catch (e) { console.error('Domain move (build 96):', e.message); }
+}
+// build 96.1: the moved addresses (new ones) still on watch for a bounce
+async function domainMoveAliasesRead() {
+  const al = (await settingsTable.listAll()).find(r => r.id === EMAIL_ALIASES_KEY);
+  try { return al && al.value ? JSON.parse(al.value) : {}; } catch (e) { return {}; }
+}
+async function domainMoveMovedSet() {
+  const al = await domainMoveAliasesRead();
+  const rev = (await settingsTable.listAll()).find(r => r.id === DOMAIN_MOVE_REVERTED_KEY);
+  let done = []; try { done = rev && rev.value ? JSON.parse(rev.value) : []; } catch (e) { done = []; }
+  return new Set(Object.values(al).map(lc).filter(e => /@cintergroup\.co\.uk$/.test(e) && !done.includes(e)));
+}
+const DOMAIN_MOVE_REVERTED_KEY = '__domain-move-reverted';
+async function domainMoveRevert(newEmail, reason) {
+  newEmail = lc(newEmail);
+  const al = await domainMoveAliasesRead();
+  const oldEmail = Object.keys(al).find(k => lc(al[k]) === newEmail);
+  if (!oldEmail) return false;
+  const rev = (await settingsTable.listAll()).find(r => r.id === DOMAIN_MOVE_REVERTED_KEY);
+  let done = []; try { done = rev && rev.value ? JSON.parse(rev.value) : []; } catch (e) { done = []; }
+  if (done.includes(newEmail)) return false;
+  const sheets = getSheetsClient();
+  const today = rfxToday();
+  let n = 0, who = '', company = '';
+  for (const [tab, read] of [[CLIENT_TAB, readClientRows], [LEAD_CLIENT_TAB, readLeadClientRows]]) {
+    const rows = await read();
+    const data = [];
+    rows.forEach((r, i) => {
+      if (lc(r[6]) !== newEmail) return;
+      who = who || r[4] || ''; company = company || r[1] || '';
+      const notes = String(r[9] || '').trim();
+      data.push({ range: `${tab}!G${i + 2}:J${i + 2}`, values: [[oldEmail, r[7] || '', r[8] || 'No', `${notes ? notes + ' ' : ''}The Cintergroup address ${newEmail} bounced on ${today}, so the old address is back in use.`]] });
+    });
+    if (data.length) { await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: CLIENT_SHEET_ID, requestBody: { valueInputOption: 'RAW', data } }); n += data.length; }
+  }
+  for (const l of (await contactLinksTable.list()).filter(x => lc(x.email) === newEmail)) { await contactLinksTable.upsert({ ...l, email: oldEmail, updated_by: 'system', updated_at: rfxNow() }); n++; }
+  done.push(newEmail);
+  await settingsTable.upsert({ id: DOMAIN_MOVE_REVERTED_KEY, value: JSON.stringify(done), updated_by: 'system' });
+  mailDirCache = { at: 0, list: [] };
+  auditLog('system', 'updated', 'email address', `${who || oldEmail} - ${company}`, `${newEmail} bounced (${reason}), back to ${oldEmail} (build 96.1)`);
+  await mailDan(`Cintergroup address bounced: ${who || newEmail}${company ? ' at ' + company : ''}`,
+    `${newEmail} bounced (${reason}) on ${today}. The contact is back on the old address, ${oldEmail}, on ${n} record(s).\n\nThe new address is on the Do not email list. If the old address bounces too, find the right one and update the contact.`).catch(() => {});
+  return true;
 }
 setTimeout(domainMoveRun, 40000);
 
@@ -19107,7 +19156,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '21 Dec 2026 - build 97 (client groups: Cintergroup set up with its UK companies as active clients covered by the group terms; includes build 96 Venesta email dry run)';
+const SERVER_BUILD = '21 Dec 2026 - build 97.1 (Venesta emails moved to @cintergroup.co.uk with the old address kept as a backup and put back automatically on a hard bounce; includes build 97 client groups)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -23329,6 +23378,7 @@ app.post('/api/ses/sns', express.text({ type: '*/*', limit: '512kb' }), async (r
       for (const r of (ev.bounce.bouncedRecipients || [])) {
         await handle(r.emailAddress, permanent ? 'bounce-permanent' : 'bounce-' + String(ev.bounce.bounceType || 'transient').toLowerCase(),
           permanent ? 'Amazon SES: hard bounce' : '', r.diagnosticCode || ev.bounce.bounceSubType || '');
+        if (permanent && (await domainMoveMovedSet().catch(() => new Set())).has(lc(r.emailAddress))) await domainMoveRevert(lc(r.emailAddress), 'Amazon SES: hard bounce').catch(e => console.error('Domain move revert:', e.message)); // build 96.1
       }
     } else if (type === 'complaint' && ev.complaint) {
       for (const r of (ev.complaint.complainedRecipients || [])) await handle(r.emailAddress, 'complaint', 'Amazon SES: complaint (marked as spam)', ev.complaint.complaintFeedbackType || '');
@@ -24674,6 +24724,17 @@ async function coldScanMailbox(owner, since, ctx) {
       if (ndr) {
         const id = coldScanId('ndr', mailbox + '|' + m.id);
         if (ctx.seen.has(id)) continue;
+        // build 96.1: a moved Cintergroup address that bounces goes back to its old address
+        const movedHit = ctx.moved && ctx.moved.size ? failedRecipient(body, ctx.moved, mailbox) : '';
+        if (movedHit) {
+          const c0 = classifyBounce(subject, body);
+          if (c0.kind === 'hard') {
+            await domainMoveRevert(movedHit, c0.reason).catch(e => console.error('Domain move revert:', e.message));
+            const row0 = { id, kind: 'bounce-hard', email: movedHit, owner, company: '', seq_id: '', reason: `Cintergroup address: ${c0.reason}`, code: c0.code, subject: subject.slice(0, 160), detected_at: rfxNow(), status: 'logged', cleared_by: '', cleared_at: '' };
+            await mailScanTable.upsert(row0); ctx.scan.push(row0); ctx.seen.add(id); ctx.moved.delete(movedHit);
+            continue;
+          }
+        }
         const email = failedRecipient(body, sentTo, mailbox);
         if (!email) { ctx.seen.add(id); out.ignored++; continue; } // a bounce for something we did not send as cold outreach: leave it in the inbox
         const cls = classifyBounce(subject, body);
@@ -24763,8 +24824,9 @@ async function coldScanAll({ since, actor } = {}) {
   const memT0 = Date.now(), memAt = process.memoryUsage();
   try {
     const [sends, seqs, scan, specRows] = await Promise.all([coldSendsTable.list().catch(() => []), coldSeqTable.list().catch(() => []), mailScanTable.list().catch(() => []), specOutTable.list().catch(() => [])]);
-    const ctx = { sends, seqs, scan, specRows, seen: new Set(scan.map(r => r.id)), touched: new Set() };
-    const owners = [...new Set(sends.map(x => lc(x.owner)).concat(specRows.filter(r => r.sent_at).map(r => lc(r.owner))).filter(Boolean))].filter(o => profileOf(o).email); // build 89: spec outreach mailboxes too
+    const moved = await domainMoveMovedSet().catch(() => new Set()); // build 96.1: watch moved Cintergroup addresses for bounces
+    const ctx = { sends, seqs, scan, specRows, seen: new Set(scan.map(r => r.id)), touched: new Set(), moved };
+    const owners = [...new Set(sends.map(x => lc(x.owner)).concat(specRows.filter(r => r.sent_at).map(r => lc(r.owner))).concat(moved.size ? ['dan', 'ella'] : []).filter(Boolean))].filter(o => profileOf(o).email); // build 89: spec outreach mailboxes too
     const from = since || coldDaysAgoISO(3);
     const results = [];
     coldScanState.needsPermission = false; coldScanState.error = '';
