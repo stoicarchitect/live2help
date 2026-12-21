@@ -41,6 +41,7 @@ import * as bridgeStarter from './bridge-starter.js'; // build 77.2: starter det
 import * as bridgeDocs from './bridge-docs.js'; // build 77.2: Perm Bridge contract and ADF
 import * as bridgePay from './bridge-payroll.js'; // build 78: Perm Bridge weekly hours confirmation and weekly payroll
 import * as ssp from './ssp.js'; // build 92: Statutory Sick Pay for Perm Bridge workers
+import { planDomainMove, domainMoveText } from './domain-move.js'; // build 96: Venesta emails to @cintergroup.co.uk
 import * as selfCert from './selfcert.js'; // build 95: online self-certification of sickness
 import { scoreCredit, termsGate as creditTermsGate, worsened as creditWorsened } from './credit-check.js'; // build 76.6
 import { computeOwnerKpi, computeMyKpi, vatAlertsDue, vatAlertText, monthKey, KPI_SETTING_DEFAULTS, KPI_SETTING_KEYS, personKey } from './kpi-owner.js'; // build 62
@@ -11230,6 +11231,89 @@ async function seedGravesendSite() {
   } catch (e) { console.error('Gravesend site seed:', e.message); }
 }
 setTimeout(seedGravesendSite, 25000);
+
+/* Build 96: Venesta's group changed from RSBP to Cintergroup and every address moved to @cintergroup.co.uk (Dec 2026).
+   MSF (also in the group) is left as it is until Shaun confirms. Logic and tests: domain-move.js, scripts/test-domain-move.mjs.
+   Step 1 (DOMAIN_MOVE_APPLY false): works out every change and emails the dry run to Daniel Brown. Nothing is written.
+   Step 2 (true, after his approval): writes the changes once, records each in the audit trail, keeps the old addresses
+   as aliases for mail sync, and sets a marker so it never runs again. */
+const DOMAIN_MOVE_APPLY = false;
+const DOMAIN_MOVE_KEY = '__domain-move-cintergroup-v1';
+const EMAIL_ALIASES_KEY = '__email-aliases';
+const DOMAIN_MOVE_OPTS = { target: /venesta/i, exclude: /\bmsf\b|multi[\s-]*surface/i, newDomain: 'cintergroup.co.uk' };
+async function domainMoveSources() {
+  const [clientRows, leadRows, contactLinks, audience, prospects, suppression] = await Promise.all([
+    readClientRows(), readLeadClientRows(), contactLinksTable.list(), contactAudienceTable.list(), lpxTable.list(), suppressionTable.list()]);
+  let billing = [], onboarding = [];
+  try {
+    const pool = onbPool(); await onbEnsure(pool); await onbSiteSchema(pool);
+    billing = (await pool.query('select * from client_billing')).rows;
+    onboarding = (await pool.query('select client_id, company, recipients from onboarding')).rows;
+  } catch (e) { console.error('Domain move: onboarding not read:', e.message); }
+  return { clientRows: clientRows.map(rowToClient), leadRows: leadRows.map(rowToClient), contactLinks, audience, prospects, suppression, billing, onboarding };
+}
+async function domainMoveRun() {
+  try {
+    if (isPreview()) return;
+    const marks = await settingsTable.listAll();
+    if (marks.some(o => o.id === DOMAIN_MOVE_KEY)) return;
+    const plan = planDomainMove(await domainMoveSources(), DOMAIN_MOVE_OPTS);
+    const text = domainMoveText(plan, DOMAIN_MOVE_OPTS.newDomain);
+    if (!DOMAIN_MOVE_APPLY) {
+      const sig = crypto.createHash('sha1').update(text).digest('hex').slice(0, 12);
+      const seenKey = '__domain-move-dryrun-' + sig;
+      if (marks.some(o => o.id === seenKey)) return;
+      const sent = await mailDan('Dry run: Venesta email addresses to @cintergroup.co.uk (nothing changed yet)',
+        `This is the list of changes for build 96. Nothing has been changed.\n\n${text}\n\nReply in Claude to approve, and the change will be switched on.`);
+      if (sent) await settingsTable.upsert({ id: seenKey, value: new Date().toISOString(), updated_by: 'system' });
+      console.log('Domain move dry run:\n' + text);
+      return;
+    }
+    if (!plan.addresses.length) { await settingsTable.upsert({ id: DOMAIN_MOVE_KEY, value: 'nothing to move ' + new Date().toISOString(), updated_by: 'system' }); return; }
+    const sheets = getSheetsClient();
+    const done = [];
+    // Clients and Lead Clients: column G is the email
+    for (const [where, tab] of [['Clients', CLIENT_TAB], ['Lead Clients', LEAD_CLIENT_TAB]]) {
+      const data = plan.changes.filter(c => c.where === where).map(c => ({ range: `${tab}!G${c.index + 2}`, values: [[c.new]] }));
+      if (data.length) { await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: CLIENT_SHEET_ID, requestBody: { valueInputOption: 'RAW', data } }); done.push(...plan.changes.filter(c => c.where === where)); }
+    }
+    const links = await contactLinksTable.list();
+    for (const c of plan.changes.filter(c => c.where === 'Contact Links')) { const l = links.find(x => x.id === c.id); if (l) { await contactLinksTable.upsert({ ...l, email: c.new, updated_by: 'system', updated_at: new Date().toISOString() }); done.push(c); } }
+    const aud = await contactAudienceTable.list();
+    for (const c of plan.changes.filter(c => c.where === 'Audience')) {
+      const a = aud.find(x => x.id === c.id); if (!a) continue;
+      const into = c.mergeInto ? aud.find(x => x.id === c.mergeInto) : null;
+      const base = into || { ...a, id: 'ca-' + crypto.createHash('sha1').update(c.new).digest('hex').slice(0, 14) };
+      const merged = { ...base, email: c.new, updated_by: 'system', updated_at: rfxNow() };
+      ['company', 'owner', 'sector', 'status', 'consent_source', 'consent_date', 'consent_note', 'unsubscribed_at', 'last_sector', 'last_sector_at'].forEach(k => { if (!String(merged[k] || '').trim() && a[k]) merged[k] = a[k]; });
+      await contactAudienceTable.upsert(merged);
+      if (merged.id !== a.id) await contactAudienceTable.remove(a.id);
+      done.push(c);
+    }
+    const pros = await lpxTable.list();
+    for (const c of plan.changes.filter(c => c.where === 'Lead Pipeline')) { const l = pros.find(x => x.id === c.id); if (l) { await lpxTable.upsert({ ...l, email: c.new, updated_at: new Date().toISOString() }); done.push(c); } }
+    for (const c of plan.changes.filter(c => c.where === 'Do not email')) {
+      await suppressionTable.upsert({ id: 'sup-' + crypto.createHash('sha1').update(c.new).digest('hex').slice(0, 14), email: c.new, company: c.company || '', reason: `Copied from ${c.old} (address moved to Cintergroup)`, added_by: 'system', added_at: new Date().toISOString() });
+      done.push(c);
+    }
+    const bill = plan.changes.filter(c => c.where === 'Billing'), onb = plan.changes.filter(c => c.where === 'Onboarding');
+    if (bill.length || onb.length) {
+      const pool = onbPool();
+      for (const c of bill) { await pool.query(`update client_billing set ${c.field === 'ap_email' ? 'ap_email' : 'billing_email'} = $2, updated_by = 'system', updated_at = now() where client_id = $1`, [c.id, c.new]); done.push(c); }
+      for (const c of onb) { await onbUpdate(pool, c.id, cur => { const rec = { ...(cur.recipients || {}) }; rec[c.field] = { ...(rec[c.field] || {}), email: c.new }; return { ...cur, recipients: rec }; }); done.push(c); }
+    }
+    done.forEach(c => auditLog('system', 'updated', 'email address', `${c.name || c.old} - ${c.company || ''}`, `${c.where}${c.field ? ' ' + c.field : ''}: ${c.old} to ${c.new} (build 96, Cintergroup)`));
+    const al = (await settingsTable.listAll()).find(r => r.id === EMAIL_ALIASES_KEY);
+    let aliases = {}; try { aliases = al && al.value ? JSON.parse(al.value) : {}; } catch (e) { aliases = {}; }
+    plan.addresses.forEach(a => { aliases[a.old] = a.new; });
+    await settingsTable.upsert({ id: EMAIL_ALIASES_KEY, value: JSON.stringify(aliases), updated_by: 'system' });
+    mailDirCache = { at: 0, list: [] };
+    await settingsTable.upsert({ id: DOMAIN_MOVE_KEY, value: new Date().toISOString(), updated_by: 'system' });
+    await mailDan('Done: Venesta email addresses moved to @cintergroup.co.uk', `${done.length} change(s) made and recorded in the audit trail.\n\n${text}`);
+    console.log(`Domain move done: ${done.length} change(s)`);
+  } catch (e) { console.error('Domain move (build 96):', e.message); }
+}
+setTimeout(domainMoveRun, 40000);
 
 /* Build 80.1: Venesta Business Coordinator (Sales and Projects), Gravesend office, contact Gary Edkins.
    Added once with the next free reference (R010 was already taken). The log names the reference so
@@ -26089,6 +26173,13 @@ async function mailLoadDirectory() {
   pipeline.filter(l => l.email && !['lost', 'archived'].includes(l.stage)).forEach(l => out.push({ email: l.email, name: l.contact_name, company: l.company, role: '', type: 'prospect' }));
   cands.filter(r => r && r[3]).map(rowToCandidate).forEach(c => { if (c.email) out.push({ email: c.email, name: c.name, company: c.company, role: c.role, type: 'candidate' }); });
   ivs.forEach(i => { if (i.candidate_email) out.push({ email: i.candidate_email, name: i.candidate_name, company: i.company, role: i.role, type: 'candidate' }); });
+  // build 96: an address that was moved to a new domain still matches its person, so replies from the old address are logged
+  try {
+    const al = (await settingsTable.listAll()).find(r => r.id === EMAIL_ALIASES_KEY);
+    const map = al && al.value ? JSON.parse(al.value) : {};
+    const byEmail = new Map(out.map(x => [lc(x.email), x]));
+    Object.entries(map).forEach(([oldE, newE]) => { const p = byEmail.get(lc(newE)); if (p && !byEmail.has(lc(oldE))) out.push({ ...p, email: oldE }); });
+  } catch (e) { console.error('Mail sync aliases:', e.message); }
   mailDirCache = { at: Date.now(), list: out };
   return out;
 }
