@@ -11520,6 +11520,124 @@ async function seedCintergroup() {
 }
 setTimeout(seedCintergroup, 50000);
 
+/* Build 98: Cintergroup head office (21 Dec 2026, approved by Daniel Brown). Everyone at the Alderflat Drive head office was held
+   under Venesta Ltd, so Venesta Ltd becomes the client "Cintergroup" everywhere live (contacts, roles, applications, sites, terms,
+   onboarding, settings, Drive folders). Past invoices keep the Venesta Ltd name; future invoices go to Cinter Group Limited.
+   The Sanitaryware Company (Gravesend) and TBS Amwell (Royston) fold into Cintergroup: Gravesend is the existing site under
+   Gary Edkins, Royston is a new site with no contact yet. Companies at other addresses stay as their own clients in the group. */
+const CINTER_HQ_KEY = '__cinter-head-office-v1';
+const CINTER_NAME = 'Cintergroup';
+async function cinterHeadOffice() {
+  try {
+    if (isPreview()) return;
+    const marks = await settingsTable.listAll();
+    if (marks.some(o => o.id === CINTER_HQ_KEY)) return;
+    if (!marks.some(o => o.id === GROUP_SEED_CINTER)) { console.log('Cintergroup head office: waiting for the group setup'); return; }
+    const sheets = getSheetsClient();
+    const clientRows = await readClientRows();
+    const oldName = (clientRows.map(rowToClient).find(c => /^venesta\b/i.test(c.company.trim()) && !/middle east/i.test(c.company)) || {}).company;
+    if (!oldName) { console.log('Cintergroup head office: no Venesta client found'); await settingsTable.upsert({ id: CINTER_HQ_KEY, value: 'no venesta ' + rfxNow(), updated_by: 'system' }); return; }
+    const nOld = rfxNormCompany(oldName), nSwc = rfxNormCompany('The Sanitaryware Company Ltd'), nTbs = rfxNormCompany('TBS Amwell Ltd');
+    const isOld = c => rfxNormCompany(c) === nOld;
+    const folded = c => [nOld, nSwc, nTbs].includes(rfxNormCompany(c));
+    const counts = {};
+    const bump = k => { counts[k] = (counts[k] || 0) + 1; };
+    // 1. Clients and Lead Clients rows: company name (and a note on the folded companies' rows)
+    for (const [tab, read] of [[CLIENT_TAB, readClientRows], [LEAD_CLIENT_TAB, readLeadClientRows]]) {
+      const rows = await read(); const data = [];
+      rows.forEach((r, i) => {
+        if (!r || !r[1] || !folded(r[1])) return;
+        const n = rfxNormCompany(r[1]);
+        data.push({ range: `${tab}!B${i + 2}`, values: [[CINTER_NAME]] });
+        if (n !== nOld) {
+          const site = n === nSwc ? 'The Sanitaryware Company, Gravesend site (Gary Edkins)' : 'TBS Amwell, Royston site (no contact yet)';
+          data.push({ range: `${tab}!J${i + 2}`, values: [[`${String(r[9] || '').trim()} Now part of Cintergroup: ${site}.`.trim()]] });
+        }
+        bump(tab);
+      });
+      if (data.length) await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: CLIENT_SHEET_ID, requestBody: { valueInputOption: 'RAW', data } });
+    }
+    // 2. Applications (Candidate Tracking, column B)
+    const cand = await readAllRows(); const cdata = [];
+    cand.forEach((r, i) => { if (r && r[1] && isOld(r[1])) { cdata.push({ range: `${TAB}!B${i + 2}`, values: [[CINTER_NAME]] }); bump('Applications'); } });
+    if (cdata.length) await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: SHEET_ID, requestBody: { valueInputOption: 'RAW', data: cdata } });
+    // 3. Every live table with a company column (history logs, email logs and invoices are left as they were)
+    const tables = { rolesTable, roleNotesTable, clientTermsTable, interviewsTable, commsTable, feedbackTable, activityTable, candidateDetailsTable,
+      submissionDraftsTable, clientSitesTable, interviewPackDraftsTable, offerDetailsTable, complianceTable, replyLinksTable, lpxTable, contactAudienceTable,
+      specSendsTable, specCheckinsTable, specOutTable, coldSeqTable, creditChecksTable, giftsTable, candidateEmployersTable, g27CompanyTable };
+    for (const [nm, t] of Object.entries(tables)) {
+      for (const o of await t.list().catch(() => [])) {
+        if (o.company && isOld(o.company)) { await t.upsert({ ...o, company: CINTER_NAME }); bump(nm); }
+      }
+    }
+    for (const l of await contactLinksTable.list()) {
+      const list = String(l.companies || '').split(';').map(x => x.trim()).filter(Boolean);
+      if (!list.some(isOld)) continue;
+      await contactLinksTable.upsert({ ...l, companies: [...new Set(list.map(x => (isOld(x) ? CINTER_NAME : x)))].join(';'), updated_by: 'system', updated_at: rfxNow() }); bump('Contact Links');
+    }
+    // 4. Company settings: Venesta's row becomes Cintergroup (in the group); the two folded companies' rows go
+    for (const s of await companySettingsTable.list()) {
+      const n = rfxNormCompany(s.company);
+      if (n === nOld) { await companySettingsTable.upsert({ ...s, company: CINTER_NAME, group_id: 'grp-cintergroup', updated_by: 'system', updated_at: rfxNow() }); bump('Company Settings'); }
+      else if (n === nSwc || n === nTbs) { await companySettingsTable.remove(s.id); bump('Company Settings removed'); }
+    }
+    // 5. Royston site for TBS Amwell
+    const sites = await clientSitesTable.list();
+    if (!sites.some(s => rfxNormCompany(s.company) === rfxNormCompany(CINTER_NAME) && /royston/i.test(`${s.site_name} ${s.address}`))) {
+      await clientSitesTable.upsert({ id: 'site-royston-' + Date.now().toString(36), company: CINTER_NAME, site_name: 'Royston (TBS Amwell)', address: 'Royston, Hertfordshire', postcode: '',
+        pdf_file_id: '', pdf_link: '', pdf_name: '', checked: '', logistics_json: JSON.stringify({ notes: 'TBS Amwell site. Phone 01763 276210. Full address and site contact still to confirm.' }), contact: '', updated_by: 'system', updated_at: rfxNow() });
+      bump('Royston site');
+    }
+    // 6. Onboarding and billing in the database: Venesta's records move to the cintergroup reference, billing becomes Cinter Group Limited
+    const oldId = slugifyRole(oldName), newId = slugifyRole(CINTER_NAME);
+    try {
+      const pool = onbPool(); await onbEnsure(pool); await onbSiteSchema(pool);
+      const c = await pool.connect();
+      try {
+        await c.query('begin');
+        const has = (await c.query('select 1 from onboarding where client_id = $1', [oldId])).rows.length;
+        if (has && !(await c.query('select 1 from onboarding where client_id = $1', [newId])).rows.length) {
+          await c.query(`insert into onboarding (client_id, company, status, paused, steps, recipients, tokens, reminders, started_by, started_at, completed_at, updated_at, events)
+            select $2, $3, status, paused, steps, recipients, tokens, reminders, started_by, started_at, completed_at, now(), events from onboarding where client_id = $1`, [oldId, newId, CINTER_NAME]);
+          await c.query('update onboarding_signatures set client_id = $2 where client_id = $1', [oldId, newId]);
+          await c.query('update onboarding_site_form set client_id = $2 where client_id = $1', [oldId, newId]);
+          await c.query('delete from onboarding where client_id = $1', [oldId]);
+          bump('Onboarding');
+        }
+        await c.query('delete from client_billing where client_id = any($1)', [[slugifyRole('The Sanitaryware Company Ltd'), slugifyRole('TBS Amwell Ltd')]]);
+        const b = (await c.query('select * from client_billing where client_id = $1', [oldId])).rows[0];
+        if (b) await c.query('delete from client_billing where client_id = $1', [oldId]);
+        await c.query(`insert into client_billing (client_id, company, reg_name, company_number, reg_address, billing_name, billing_email, ap_email, po_required, po_number, offer_approver, interview_availability, contact_method, source, updated_by)
+          values ($1,$2,'CINTER GROUP LIMITED','17604066','Alderflat Drive, Newstead Industrial Trading Estate, Stoke-on-Trent, ST4 8HX',$3,$4,$5,$6,$7,$8,$9,$10,'Companies House','system')
+          on conflict (client_id) do update set company = excluded.company, reg_name = excluded.reg_name, company_number = excluded.company_number, reg_address = excluded.reg_address`,
+          [newId, CINTER_NAME, (b && b.billing_name) || '', (b && b.billing_email) || '', (b && b.ap_email) || '', (b && b.po_required) || '', (b && b.po_number) || '', (b && b.offer_approver) || '', (b && b.interview_availability) || '', (b && b.contact_method) || '']);
+        bump('Billing');
+        await c.query('commit');
+      } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+    } catch (e) { console.error('Cintergroup head office, onboarding and billing:', e.message); counts.onboardingError = e.message; }
+    // 7. Drive: Venesta's client folder and submissions folder are renamed (the folded companies' empty folders are left)
+    try {
+      const drive = getUploadDriveClient();
+      const ren = async parent => {
+        const l = await drive.files.list({ q: `'${parent}' in parents and name='${escDriveQuery(oldName)}' and mimeType='application/vnd.google-apps.folder' and trashed=false`, spaces: 'drive', pageSize: 1, fields: 'files(id)' });
+        const f = l.data.files && l.data.files[0];
+        if (f) { await drive.files.update({ fileId: f.id, requestBody: { name: CINTER_NAME }, fields: 'id' }); bump('Drive folders'); }
+      };
+      await ren(await getClientsRootId()); await ren(SUBMISSIONS_FOLDER_ID);
+    } catch (e) { console.error('Cintergroup head office, Drive:', e.message); counts.driveError = e.message; }
+    await clientGroupsTable.upsert({ ...((await clientGroupsTable.list()).find(g => g.id === 'grp-cintergroup') || { id: 'grp-cintergroup', name: 'Cintergroup' }),
+      notes: 'Formerly the RSBP group. Head office (Alderflat Drive) is the client Cintergroup, which took over the Venesta Ltd record in Dec 2026 and includes The Sanitaryware Company (Gravesend site) and TBS Amwell (Royston site). Group companies at other addresses are their own clients. Past invoices say Venesta Ltd; future invoices go to Cinter Group Limited.',
+      updated_by: 'system', updated_at: rfxNow() });
+    publicRolesCache = { at: 0, list: null }; mailDirCache = { at: 0, list: [] };
+    await settingsTable.upsert({ id: CINTER_HQ_KEY, value: rfxNow(), updated_by: 'system' });
+    const summary = Object.entries(counts).map(([k, v]) => `- ${k}: ${v}`).join('\n');
+    auditLog('system', 'renamed', 'client', `${oldName} to ${CINTER_NAME}`, `build 98, head office; The Sanitaryware Company and TBS Amwell folded in`);
+    console.log('Cintergroup head office done:\n' + summary);
+    await mailDan('Venesta Ltd is now Cintergroup on the dashboard', `${oldName} has been renamed to ${CINTER_NAME} on every live record, and The Sanitaryware Company (Gravesend site, Gary Edkins) and TBS Amwell (Royston site, no contact yet) are folded in.\n\n${summary}\n\nPast invoices still say ${oldName}. Future invoices go to Cinter Group Limited (17604066).`);
+  } catch (e) { console.error('Cintergroup head office (build 98):', e.message); }
+}
+setTimeout(cinterHeadOffice, 75000);
+
 /* Build 80.1: Venesta Business Coordinator (Sales and Projects), Gravesend office, contact Gary Edkins.
    Added once with the next free reference (R010 was already taken). The log names the reference so
    the form file can be published under it. */
@@ -19156,7 +19274,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '21 Dec 2026 - build 97.1 (Venesta emails moved to @cintergroup.co.uk with the old address kept as a backup and put back automatically on a hard bounce; includes build 97 client groups)';
+const SERVER_BUILD = '21 Dec 2026 - build 98 (Venesta Ltd becomes the Cintergroup head office client; The Sanitaryware Company and TBS Amwell folded in as the Gravesend and Royston sites; future invoices to Cinter Group Limited; includes build 97.1)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
