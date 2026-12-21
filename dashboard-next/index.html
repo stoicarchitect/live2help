@@ -20424,6 +20424,7 @@ function buildTagApply(){
       safe('/api/clients'), safe('/api/lead-clients'), safe('/api/lead-pipeline'), safe('/api/client-sites'), safe('/api/comms'),
       safe('/api/client-terms'), safe('/api/cold-calls'), isAdmin41() ? safe('/api/invoices') : Promise.resolve({data:[]}),
       api41('/api/onboarding').catch(e => ({data:[], error:e.message})), safe('/api/growth/client-care') ]);
+    try{ CRM.groups = new Map(((await api41('/api/client-groups')).data || []).map(g => [g.id, g])); }catch(e){ CRM.groups = CRM.groups || new Map(); } // page build 98.1
     // page build 76.5: role statuses come from the Roles list, so make sure it has loaded
     if(typeof refreshOps === 'function' && !OPS.fetchedAt){ try{ await refreshOps(false); }catch(e){} }
     // page build 76.0: Dormant status, account owner, last contact and credit check per client
@@ -20531,12 +20532,30 @@ function buildTagApply(){
         ${r.fastest_days != null ? `<div class="s" style="color:var(--muted);font-size:12.5px;margin-top:6px">Fastest ${d(r.fastest_days)}, slowest ${d(r.slowest_days)}.</div>` : ''}</div>
       ${r.open.length ? `<div class="p41-tw"><table><thead><tr><th>Company</th><th>Status</th><th>Open for</th><th>Waiting on</th></tr></thead><tbody>${r.open.map(o => `<tr class="click" tabindex="0" data-acc="${h(keyOf(o.company))}"><td class="co"><b>${h(o.company)}</b><span>${o.sent ? 'Pack sent' : 'Pack not sent yet'}${o.paused ? ' · reminders paused' : ''}</span></td><td>${(() => { const [l, c] = onbOverall({status:o.status}); return `<span class="p41-pill ${c}">${l}</span>`; })()}</td><td>${d(o.days_open)}</td><td>${o.waiting_on.map(k => `<span class="p41-pill">${h(STEP[k] || k)}</span>`).join(' ')}</td></tr>`).join('')}</tbody></table></div>` : '<div class="p41-panel"><div class="p41-empty">Every client that has started onboarding is fully onboarded.</div></div>'}`;
   }
+  // page build 98.1: companies in a client group sit under a parent row (website and head office) that opens with +
   function accTable(list){
-    return `<div class="p41-tw"><table><thead><tr><th>Company</th><th>Contacts</th><th>Type and stage</th><th>Health</th><th>Live roles</th><th>Last contact</th></tr></thead><tbody>
-      ${list.map(a => `<tr class="click" tabindex="0" data-acc="${h(a.key)}"><td class="co"><b>${h(a.name)}</b><span>${h([a.address, a.postcode].filter(Boolean).join(', ') || 'No address yet')}</span></td>
+    CRM.grpOpen = CRM.grpOpen || new Set();
+    const G = CRM.groups || new Map();
+    const searching = !!document.activeElement && /^(crm41Q|)$/.test('') && list.length < CRM.accounts.length;
+    const items = [], placed = new Set();
+    list.forEach(a => {
+      const g = a.care && a.care.group && G.get(a.care.group.id);
+      if(!g){ items.push({a}); return; }
+      if(placed.has(g.id)) return;
+      placed.add(g.id);
+      const kids = list.filter(x => x.care && x.care.group && x.care.group.id === g.id)
+        .sort((x, y) => (norm41(x.name) === norm41(g.name) ? -1 : norm41(y.name) === norm41(g.name) ? 1 : x.name.localeCompare(y.name)));
+      items.push({g, kids});
+    });
+    const row = (a, child) => `<tr class="click${child ? ' grp41-kid' : ''}" tabindex="0" data-acc="${h(a.key)}"><td class="co"${child ? ' style="padding-left:34px;border-left:3px solid var(--gold,#c9a24a)"' : ''}><b>${h(a.name)}</b>`;
+    const grpRow = (g, kids) => { const open = CRM.grpOpen.has(g.id) || (searching && kids.length); return `<tr class="click grp41" tabindex="0" data-grp41="${h(g.id)}" style="background:rgba(201,162,74,.08)"><td class="co"><b><span style="display:inline-block;width:20px;height:20px;line-height:18px;text-align:center;border:1px solid var(--gold,#c9a24a);border-radius:4px;margin-right:8px;color:var(--navy);font-weight:700">${open ? '&minus;' : '+'}</span>${h(g.name)}</b><span>${h(g.address || 'Head office address not recorded')}${g.website ? ' · <a href="https://' + h(String(g.website).replace(/^https?:\/\//, '')) + '" target="_blank" rel="noopener" onclick="event.stopPropagation()">' + h(String(g.website).replace(/^https?:\/\//, '')) + '</a>' : ''}</span></td>
+        <td colspan="5"><span class="p41-pill gold">Group</span> ${(g.companies || []).length || kids.length} companies${g.terms_status === 'signed' ? ' <span class="p41-pill ok">Group terms signed</span>' : ''}${kids.length < (g.companies || []).length ? ' <span class="pool-muted">(' + kids.length + ' shown)</span>' : ''}</td></tr>`; };
+    const accRow = (a, child) => `${row(a, child)}<span>${h([a.address, a.postcode].filter(Boolean).join(', ') || 'No address yet')}</span></td>
         <td>${a.contacts.length} · ${h((a.contacts[0] || {}).name || 'None')}</td>
         <td>${a.type === 'client' ? '<span class="p41-pill ok">Client</span>' : '<span class="p41-pill">Lead</span>'}${a.care && a.care.group ? ` <span class="p41-pill gold" title="Group company">${h(a.care.group.name)}</span>` : ''} ${a.stage ? `<span class="p41-pill gold">${h(stageLbl(a.stage))}</span>` : ''}${(a.type === 'client' || ONB.byId.has(onbId(a.name))) && !ONB.error ? (() => { const ob = ONB.byId.get(onbId(a.name)); if(ob && ob.status === 'complete') return ` <span class="p41-pill ok" title="Agreements signed and countersigned, welcome pack viewed, site form in">Onboarded</span>`; const [l, c] = onbOverall(ob); return ` <span class="p41-pill ${c}" title="Onboarding">Onboarding: ${l}</span>`; })() : ''}</td>
-        <td>${hp41(a.health) || '<span class="p41-pill">Not scored</span>'}</td><td>${a.roles.length}</td><td>${a.last ? fmt41(a.last, true) : '<span class="p41-pill warn">Never</span>'}</td></tr>`).join('')}
+        <td>${hp41(a.health) || '<span class="p41-pill">Not scored</span>'}</td><td>${a.roles.length}</td><td>${a.last ? fmt41(a.last, true) : '<span class="p41-pill warn">Never</span>'}</td></tr>`;
+    return `<div class="p41-tw"><table><thead><tr><th>Company</th><th>Contacts</th><th>Type and stage</th><th>Health</th><th>Live roles</th><th>Last contact</th></tr></thead><tbody>
+      ${items.map(it => it.a ? accRow(it.a, false) : grpRow(it.g, it.kids) + ((CRM.grpOpen.has(it.g.id) || searching) ? it.kids.map(k => accRow(k, true)).join('') : '')).join('')}
       </tbody></table></div>`;
   }
   // Clients and Lead clients use the same list as Accounts
@@ -20596,6 +20615,9 @@ function buildTagApply(){
     if(!keep && ONB.byId.has(onbId(a.name))) onbHydrate(a);
   }
   document.addEventListener('click', e => {
+    const gr = e.target.closest('[data-grp41]'); // page build 98.1: open or close a client group
+    if(gr && !e.target.closest('a')){ CRM.grpOpen = CRM.grpOpen || new Set(); const id = gr.dataset.grp41; CRM.grpOpen.has(id) ? CRM.grpOpen.delete(id) : CRM.grpOpen.add(id);
+      if($('crm41List')) crmRender(); if($('clientsList41')) listRender('clients'); if($('leadsList41')) listRender('leadClients'); return; }
     const t = e.target.closest('[data-crmf],[data-acc],[data-x41],[data-ctc41],[data-copy41],[data-role41],[data-onb41],[data-onbbulk]');
     if(!t) return;
     if(t.dataset.onbbulk){
