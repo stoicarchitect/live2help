@@ -6694,7 +6694,9 @@ app.get('/api/onboarding', async (req, res) => {
   try {
     const pool = onbPool(); await onbEnsure(pool);
     const r = await pool.query('select * from onboarding order by company');
-    res.json({ data: r.rows.map(onbOut), steps: Object.fromEntries(Object.entries(ONB_STEPS).map(([k, v]) => [k, v.label])) });
+    const rows = r.rows.map(onbOut);
+    try { rows.push(...(await groupOnboardingRows(rows))); } catch (e) { console.error('Group onboarding rows:', e.message); } // build 97
+    res.json({ data: rows, steps: Object.fromEntries(Object.entries(ONB_STEPS).map(([k, v]) => [k, v.label])) });
   } catch (e) { console.error('GET /api/onboarding error:', e.message); res.status(500).json({ error: e.message }); }
 });
 
@@ -6703,7 +6705,9 @@ app.get('/api/onboarding/:clientId', async (req, res) => {
     const id = onbClientIdOf(req, res); if (!id) return;
     const pool = onbPool(); await onbEnsure(pool);
     const r = (await pool.query('select * from onboarding where client_id = $1', [id])).rows[0];
-    res.json({ data: r ? onbOut(r) : null });
+    let out = r ? onbOut(r) : null;
+    if (!out) { try { out = (await groupOnboardingRows([])).find(x => x.client_id === id) || null; } catch (e) { out = null; } } // build 97
+    res.json({ data: out });
   } catch (e) { console.error('GET /api/onboarding/:id error:', e.message); res.status(500).json({ error: e.message }); }
 });
 
@@ -7766,6 +7770,7 @@ const LPX_GATE_ORDER = ['identified', 'contacted', 'interested', 'meeting', 'ter
 const onbGatesOn = () => isPreview() || String(process.env.ONBOARDING_GATES || '').toLowerCase() === 'live';
 const onbOverride = req => !!(req.body && req.body.override === true && isAdmin(req) && !(req.user && req.user.va));
 async function onbAgreementsSigned(company) {
+  if (await groupCovers(company)) return true; // build 97: the group's signed terms cover every company in it
   const pool = onbPool(); await onbEnsure(pool);
   const docs = (await pool.query('select doc from onboarding_signatures where client_id = $1 and signed_at is not null', [slugifyRole(company)])).rows.map(x => x.doc);
   return docs.includes('terms') && docs.includes('dsa');
@@ -11314,6 +11319,157 @@ async function domainMoveRun() {
   } catch (e) { console.error('Domain move (build 96):', e.message); }
 }
 setTimeout(domainMoveRun, 40000);
+
+/* Build 97: client groups. A group (Cintergroup) holds several client companies. Each company keeps its own contacts,
+   sites, roles and invoices (they are separate legal companies), but the group's signed Terms and DSA cover all of them,
+   so a company in a group with signed terms counts as onboarded and can be a client without signing again. */
+const clientGroupsTable = makeSimpleTable({
+  tab: 'Client Groups',
+  header: ['id', 'name', 'legal_name', 'company_number', 'address', 'website', 'email', 'terms_status', 'terms_signed_at', 'terms_note', 'people', 'notes', 'updated_by', 'updated_at'],
+  path: null,
+  label: 'Client group',
+});
+async function groupNameByCompany() {
+  const [groups, settings] = await Promise.all([clientGroupsTable.list(), companySettingsTable.list()]);
+  const byId = new Map(groups.map(g => [g.id, g]));
+  const out = new Map();
+  settings.forEach(s => { const g = s.group_id && byId.get(s.group_id); if (g) out.set(rfxNormCompany(s.company), { id: g.id, name: g.name, terms_status: g.terms_status || '' }); });
+  return out;
+}
+async function groupCovers(company) {
+  try { const g = (await groupNameByCompany()).get(rfxNormCompany(company)); return !!(g && g.terms_status === 'signed'); } catch (e) { return false; }
+}
+// Onboarding entries for client companies covered by a signed group, so the CRM shows them as onboarded
+async function groupOnboardingRows(existing) {
+  const have = new Set((existing || []).map(r => r.client_id));
+  const [groups, settings, clientRows] = await Promise.all([clientGroupsTable.list(), companySettingsTable.list(), readClientRows()]);
+  const byId = new Map(groups.filter(g => g.terms_status === 'signed').map(g => [g.id, g]));
+  const out = [], seen = new Set();
+  clientRows.filter(r => r && r[1]).map(rowToClient).forEach(c => {
+    const id = slugifyRole(c.company);
+    if (!id || have.has(id) || seen.has(id)) return;
+    const s = settings.find(x => rfxNormCompany(x.company) === rfxNormCompany(c.company));
+    const g = s && s.group_id && byId.get(s.group_id);
+    if (!g) return;
+    seen.add(id);
+    const at = g.terms_signed_at || null;
+    out.push({ client_id: id, company: c.company, status: 'complete', paused: false, via_group: g.name, group_id: g.id, group_note: g.terms_note || '',
+      steps: { terms: { status: 'signed', at, group: true }, dsa: { status: 'signed', at, group: true }, countersign: { status: 'done', at, group: true },
+        welcome: { status: 'viewed', at, group: true }, pricing: { status: 'viewed', at, group: true }, site_form: { status: 'complete', at, group: true } },
+      recipients: {}, started_by: 'group', started_at: at, completed_at: at, updated_at: g.updated_at || at, sending: { queue: [] } });
+  });
+  return out;
+}
+async function groupLink(company, groupId, actor) {
+  const id = 'cs-' + crypto.createHash('sha1').update(audCompanyKey(company)).digest('hex').slice(0, 14);
+  const ex = (await companySettingsTable.list()).find(c => audCompanyKey(c.company) === audCompanyKey(company));
+  await companySettingsTable.upsert({ ...(ex || { id, company, owner: AUD_DEFAULT_OWNER, sector: '' }), group_id: groupId || '', updated_by: actor, updated_at: rfxNow() });
+}
+app.get('/api/client-groups', async (req, res) => {
+  try {
+    const [groups, settings] = await Promise.all([clientGroupsTable.list(), companySettingsTable.list()]);
+    res.json({ data: groups.map(g => ({ ...g, people: (() => { try { return JSON.parse(g.people || '[]'); } catch (e) { return []; } })(),
+      companies: settings.filter(s => s.group_id === g.id).map(s => s.company).sort() })) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/client-groups', requireAdmin, async (req, res) => {
+  try {
+    const b = req.body || {};
+    const name = String(b.name || '').trim().slice(0, 120);
+    if (!name) return res.status(400).json({ error: 'A group needs a name' });
+    const all = await clientGroupsTable.list();
+    const ex = b.id ? all.find(g => g.id === b.id) : all.find(g => lc(g.name) === lc(name));
+    const id = (ex && ex.id) || 'grp-' + slugifyRole(name);
+    const terms = ['signed', ''].includes(lc(b.terms_status)) ? lc(b.terms_status) : '';
+    const row = { ...(ex || {}), id, name, updated_by: actorOf(req), updated_at: rfxNow() };
+    ['legal_name', 'company_number', 'address', 'website', 'email', 'terms_signed_at', 'terms_note', 'notes'].forEach(k => { if (b[k] !== undefined) row[k] = String(b[k] || '').trim().slice(0, 1000); });
+    if (b.terms_status !== undefined) row.terms_status = terms;
+    if (b.people !== undefined) row.people = JSON.stringify(Array.isArray(b.people) ? b.people.slice(0, 50) : []);
+    await clientGroupsTable.upsert(row);
+    auditLog(auditActorOf(req), ex ? 'updated' : 'created', 'client group', name, terms ? 'group terms signed' : '');
+    res.json({ ok: true, data: row });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/client-groups/:id/link', requireAdmin, async (req, res) => {
+  try {
+    const company = String((req.body || {}).company || '').trim();
+    if (!company) return res.status(400).json({ error: 'company is required' });
+    const unlink = !!(req.body || {}).unlink;
+    const g = (await clientGroupsTable.list()).find(x => x.id === req.params.id);
+    if (!g && !unlink) return res.status(404).json({ error: 'That group was not found' });
+    await groupLink(company, unlink ? '' : g.id, actorOf(req));
+    auditLog(auditActorOf(req), unlink ? 'unlinked' : 'linked', 'client group', `${company} - ${(g && g.name) || req.params.id}`, '');
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+/* Build 97: Cintergroup (Cinter Group Limited, formerly the RSBP group), added once. Terms were agreed at group level with
+   RSBP Ltd, so they cover every company. Venesta and MSF are linked, and the UK group companies found on cintergroup.co.uk
+   are added as active clients (Venesta Middle East left out: not a UK company). Cubicle Systems, CS Medical and Nokk are
+   brands of one company, Cubicle Washroom Systems Limited, so they are one client. Details from Companies House and each
+   company's own website (21 Dec 2026). Only published general addresses are used; named people have no email until confirmed. */
+const GROUP_SEED_CINTER = '__seed-group-cintergroup-v1';
+const CINTER_COMPANIES = [
+  { company: 'Bushboard Washroom Systems Ltd', number: '02058476', address: 'Unit 1400, 1st Floor, Montagu Court, Kettering Parkway, Kettering Venture Park, Kettering, Northants', postcode: 'NN15 6XR', phone: '01536 533620', email: 'washrooms@bushboard-washrooms.co.uk', website: 'bushboard-washrooms.co.uk', brands: 'Bushboard',
+    people: [{ name: 'Martin Rees', title: 'Director (Companies House)' }, { name: 'Kierran Hanif', title: 'Export Sales (Bushboard International)' }] },
+  { company: 'Cubicle Washroom Systems Ltd', number: '09919041', address: 'Gore Road Industrial Estate, New Milton, Hampshire', postcode: 'BH25 6SA', phone: '01425 615585', email: 'sales@cubiclesystems.co.uk', website: 'cubiclesystems.co.uk', brands: 'Cubicle Systems, CS Medical (cs-medical.co.uk, 01784 226972), Nokk (nokk.co.uk, sales@nokk.co.uk)',
+    people: [{ name: 'Simon Smith', title: 'Director (Companies House)' }] },
+  { company: 'David Bailey Furniture Systems Ltd', number: '01665150', address: '12 Lysander Close, Pysons Road Industrial Estate, Broadstairs, Kent', postcode: 'CT10 2YJ', phone: '01843 604896', email: '', website: 'davidbaileyfurniture.co.uk', brands: 'David Bailey Furniture Systems',
+    people: [{ name: 'Katie Thompson', title: 'Business Development Manager' }] },
+  { company: 'Deeley Fabrications MK Ltd', number: '07895707', address: '22 Tanners Drive, Blakelands, Milton Keynes', postcode: 'MK14 5BN', phone: '01908 282939', email: 'sales@dfmk.co.uk', website: 'dfmk.co.uk', brands: 'DFMK', people: [] },
+  { company: 'Garran Lockers Ltd', number: '03344995', address: 'Garran House, Nantgarw Road, Caerphilly', postcode: 'CF83 1AQ', phone: '', email: '', website: 'garran-workspaces.co.uk', brands: 'Garran', people: [] },
+  { company: 'Interplan Fabrications Ltd', number: 'SC184347', address: 'Unit 2/2, 9 Brand Place, Glasgow', postcode: 'G51 1DR', phone: '0141 336 4040', email: '', website: 'interplanlam-art.co.uk', brands: 'Interplan Lam-art (also a Dundee office, 122 Liff Road, DD2 2TL, 01382 612222)', people: [] },
+  { company: 'Medspace Solutions Ltd', number: '07960162', address: 'Unit 38, Hither Green Industrial Estate, Clevedon, North Somerset', postcode: 'BS21 6XU', phone: '01275 394959', email: 'enquiries@medspacesolutions.co.uk', website: 'medspacesolutions.co.uk', brands: 'Medspace', people: [] },
+  { company: 'TBS Amwell Ltd', number: '11835679', address: 'Alderflat Drive, Newstead Industrial Trading Estate, Trentham, Stoke-on-Trent', postcode: 'ST4 8HX', phone: '01763 276210', email: '', website: 'tbs-amwell.co.uk', brands: 'TBS Amwell', people: [] },
+  { company: 'The Sanitaryware Company Ltd', number: '07419871', address: 'Alderflat Drive, Newstead Industrial Estate, Trentham, Stoke-on-Trent', postcode: 'ST4 8HX', phone: '01474 338300', email: '', website: 'theswc.co.uk', brands: 'The Sanitaryware Company', people: [] },
+  { company: 'Total Laminate Systems Ltd', number: '02793768', address: '11 Nimrod Way, East Dorset Trade Park, Wimborne, Dorset', postcode: 'BH21 7SH', phone: '01202 877600', email: 'sales@total-laminate.co.uk', website: 'total-laminate.co.uk', brands: 'Total Laminate Systems',
+    people: [{ name: 'Jacqueline Andrews', title: 'Director (Companies House)' }] },
+];
+async function seedCintergroup() {
+  try {
+    if (isPreview()) return;
+    const marks = await settingsTable.listAll();
+    if (marks.some(o => o.id === GROUP_SEED_CINTER)) return;
+    const now = rfxNow();
+    const gid = 'grp-cintergroup';
+    await clientGroupsTable.upsert({ id: gid, name: 'Cintergroup', legal_name: 'Cinter Group Limited', company_number: '17604066',
+      address: 'Alderflat Drive, Newstead Industrial Trading Estate, Trentham, Stoke-on-Trent, ST4 8HX', website: 'cintergroup.co.uk', email: 'info@cintergroup.co.uk',
+      terms_status: 'signed', terms_signed_at: '', terms_note: 'Terms of Engagement and DSA agreed at group level with RSBP Ltd (now Cintergroup). They cover every company in the group. Live 2 Help has worked with the group since 2022.',
+      people: JSON.stringify([{ name: 'Jonathan Sherry', title: 'Director and Company Secretary (group companies)' }, { name: 'Daren Wallis', title: 'Director (group companies)' }, { name: 'Tom', title: 'Corporate Development Director (surname not published)' }]),
+      notes: 'Formerly the RSBP group (RSBP Ltd 07550770, RSBP Group Limited 12044655). All group email addresses moved to @cintergroup.co.uk in Dec 2026. Venesta Middle East is in the group but not a UK company, so not added.',
+      updated_by: 'system', updated_at: now });
+    const rows = (await readClientRows()).filter(r => r && r[1]).map(rowToClient);
+    const existing = [...new Set(rows.map(r => r.company))];
+    const linked = [];
+    for (const co of existing.filter(c => /venesta|\bmsf\b|multi[\s-]*surface/i.test(c))) { await groupLink(co, gid, 'system'); linked.push(co); }
+    const sheets = getSheetsClient();
+    const added = [];
+    for (const c of CINTER_COMPANIES) {
+      if (existing.some(e => rfxNormCompany(e) === rfxNormCompany(c.company))) { await groupLink(c.company, gid, 'system'); linked.push(c.company); continue; }
+      const note = `Cintergroup company (group terms). Trading as ${c.brands}. Website ${c.website}. Company number ${c.number}. Added from Companies House and the company website, 21 Dec 2026.`;
+      const contacts = [{ contactName: c.email ? 'Sales enquiries' : 'Main office', jobTitle: 'General contact', email: c.email, phone: c.phone, notes: note }]
+        .concat(c.people.map(p => ({ contactName: p.name, jobTitle: p.title, email: '', phone: '', notes: 'Email not confirmed yet. Found on Companies House or the company website.' })));
+      const values = contacts.map(x => clientToRow({ timestamp: new Date().toISOString(), company: c.company, address: c.address, postcode: c.postcode, contactName: x.contactName, jobTitle: x.jobTitle, email: x.email, phone: x.phone, folderCreated: 'No', notes: x.notes }));
+      await sheets.spreadsheets.values.append({ spreadsheetId: CLIENT_SHEET_ID, range: CLIENT_RANGE, valueInputOption: 'RAW', insertDataOption: 'INSERT_ROWS', requestBody: { values } });
+      await groupLink(c.company, gid, 'system');
+      try { await removeLeadRowsForCompany(c.company); } catch (e) { /* not a lead */ }
+      try {
+        const pool = onbPool(); await onbSiteSchema(pool);
+        await pool.query(`insert into client_billing (client_id, company, reg_name, company_number, reg_address, source, updated_by) values ($1,$2,$3,$4,$5,'Companies House','system')
+          on conflict (client_id) do update set reg_name = excluded.reg_name, company_number = excluded.company_number, reg_address = excluded.reg_address`,
+          [slugifyRole(c.company), c.company, c.company.replace(/ Ltd$/, ' Limited').toUpperCase(), c.number, `${c.address}, ${c.postcode}`]);
+      } catch (e) { console.error('Cintergroup billing details for ' + c.company + ':', e.message); }
+      try { await ensureClientFolders(c.company); await markClientFolders(c.company); } catch (e) { console.error('Cintergroup folders for ' + c.company + ':', e.message); }
+      auditLog('system', 'created', 'client', c.company, 'Cintergroup company, onboarded through the group terms (build 97)');
+      added.push(c.company);
+    }
+    await settingsTable.upsert({ id: GROUP_SEED_CINTER, value: now, updated_by: 'system' });
+    mailDirCache = { at: 0, list: [] };
+    console.log(`Cintergroup: linked ${linked.join(', ') || 'none'}; added ${added.length} client(s)`);
+    await mailDan('Cintergroup is set up on the dashboard', `Group: Cintergroup (Cinter Group Limited, 17604066), group terms recorded as signed.\n\nLinked: ${linked.join(', ') || 'none'}\n\nAdded as active clients (${added.length}):\n${added.map(a => '- ' + a).join('\n')}\n\nNamed people have no email yet. Add each one as it is confirmed.`);
+  } catch (e) { console.error('Cintergroup seed (build 97):', e.message); }
+}
+setTimeout(seedCintergroup, 50000);
 
 /* Build 80.1: Venesta Business Coordinator (Sales and Projects), Gravesend office, contact Gary Edkins.
    Added once with the next free reference (R010 was already taken). The log names the reference so
@@ -18951,7 +19107,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '21 Dec 2026 - build 96 (Venesta contact emails to @cintergroup.co.uk: dry run emailed to Daniel Brown first, MSF left as it is, old addresses kept as mail sync aliases; includes build 95)';
+const SERVER_BUILD = '21 Dec 2026 - build 97 (client groups: Cintergroup set up with its UK companies as active clients covered by the group terms; includes build 96 Venesta email dry run)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -22730,7 +22886,7 @@ const AUD_DEFAULT_OWNER = 'dan';
 
 const companySettingsTable = makeSimpleTable({
   tab: 'Company Settings',
-  header: ['id', 'company', 'owner', 'sector', 'updated_by', 'updated_at', 'client_status'], // build 76.2: client_status '' or 'dormant'
+  header: ['id', 'company', 'owner', 'sector', 'updated_by', 'updated_at', 'client_status', 'group_id'], // build 76.2: client_status '' or 'dormant'; build 97: group_id links the company to a client group
   path: null,
   label: 'Company setting',
 });
@@ -27012,10 +27168,11 @@ app.get('/api/growth/client-care', async (req, res) => {
     const terms = await clientTermsTable.list().catch(() => []);
     const pf = new Set(terms.filter(t => lc(t.payment_mode) === 'proforma').map(t => audCompanyKey(t.company)));
     const risk = new Set(care.atRisk.map(c => rfxNormCompany(c.company)));
+    const groupNames = await groupNameByCompany().catch(() => new Map()); // build 97
     res.json({
       atRiskDays: growth.AT_RISK_DAYS, canReview: ownerOnly(req),
       data: care.clients.map(c => ({ company: c.company, status: c.status || 'active', owner: c.owner, ownerName: profileOf(c.owner).fullName, last: care.lastContact.get(rfxNormCompany(c.company)) || '',
-        atRisk: risk.has(rfxNormCompany(c.company)), proforma: pf.has(audCompanyKey(c.company)), credit: credit.get(audCompanyKey(c.company)) || null })),
+        atRisk: risk.has(rfxNormCompany(c.company)), proforma: pf.has(audCompanyKey(c.company)), credit: credit.get(audCompanyKey(c.company)) || null, group: groupNames.get(rfxNormCompany(c.company)) || null })),
     });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
