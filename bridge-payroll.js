@@ -8,6 +8,8 @@
 //   Friday after the week:  pay day. Daniel Brown marks the run paid, then adds each payslip, which is emailed to the worker after review.
 // Example: week Mon 30 Nov to Sun 6 Dec 2026, emails on Mon 7 Dec, auto-confirm on Tue 8 Dec, paid on Fri 11 Dec.
 
+import { expectsHours, finalInRun, finalPayLines, leaverFacts } from './leavers.js'; // build 100
+
 export const WEEK_DEFAULTS = {
   accountant_fee_run: 20,   // GBP the accountant charges for one weekly payroll run, whoever is in it
   auto_confirm_hour: 17,    // hours not confirmed or queried by this hour (London) on the Tuesday are taken as confirmed
@@ -113,7 +115,7 @@ export function approvedByText(s, autoIds) {
 // The run for week W pays every approved or invoiced week up to W that has not been paid in a monthly payroll (payroll_month)
 // or in another weekly run (pay_run), so a week that was confirmed late is never missed. Holiday payouts on leaving go in the
 // first run whose pay date is on or after the payout date.
-export function weekRun({ weekStart, payDate, placements, timesheets, confs, invoices, starters, runs, fee, today }) {
+export function weekRun({ weekStart, payDate, placements, allPlacements, timesheets, confs, invoices, starters, runs, fee, today }) {
   const id = runIdFor(weekStart);
   const prior = (runs || []).find(r => r.id === id) || null;
   const pl = id2 => (placements || []).find(p => p.id === id2) || {};
@@ -139,7 +141,9 @@ export function weekRun({ weekStart, payDate, placements, timesheets, confs, inv
     const t = k => round2(w.weeks.reduce((a, x) => a + x[k], 0));
     const po = w.payout ? w.payout.pay : 0;
     const gross = round2(t('gross') + po);
-    return { ...w, hours: round2(t('std') + t('ot')), holidayHours: t('holidayHours'), holiday: round2(t('holiday') + po), ssp: t('ssp'), gross, employerNi: t('employerNi'), pension: t('pension'), charged: t('net') };
+    const p = pl(w.placement_id); // build 100: is this the last pay for someone who has left?
+    const final = finalInRun(p, { placements: allPlacements || placements, timesheets, weekIds: w.weeks.map(x => x.id), payout: !!w.payout, runId: id }) ? leaverFacts(p) : null;
+    return { ...w, final, hours: round2(t('std') + t('ot')), holidayHours: t('holidayHours'), holiday: round2(t('holiday') + po), ssp: t('ssp'), gross, employerNi: t('employerNi'), pension: t('pension'), charged: t('net') };
   }).sort((a, b) => a.name.localeCompare(b.name));
   const tot = k => round2(workers.reduce((a, w) => a + w[k], 0));
   const accountantFee = workers.length ? round2(num(fee, WEEK_DEFAULTS.accountant_fee_run)) : 0;
@@ -149,7 +153,7 @@ export function weekRun({ weekStart, payDate, placements, timesheets, confs, inv
 
   // what still needs doing before this week can be paid
   const warnings = [];
-  const active = (placements || []).filter(p => p.status === 'active' && p.start_date && p.start_date <= addDays(weekStart, 6) && !(isISO(p.join_date) && weekStart >= p.join_date) && p.no_final_week !== 'Yes'); // build 81: not once they are on the client payroll
+  const active = (placements || []).filter(p => expectsHours(p, weekStart)); // build 81: not once they are on the client payroll
   active.forEach(p => {
     const t = (timesheets || []).find(x => x.placement_id === p.id && x.week_start === weekStart);
     if (!t) warnings.push({ level: 'red', text: `No hours entered for ${p.candidate_name} for this week.` });
@@ -186,14 +190,15 @@ export function weekRun({ weekStart, payDate, placements, timesheets, confs, inv
 }
 
 // the figures kept when the payroll email goes, so a later change shows up as a difference
-export const runFingerprint = run => [run.totals.gross, run.totals.employerNi, run.totals.pension, run.timesheetIds.slice().sort().join(','), run.payoutIds.slice().sort().join(',')].join('|');
+export const runFingerprint = run => [run.totals.gross, run.totals.employerNi, run.totals.pension, run.timesheetIds.slice().sort().join(','), run.payoutIds.slice().sort().join(',')].concat(run.workers.some(w => w.final) ? [run.workers.filter(w => w.final).map(w => `${w.placement_id}:${w.final.leave_date}`).sort().join(',')] : []).join('|');
 
 // ---- the email to the accountant (opened for review, never sent from here) ----
 export function payrollEmailWeek(run, { signer, accountantName } = {}) {
   const hi = accountantName ? `Hi ${String(accountantName).split(/\s+/)[0]},` : 'Hi,';
   const lines = [hi, '', `Please process the weekly payroll for our temporary workers (Perm Bridge) for the week ${run.label}, to be paid on ${ukDate(run.payDate)}.`, ''];
   run.workers.forEach(w => {
-    lines.push(`${w.name}${w.role ? ' (' + w.role + ')' : ''}, placed with ${w.company}`);
+    const fin = finalPayLines(w);
+    lines.push(`${w.name}${w.role ? ' (' + w.role + ')' : ''}, placed with ${w.company}`, ...fin.head);
     w.weeks.forEach(x => {
       const parts = [`${x.std} standard hours`]; if (x.ot) parts.push(`${x.ot} overtime hours`);
       lines.push(`- Week commencing ${ukDate(x.weekStart)}${x.late ? ' (earlier week, not paid before)' : ''}: ${parts.join(' and ')}, basic ${gbp(x.basic)}${x.overtime ? ', overtime ' + gbp(x.overtime) : ''}${x.mode === 'accrued' ? (x.holidayHours ? `, holiday taken ${x.holidayHours} hours paid ${gbp(x.holiday)}` : '') : ', holiday pay (rolled up) ' + gbp(x.holiday)}${x.ssp ? `, Statutory Sick Pay ${gbp(x.ssp)} for ${x.sspDays} day${x.sspDays === 1 ? '' : 's'}` : ''}, gross pay ${gbp(x.gross)}`);
@@ -202,6 +207,7 @@ export function payrollEmailWeek(run, { signer, accountantName } = {}) {
     if (w.payout) lines.push(`- Holiday payout on leaving (${w.payout.hours} untaken accrued hours): ${gbp(w.payout.pay)}`);
     lines.push(`- Total gross pay: ${gbp(w.gross)}${w.holiday || w.ssp ? ' (includes ' + [w.holiday ? gbp(w.holiday) + ' holiday pay' : '', w.ssp ? gbp(w.ssp) + ' Statutory Sick Pay' : ''].filter(Boolean).join(' and ') + ')' : ''}`);
     if (w.pension) lines.push(`- Employer pension: ${gbp(w.pension)}`);
+    if (fin.foot.length) lines.push('', ...fin.foot);
     lines.push('');
   });
   lines.push(`Total gross pay this week: ${gbp(run.totals.gross)}`);
@@ -211,7 +217,8 @@ export function payrollEmailWeek(run, { signer, accountantName } = {}) {
   lines.push('', 'The pay file is attached. They are paid for the hours worked. Holiday accrues as hours and is only paid when taken, or as a payout of any untaken balance when they leave.');
   lines.push('', 'Please send the payslips back to me once the run is done and I will pass them on.');
   lines.push('', 'Thank you,', signer || 'Daniel Brown', 'Live 2 Help Recruitment');
-  return { subject: `Weekly payroll - Perm Bridge - week ${run.label} - pay date ${ukDate(run.payDate)}`, text: lines.join('\n') };
+  const leavers = run.workers.filter(w => w.final).map(w => w.name);
+  return { subject: `Weekly payroll - Perm Bridge - week ${run.label} - pay date ${ukDate(run.payDate)}${leavers.length ? ` - final pay for ${leavers.join(' and ')}` : ''}`, text: lines.join('\n') };
 }
 
 // ---- the hours confirmation email (to the site manager and to the worker) ----
@@ -259,7 +266,7 @@ export function mondayTasks({ today, placements, timesheets, confs }) {
   const tasks = [];
   if (dow(today) !== 1) return tasks;
   const wk = addDays(today, -7);
-  (placements || []).filter(p => p.status === 'active' && p.start_date && p.start_date <= addDays(wk, 6) && !(isISO(p.join_date) && wk >= p.join_date) && p.no_final_week !== 'Yes').forEach(p => {
+  (placements || []).filter(p => expectsHours(p, wk)).forEach(p => {
     const t = (timesheets || []).find(x => x.placement_id === p.id && x.week_start === wk);
     if (!t) tasks.push({ key: `bridge-hours-${p.id}-${wk}`, title: `Enter last week's hours for ${p.candidate_name} (${p.company})`, context: 'Perm Bridge > Timesheets. Adding the hours prepares the confirmation emails to the site manager and the worker for you to review and send.' });
     else if (t.status === 'draft' && !confirmState(confs, t.id).allSent) tasks.push({ key: `bridge-confirm-${t.id}`, title: `Send the hours confirmation emails for ${p.candidate_name}`, context: 'Home > Emails to review. They are taken as confirmed at the Tuesday cut-off only once they have been sent.' });

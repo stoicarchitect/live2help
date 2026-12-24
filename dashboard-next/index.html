@@ -19142,7 +19142,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '21 Dec 2026 - build 99 (Perm Bridge: Change address in the review pop-up, Invoice to keeps an address that is not a client contact as Another address; includes build 98.1: client groups in the client and CRM lists: Cintergroup parent row with website and head office, + to open its companies, Cintergroup head office listed first; includes build 98) preview';
+var PAGE_BUILD = '24 Dec 2026 - build 100 (Perm Bridge: Active, Finishing and Archived tabs, leaving date, leaver notice, final pay and P45 on the card, End bridge asks for the leaving date; includes build 99) preview';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -19534,12 +19534,62 @@ function buildTagApply(){
         '<div class="s" style="font-size:12.5px;color:var(--muted)">' + h(p.join_reason) + (f && f.due && !dead ? ' Due ' + pbDate(f.due) + '.' : '') + '</div></div>' + (parseFloat(p.join_fee) && (!f || dead) ? '<div class="p41-bar"><button class="gold-btn" onclick="pb77.feeAgain(' + id + ')">Raise the fee invoice again</button></div>' : '') + '</div>';
       const g = p.guarantee || {};
       if(g.state && g.state !== 'not_started') o += '<div class="p41-row"><div class="m"><b>Guarantee</b> <span class="p41-pill ' + (g.state === 'valid' ? 'ok' : 'warn') + '"' + (g.state === 'void' ? ' style="background:#B3261E;color:#fff;white-space:normal"' : ' style="white-space:normal"') + '>' + h(g.text) + '</span><div class="s" style="font-size:12.5px;color:var(--muted)">' + pbDate(g.start) + ' to ' + pbDate(g.end) + (p.schedule1 ? ', 3 months from joining. Needs every Perm Bridge invoice and the fee invoice paid on time.' : ', as their ADF says. Needs the fee invoice paid on time.') + '</div></div></div>';
-      if(p.closing && !p.closing.ready) o += '<div class="p41-row"><div class="m"><b>Still to finish:</b> ' + h(p.closing.why) + '.<div class="s" style="font-size:12.5px;color:var(--muted)">The assignment closes by itself after that, and any untaken holiday goes in the next payroll.</div></div>' + (p.closing.missing ? '<div class="p41-bar"><button class="p41-btn sm" onclick="pb77.sheetFor(' + id + ')">Add timesheet</button><button class="p41-btn sm" onclick="pb77.noFinal(' + id + ')">No hours that week</button></div>' : '') + '</div>';
       return o;
     }
     if(p.status === 'active' && p.fee_now && !p.fee_now.errors) o += '<div class="s" style="font-size:12.5px">If they joined the client payroll today: <b>' + (p.fee_now.fee ? pbMoney(p.fee_now.fee) : 'no fee') + '</b>. ' + h(p.fee_now.reason) + '</div>';
     return o;
   }
+  /* ---- page build 100: leavers ---- */
+  const pbStep = (label, pill, cls, note, btns) => '<div class="p41-row"><div class="m"><b>' + label + '</b> <span class="p41-pill ' + cls + '">' + h(pill) + '</span>' + (note ? '<div class="s" style="font-size:12.5px;color:var(--muted)">' + note + '</div>' : '') + '</div>' + (btns ? '<div class="p41-bar">' + btns + '</div>' : '') + '</div>';
+  const pbIsoDay = x => pbDate(String(x || '').slice(0, 10));
+  function pbLeaver(p){
+    const L = p.leaver; if(!L || !(L.leaving || p.archived_at || p.leave_notice_at)) return '';
+    const id = '\'' + p.id + '\'', btn = (fn, l, gold) => '<button class="' + (gold ? 'gold-btn' : 'p41-btn sm') + '" onclick="pb77.' + fn + '">' + l + '</button>', closed = p.status !== 'active', sent = p.final_pay_at || p.p45_request_at;
+    let o = '<div style="border:1px solid var(--gold);border-radius:10px;padding:12px 14px;margin:4px 0"><div style="display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap;align-items:center;padding-bottom:8px"><b>' + (p.archived_at ? 'Archived on ' + pbIsoDay(p.archived_at) : L.leaving ? (closed ? 'Left' : 'Leaving') + ' our payroll' + (p.leave_date ? ' on ' + pbDate(p.leave_date) : '') : 'Staying on our payroll') + '</b><span class="p41-bar">' +
+      (p.archived_at ? btn('restore(' + id + ')', 'Restore') + btn('arcOpen(\'\')', 'Close') : (L.leaving && !sent ? btn('leaveDate(' + id + ')', 'Change leaving date') : '') + (p.end_status === 'ending' && !closed ? btn('keep(' + id + ')', 'Keep them on') : '')) + '</span></div>';
+    if(p.archived_at && p.archive_reason) o += pbNote(h(p.archive_reason));
+    if(p.end_reason) o += pbNote('Reason: ' + h(p.end_reason));
+    if(L.moving_to) o += pbNote('Going straight on to ' + h(L.moving_to) + ' with us, so the accountant is not told they are leaving and no P45 is needed.');
+    if(!L.auto) o += pbNote('You told the accountant about this worker yourself, so there is no leaver notice, final pay wording or reminder.');
+    if(L.auto && !L.moving_to && (L.leaving || L.notice_waiting)){
+      const again = L.leaving && !sent ? btn('notice(' + id + ')', L.needs_request ? 'Prepare P45 request' : p.leave_notice_at ? 'Prepare leaver notice again' : 'Prepare leaver notice') : '';
+      o += pbStep('Leaver notice to accountant', L.notice_waiting ? 'Waiting for your review' : p.leave_notice_at ? 'Sent ' + pbIsoDay(p.leave_notice_at) : sent ? 'Not needed' : 'Not sent', L.notice_waiting ? 'warn' : p.leave_notice_at || sent ? 'ok' : 'warn', '', p.archived_at ? '' : L.notice_waiting ? btn('review(\'' + h(L.notice_waiting) + '\')', 'Review and send', 1) : again);
+      if(L.leaving) o += pbStep('Final pay', sent ? (p.final_pay_at ? 'Sent ' + pbIsoDay(p.final_pay_at) : 'Nothing left to pay') : L.request_waiting ? 'P45 request waiting for your review' : 'Not sent yet', sent ? 'ok' : 'warn', sent ? (p.final_pay_at ? 'Pay date ' + pbDate(p.final_pay_date) + '. ' : '') + 'The P45 was asked for at the same time.' : L.needs_request ? 'Nothing is left to pay, so the P45 is asked for in an email of its own.' : 'The last payroll email is marked FINAL PAY - LEAVER, lists everything owed and asks for the P45.', L.request_waiting ? btn('review(\'' + h(L.request_waiting) + '\')', 'Review and send', 1) : '');
+    }
+    if(p.closing && !p.closing.ready && p.closing.why) o += '<div class="p41-row"><div class="m"><b>Still to finish:</b> ' + h(p.closing.why) + '.<div class="s" style="font-size:12.5px;color:var(--muted)">The assignment closes by itself after that, and any untaken holiday goes in the next payroll.</div></div>' + ((p.closing.missing || []).length ? '<div class="p41-bar">' + btn('sheetFor(' + id + ')', 'Add timesheet') + btn('noFinal(' + id + ',\'' + p.closing.missing[0] + '\')', 'No hours that week') + '</div>' : '') + '</div>';
+    if(L.can_upload && !L.moving_to){
+      const r = L.p45, dead = {expired:'Link expired', blocked:'Link stopped: wrong date of birth too many times', locked:'Link locked for an hour'};
+      const pill = !r ? 'Not uploaded' : r.waiting ? 'Email waiting for your review' : r.emailed_at ? (dead[r.state] || 'P45 sent ' + pbIsoDay(r.emailed_at)) : 'Uploaded, not sent';
+      o += pbStep('P45', pill, r && r.emailed_at && !r.waiting && !dead[r.state] ? 'ok' : 'warn', !r ? 'Upload it when the accountant sends it. The worker gets a private link, opened with their date of birth.' : 'To ' + h(r.emailed_to || r.to) + (r.opened_at ? '. Opened by the worker on ' + pbIsoDay(r.opened_at) : r.emailed_at ? '. Not opened yet' : '') + (r.expires_at ? '. Link works until ' + pbIsoDay(r.expires_at) : '') + '.',
+        !r ? btn('p45Add(' + id + ')', 'Upload P45', 1) : (r.waiting ? btn('review(\'' + h(r.waiting) + '\')', 'Review and send', 1) : btn('p45Again(' + id + ')', r.emailed_at ? 'Send again' : 'Prepare email', !r.emailed_at)) + btn('p45View(' + id + ')', 'View') + btn('p45Add(' + id + ')', 'Replace'));
+    }
+    if(!p.archived_at && closed){
+      const left = L.outstanding || [];
+      o += left.length ? '<div class="p41-row"><div class="m"><b>Before it can be archived:</b> ' + left.map(h).join('; ') + '.</div></div>' : '<div class="p41-bar" style="margin-top:8px">' + btn('archive(' + id + ')', L.p45 && L.p45.emailed_at ? 'Archive' : 'Archive without P45') + '</div>';
+    }
+    return o + '</div>';
+  }
+  const pbArcRow = p => '<div class="p41-row"><div class="m"><b>' + h(p.candidate_name) + '</b> <span style="color:var(--muted)">' + h(p.role) + ' at ' + h(p.company) + '</span><div class="s" style="font-size:12.5px;color:var(--muted)">' + pbDate(p.start_date) + ' to ' + pbDate(p.leave_date || p.ended_at) + '. ' + (p.leaver.p45 && p.leaver.p45.emailed_at ? 'P45 sent ' + pbIsoDay(p.leaver.p45.emailed_at) : h(p.archive_reason)) + '. Archived ' + pbIsoDay(p.archived_at) + '.</div></div><div class="p41-bar"><button class="p41-btn sm" onclick="pb77.arcOpen(\'' + p.id + '\')">Open</button></div></div>';
+  /* the leaving date and why, in one pop-up */
+  function pbEndDialog(p){
+    const ov = document.createElement('div'); ov.style.cssText = 'position:fixed;inset:0;background:rgba(10,20,40,.55);z-index:9990;display:flex;align-items:center;justify-content:center;padding:16px';
+    const inS = 'font-size:16px;padding:8px;width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:6px;margin-top:4px';
+    ov.innerHTML = '<div style="background:#fff;color:#222;border-radius:10px;padding:22px;width:440px;max-width:100%;box-shadow:0 10px 40px rgba(0,0,0,.3)"><h3 style="margin:0 0 4px;color:#0B1F3A">End bridge</h3><div style="font-size:13px;color:#666;margin-bottom:14px">' + h(p.candidate_name) + ' at ' + h(p.company) + '</div>' +
+      '<label style="display:block;font-size:13px;margin-bottom:12px">Leaving date (their last day)<input type="date" id="pbE_d" value="' + pbToday() + '" style="' + inS + '"></label><label style="display:block;font-size:13px;margin-bottom:12px">Why is it ending?<input id="pbE_r" maxlength="300" placeholder="For example: left, not suitable, client ended it" style="' + inS + '"></label>' +
+      '<div style="font-size:13px;line-height:1.5;background:#F7F6F3;border-radius:8px;padding:12px">A leaver notice for the accountant opens for you to read and send. The reason stays on your record and is not in the email. Their last hours are still confirmed, invoiced and paid, with any holiday owed.</div><div id="pbE_err" style="color:#B3261E;font-size:13px;margin-top:8px"></div>' +
+      '<div style="display:flex;gap:8px;justify-content:flex-end;margin-top:16px"><button class="p41-btn" id="pbE_x">Cancel</button><button class="gold-btn" id="pbE_ok">End bridge</button></div></div>';
+    document.body.appendChild(ov);
+    const q = x => ov.querySelector(x); q('#pbE_x').onclick = () => ov.remove();
+    q('#pbE_ok').onclick = async () => {
+      q('#pbE_ok').disabled = true; q('#pbE_err').textContent = '';
+      try{
+        const r = await post41('/api/bridge/placements/' + encodeURIComponent(p.id) + '/end', {leave_date: q('#pbE_d').value, reason: q('#pbE_r').value});
+        ov.remove(); PB.stage = 'finishing'; await pbLoad(); pbLeaverSaid(r, 'Saved. They are under Finishing.');
+      }catch(e){ q('#pbE_err').textContent = e.message; q('#pbE_ok').disabled = false; }
+    };
+  }
+  // after anything that wrote a leaver email: say what happened and open the email to read
+  function pbLeaverSaid(r, ok, more){ r = r || {}; const c = r.closed && typeof r.closed === 'object' ? r.closed : {}; toast41([ok, r.leaver_note || c.leaver_note || ''].filter(Boolean).join(' ')); pbQueue([].concat(more || [], c.leaver_outbox || r.leaver_outbox || [])); }
   const pbTile = (k, v, n) => '<div class="p41-stat"><span class="k">' + k + '</span><span class="v">' + v + '</span><span class="n">' + (n || '') + '</span></div>';
   function pbOverview(){
     const s = PB.sum;
@@ -19606,11 +19656,19 @@ function buildTagApply(){
     const F = [['all','All'],['trial','Trial'],['cover','Cover']].concat(PB.pl.some(p => !p.assignment_type) ? [['none','Type not set']] : []);
     const is = (p, k) => k === 'all' || (k === 'none' ? !p.assignment_type : p.assignment_type === k);
     if(!F.some(x => x[0] === PB.filter)) PB.filter = 'all';
-    const bar = '<div class="p41-tabs" style="margin-bottom:10px">' + F.map(([k, l]) => '<button class="p41-chip" aria-pressed="' + (PB.filter === k) + '" onclick="pb77.filter(\'' + k + '\')">' + l + ' (' + PB.pl.filter(p => is(p, k)).length + ')</button>').join('') + '</div>';
-    const list = PB.pl.filter(p => is(p, PB.filter));
-    return bar + (list.length ? '' : '<div class="p41-empty">Nobody in this view.</div>') + list.map(p => {
+    // page build 100: Active, Finishing (left, waiting on final pay or their P45) and Archived
+    const S = [['active','Active'],['finishing','Finishing'],['archived','Archived']], stg = p => (p.leaver && p.leaver.stage) || 'active';
+    if(!PB.stage) PB.stage = 'active';
+    const here = PB.pl.filter(p => stg(p) === PB.stage);
+    const bar = '<div class="p41-tabs" style="margin-bottom:8px">' + S.map(([k, l]) => '<button class="p41-chip" aria-pressed="' + (PB.stage === k) + '" onclick="pb77.stage(\'' + k + '\')">' + l + ' (' + PB.pl.filter(p => stg(p) === k).length + ')</button>').join('') + '</div>' +
+      '<div class="p41-tabs" style="margin-bottom:10px">' + F.map(([k, l]) => '<button class="p41-chip" aria-pressed="' + (PB.filter === k) + '" onclick="pb77.filter(\'' + k + '\')">' + l + ' (' + here.filter(p => is(p, k)).length + ')</button>').join('') + '</div>' + '<input type="file" id="pbP45File" accept="application/pdf,image/jpeg,image/png" style="display:none" onchange="pb77.p45Picked()">';
+    const list = here.filter(p => is(p, PB.filter));
+    const empty = PB.stage === 'finishing' ? 'Nobody is finishing. Workers come here when they leave, until their final pay and P45 are done.' : PB.stage === 'archived' ? 'Nothing archived yet. A card moves here once the P45 has gone to the worker and nothing is outstanding.' : 'Nobody in this view.';
+    return bar + (list.length ? '' : '<div class="p41-empty">' + empty + '</div>') + list.map(p => {
+      if(PB.stage === 'archived' && PB.openArc !== p.id) return pbArcRow(p);
       const r = p.preview || {}, t = p.totals || {}, joined = p.join_status === 'joined' || p.status === 'transferred';
-      let o = '<div class="p41-panel"><div class="p41-ph"><h3>' + h(p.candidate_name) + ' <span style="font-weight:400;font-size:14px;color:var(--muted)">' + h(p.role) + ' at ' + h(p.company) + '</span></h3><span>' + pbTypePill(p) + (p.client_found === 'Yes' ? ' <span class="p41-pill">Client found</span>' : '') + ' <span class="p41-pill ' + (p.status === 'active' ? 'ok' : '') + '">' + h(p.status === 'active' && joined ? 'last week to finish' : p.status) + '</span></span></div>';
+      let o = '<div class="p41-panel"><div class="p41-ph"><h3>' + h(p.candidate_name) + ' <span style="font-weight:400;font-size:14px;color:var(--muted)">' + h(p.role) + ' at ' + h(p.company) + '</span></h3><span>' + pbTypePill(p) + (p.client_found === 'Yes' ? ' <span class="p41-pill">Client found</span>' : '') + ' <span class="p41-pill ' + (p.status === 'active' ? 'ok' : '') + '">' + h(p.archived_at ? 'archived' : p.status === 'active' && (joined || p.end_status === 'ending') ? 'last week to finish' : p.status === 'transferred' ? 'joined client' : p.status) + '</span></span></div>';
+      o += pbLeaver(p);
       o += '<div class="p41-grid g4">' + pbTile('Pay rate', pbMoney(p.pay_rate) + '/hr', 'paid ' + (p.pay_frequency === 'monthly' ? 'monthly' : 'weekly') + (parseFloat(p.comparator_rate) ? ', comparator ' + pbMoney(p.comparator_rate) : '')) + pbTile('You charge', pbMoney(p.charge_rate) + '/hr', h(PB.modes[p.charge_mode] || '')) +
         pbTile('You keep', pbMoney(r.margin_per_hour) + '/hr', pbMoney(r.week_margin) + ' on a ' + r.week_hours + ' hour week') + pbTile('So far', pbMoney(t.margin), t.weeks + ' week' + (t.weeks === 1 ? '' : 's') + ', invoiced ' + pbMoney(t.invoiced)) + '</div>';
       (r.warnings || []).forEach(w => { o += '<div class="p41-pill warn" style="white-space:normal">' + h(w) + '</div>'; });
@@ -19623,8 +19681,8 @@ function buildTagApply(){
       else if(p.holiday && p.holiday.mode === 'rolled') o += '<div class="p41-row"><div class="m"><b>Holiday</b> <span class="p41-pill warn">Rolled up</span><div class="s" style="color:var(--muted);font-size:12.5px">Holiday is paid on every week as an extra percentage, so no balance is kept. Only suitable for irregular hours.</div></div></div>';
       o += pbDocs(p);
       const id = '\'' + p.id + '\'';
-      if(p.status === 'active') o += '<div class="p41-bar">' + (p.join_status ? '' : '<button class="gold-btn" onclick="pb77.join(' + id + ')">Joining client payroll</button>') + '<button class="p41-btn sm" onclick="pb77.sheetFor(' + id + ')">Add timesheet</button><button class="p41-btn sm" onclick="pb77.editPlacement(' + id + ')">Edit rate and terms</button>' + (p.weeks && p.weeks.week > 12 && !p.needs_comparator ? '<button class="p41-btn sm" onclick="pb77.comparator(' + id + ')">Change comparator rate</button>' : '') + (p.join_status ? '' : '<button class="p41-btn sm" onclick="pb77.end(' + id + ')">End bridge</button>') + '</div>';
-      else if(p.status === 'ended' && !p.join_status && p.assignment_type) o += '<div class="p41-bar"><button class="p41-btn sm" onclick="pb77.join(' + id + ')">Joining client payroll</button><span class="s" style="color:var(--muted);font-size:12.5px;align-self:center">If the client takes them on after the assignment ended, a fee can still apply.</span></div>';
+      if(p.status === 'active') o += '<div class="p41-bar">' + (p.join_status || p.end_status === 'ending' ? '' : '<button class="gold-btn" onclick="pb77.join(' + id + ')">Joining client payroll</button>') + '<button class="p41-btn sm" onclick="pb77.sheetFor(' + id + ')">Add timesheet</button><button class="p41-btn sm" onclick="pb77.editPlacement(' + id + ')">Edit rate and terms</button>' + (p.weeks && p.weeks.week > 12 && !p.needs_comparator ? '<button class="p41-btn sm" onclick="pb77.comparator(' + id + ')">Change comparator rate</button>' : '') + (p.join_status || p.end_status === 'ending' ? '' : '<button class="p41-btn sm" onclick="pb77.end(' + id + ')">End bridge</button>') + '</div>';
+      else if(p.status === 'ended' && !p.join_status && p.assignment_type && !p.archived_at) o += '<div class="p41-bar"><button class="p41-btn sm" onclick="pb77.join(' + id + ')">Joining client payroll</button><span class="s" style="color:var(--muted);font-size:12.5px;align-self:center">If the client takes them on after the assignment ended, a fee can still apply.</span></div>';
       return o + '</div>';
     }).join('');
   }
@@ -19788,7 +19846,7 @@ function buildTagApply(){
       const slip = (R.payslips || []).find(x => x.placement_id === w.placement_id);
       o += '<div class="p41-row" style="align-items:flex-start"><div class="m"><b>' + h(w.name) + '</b> <span style="color:var(--muted)">' + h(w.role) + ' at ' + h(w.company) + '</span>' +
         w.weeks.map(x => '<div class="s" style="font-size:12.5px">Week of ' + pbDate(x.weekStart) + (x.late ? ' <span class="p41-pill warn">earlier week</span>' : '') + ': ' + x.std + 'h' + (x.ot ? ' + ' + x.ot + 'h overtime' : '') + (x.holidayHours ? ' + ' + x.holidayHours + 'h holiday' : '') + (x.sickDates && x.sickDates.length ? ' + ' + x.sickDates.length + ' sick day' + (x.sickDates.length === 1 ? '' : 's') + ', SSP ' + pbMoney(x.ssp) : '') + ', gross ' + pbMoney(x.gross) + (x.invoice ? ', invoice ' + h(x.invoice) : ', <b>no invoice</b>') + (x.auto ? ' <span class="p41-pill">auto-confirmed</span>' : '') + '</div>').join('') +
-        (w.payout ? '<div class="s" style="font-size:12.5px">Holiday payout on leaving: ' + w.payout.hours + ' hours, ' + pbMoney(w.payout.pay) + '</div>' : '') +
+        (w.payout ? '<div class="s" style="font-size:12.5px">Holiday payout on leaving: ' + w.payout.hours + ' hours, ' + pbMoney(w.payout.pay) + '</div>' : '') + (w.final ? '<div class="s" style="font-size:12.5px"><span class="p41-pill gold">Final pay</span> Left ' + pbDate(w.final.leave_date) + '. The payroll email asks for the P45.</div>' : '') +
         '<div class="s" style="font-size:12.5px">Total gross <b>' + pbMoney(w.gross) + '</b>, employer NI ' + pbMoney(w.employerNi) + (w.pension ? ', pension ' + pbMoney(w.pension) : '') + '</div></div><div class="p41-bar">' +
         (slip ? '<span class="p41-pill ' + (slip.emailed_at ? 'ok' : 'warn') + '">' + (slip.emailed_at ? 'Payslip sent ' + pbDate(String(slip.emailed_at).slice(0,10)) : 'Payslip waiting in Emails to review') + '</span><button class="p41-btn sm" onclick="pb77.slipView(\'' + h(slip.id) + '\')">View payslip</button>' : '') +
         (st === 'emailed' || st === 'paid' ? '<button class="p41-btn sm" onclick="pb77.slipAdd(\'' + h(w.placement_id) + '\')">' + (slip ? 'Replace payslip' : 'Add payslip') + '</button>' : '') + '</div></div>';
@@ -19878,7 +19936,8 @@ function buildTagApply(){
         const r = await post41('/api/bridge/placements/' + encodeURIComponent(p.id) + '/join', Object.assign(body(), {confirm: true, expected_fee: c.fee, consultant: who, commissionPct: who ? commissionPctFor(who) : 0}));
         ov.remove(); await pbLoad(); if(typeof loadB2Core === 'function') loadB2Core(true).then(recomputeOps).catch(() => {});
         toast41(r.planned ? 'Move planned. You can change or cancel it until the day.' : (r.invoice ? 'Invoice ' + r.invoice + ' raised.' : 'Recorded, no fee due.') + (r.invoice_note ? ' ' + r.invoice_note : ''));
-        if(r.outbox_id) pb77.review(r.outbox_id);
+        if(r.leaver_note) toast41(r.leaver_note);
+        pbQueue([r.outbox_id, r.closed && r.closed.leaver_outbox || r.leaver_outbox]); // page build 100: the fee invoice, then the leaver notice
       }catch(e){ out.innerHTML = '<span style="color:#B3261E">' + h(e.message) + '</span>'; work(); }
     };
     work();
@@ -19914,6 +19973,14 @@ function buildTagApply(){
     else if(a.queued && a.queued.length) toast41(hold ? 'Saved. Check the hours on the week (Edit if anything is wrong), then press Review and send to read and send the ' + a.queued.length + ' confirmation email' + (a.queued.length === 1 ? '' : 's') + '.' : a.queued.length + ' confirmation email' + (a.queued.length === 1 ? '' : 's') + ' ready to review. Read each one and press Send.');
     if(!hold) pbQueue(a.queued);
   }
+  // page build 100: send the P45 to the server, asking for anything missing, then open the worker's email to read
+  async function pbP45Send(id, body){
+    const p = PB.pl.find(x => x.id === id) || {}, L = p.leaver || {};
+    const to = prompt('Send the P45 link to which email address?', (L.p45 && L.p45.to) || p.worker_email || ''); if(!to) return;
+    body.to = to.trim();
+    if(!L.has_dob){ const d = await pbAskDate('Date of birth', p.candidate_name + ' needs this to open the P45', ''); if(!d) return; body.dob = d; }
+    pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/p45', body); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else if(r.message) toast41(r.message); return r; }, '');
+  }
   const pbDo = async (fn, ok) => { try{ const r = await fn(); if(ok) toast41(ok); await pbLoad(); return r; }catch(e){ toast41(e.message); } };
   window.pb77 = {
     load: pbLoad,
@@ -19948,14 +20015,26 @@ function buildTagApply(){
         PB.form = null; toast41(moved.length ? 'Saved. Invoice email' + (moved.length === 1 ? ' ' : 's ') + moved.join(', ') + ' waiting to be sent now go' + (moved.length === 1 ? 'es' : '') + ' to ' + (b.billing_email || 'the new contact') + '.' : 'Saved.'); await pbLoad();
       }catch(e){ const x = $('pbFErr'); if(x) x.textContent = e.message; }
     },
-    end: id => { const r = prompt('Why is this bridge ending?'); if(r) pbDo(() => post41('/api/bridge/placements/' + encodeURIComponent(id) + '/end', {reason:r}), 'Bridge ended.'); },
+    // page build 100
+    end: id => { const p = PB.pl.find(x => x.id === id); if(p) pbEndDialog(p); },
+    keep: id => { if(confirm('Keep them on? The ending is cancelled. If the accountant already had the leaver notice, a cancellation opens for you to send.')) pbDo(async () => { const r = await b2Api('/api/bridge/placements/' + encodeURIComponent(id) + '/end', {method:'DELETE'}); PB.stage = 'active'; pbLeaverSaid(r, 'They are staying on.'); return r; }, ''); },
+    stage: k => { PB.stage = k; PB.openArc = ''; pbRender(); },
+    arcOpen: id => { PB.openArc = id; pbRender(); },
+    leaveDate: async id => { const p = PB.pl.find(x => x.id === id) || {}; const d = await pbAskDate('Leaving date', 'Their last day on our payroll', p.leave_date || pbToday()); if(d) pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/leave-date', {leave_date: d}); pbLeaverSaid(r, 'Leaving date saved.'); return r; }, ''); },
+    notice: id => pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/leaver-notice', {}); if(r.queued && r.outbox_id) pb77.review(r.outbox_id); else if(r.message) toast41(r.message); return r; }, ''),
+    p45Add: id => { const f = $('pbP45File'); if(!f) return; PB.p45For = id; f.value = ''; f.click(); },
+    p45Picked: () => { const f = $('pbP45File'), file = f && f.files && f.files[0]; if(!file) return; if(file.size > 6 * 1024 * 1024){ toast41('That file is over 6 MB'); return; } const rd = new FileReader(); rd.onload = () => pbP45Send(PB.p45For, {file: rd.result}); rd.readAsDataURL(file); },
+    p45Again: id => pbP45Send(id, {}),
+    p45View: id => window.open(authUrl(API_BASE + '/api/bridge/placements/' + encodeURIComponent(id) + '/p45'), '_blank'),
+    archive: id => { const p = PB.pl.find(x => x.id === id) || {}, sent = p.leaver && p.leaver.p45 && p.leaver.p45.emailed_at; const reason = sent ? '' : prompt('The P45 has not been sent. Why is it not needed? (kept on the record)'); if(sent || reason) pbDo(() => post41('/api/bridge/placements/' + encodeURIComponent(id) + '/archive', {reason: reason || ''}), 'Archived. You can bring it back from the Archived tab.'); },
+    restore: id => pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/restore', {}); PB.stage = 'finishing'; PB.openArc = ''; return r; }, 'Restored. It is under Finishing.'),
     // page build 81
     filter: k => { PB.filter = k; pbRender(); },
     typedMargin: () => { if(PB.form) PB.form.typed = true; },
     pickType: () => { const x = $('pbF_coverBox'); if(x) x.style.display = pbVal('pbF_type') === 'cover' ? 'flex' : 'none'; },
     join: id => { const p = PB.pl.find(x => x.id === id); if(!p) return; if(!p.assignment_type){ toast41('Choose Trial or Cover first: Edit rate and terms.'); return; } pbJoinDialog(p); },
-    joinCancel: id => { if(confirm('Cancel the planned move to the client payroll?')) pbDo(() => b2Api('/api/bridge/placements/' + encodeURIComponent(id) + '/join', {method:'DELETE'}), 'The move is cancelled.'); },
-    noFinal: id => { if(confirm('Did they work no hours at all in their last week? The assignment then closes and any untaken holiday goes in the next payroll.')) pbDo(() => post41('/api/bridge/placements/' + encodeURIComponent(id) + '/no-final-week', {}), 'Assignment closed.'); },
+    joinCancel: id => { if(confirm('Cancel the planned move to the client payroll?')) pbDo(async () => { const r = await b2Api('/api/bridge/placements/' + encodeURIComponent(id) + '/join', {method:'DELETE'}); pbLeaverSaid(r, 'The move is cancelled.'); return r; }, ''); },
+    noFinal: (id, wk) => { if(confirm('Did they work no hours at all in the week of ' + pbDate(wk) + '? Once every week is settled the assignment closes and any untaken holiday goes in the next payroll.')) pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/no-final-week', {week: wk}); pbLeaverSaid(r, r.closed ? 'Assignment closed.' : 'Saved.'); return r; }, ''); },
     feeAgain: id => { const p = PB.pl.find(x => x.id === id) || {}; const v = prompt('Annual salary they joined on (£)', Math.round(p.join_salary || p.annual || 0)); if(v) pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/fee-invoice', {salary: v}); toast41('Invoice ' + r.invoice.number + ' raised for ' + pbMoney(r.invoice.amount) + '.' + (r.invoice_note ? ' ' + r.invoice_note : '')); if(r.outbox_id) pb77.review(r.outbox_id); return r; }, ''); },
     comparator: id => { const p = PB.pl.find(x => x.id === id) || {}; const v = prompt('Hourly rate ' + p.company + ' pays its own staff in the same role (£). ' + p.candidate_name + ' is paid ' + pbMoney(p.pay_rate) + '.', p.comparator_rate || ''); if(v) pbDo(async () => { const r = await post41('/api/bridge/placements/' + encodeURIComponent(id) + '/comparator', {rate: v}); toast41(r.pay_rise_needed ? 'Saved. It is above their pay, so change the pay rate under Edit rate and terms before the next payroll.' : 'Saved. Their pay already meets it.'); if(typeof loadB2Core === 'function') loadB2Core(true).then(recomputeOps).catch(() => {}); return r; }, ''); },
     starterMake: async (pid, send) => {

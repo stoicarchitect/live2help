@@ -128,8 +128,8 @@ eq(noSick.ssp_pay, 0, 'and has no SSP');
 
 // ---- pay file and payroll ----
 const csv = b.payFileCsv([{ candidate_name: 'Thomas Test', company: 'MSF', week_start: '2026-12-21', std_hours: 22.5, ot_hours: 0, pay_rate: 16, basic: 360, overtime: 0, gross: 360, hol_mode: 'accrued', hol_hours: 0, holiday_paid: 0, pension: 0, sick_dates: '2026-12-21,2026-12-22', ssp_days: 2, ssp_pay: 49.3 }]);
-ok(csv.split('\r\n')[0].endsWith('Sick days,SSP days paid,Statutory Sick Pay'), 'pay file has the SSP columns');
-ok(csv.split('\r\n')[1].endsWith('2026-12-21 2026-12-22,2,49.3'), 'and the figures');
+ok(csv.split('\r\n')[0].includes('Sick days,SSP days paid,Statutory Sick Pay,'), 'pay file has the SSP columns');
+ok(csv.split('\r\n')[1].includes('2026-12-21 2026-12-22,2,49.3,'), 'and the figures');
 const ts = { ...wk('2026-12-21'), status: 'approved', std_hours: '22.5', ot_hours: '0', basic: '360', overtime: '0', gross: '360', holiday: '43.45', hol_mode: 'accrued', hol_hours: '0', holiday_paid: '0', emp_ni: '0', pension: '0', net: '455.40', sick_dates: '2026-12-21,2026-12-22', ssp_days: '2', ssp_pay: '49.3' };
 const run = bp.weekRun({ weekStart: '2026-12-21', payDate: '2027-01-01', placements: [{ ...p, company: 'MSF' }], timesheets: [ts], confs: [], invoices: [], starters: [], runs: [], fee: 20, today: '2026-12-29' });
 eq(run.workers[0].ssp, 49.3, 'the run carries the SSP');

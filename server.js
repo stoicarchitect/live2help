@@ -43,6 +43,7 @@ import * as bridgePay from './bridge-payroll.js'; // build 78: Perm Bridge weekl
 import * as ssp from './ssp.js'; // build 92: Statutory Sick Pay for Perm Bridge workers
 import { planDomainMove, domainMoveText } from './domain-move.js'; // build 96: Venesta emails to @cintergroup.co.uk
 import * as selfCert from './selfcert.js'; // build 95: online self-certification of sickness
+import * as leavers from './leavers.js'; // build 100: Perm Bridge leavers - notice, final pay, P45, archive
 import * as bridgeAddr from './bridge-address.js'; // build 99: who a Perm Bridge email goes to, and changing it in review
 import { scoreCredit, termsGate as creditTermsGate, worsened as creditWorsened } from './credit-check.js'; // build 76.6
 import { computeOwnerKpi, computeMyKpi, vatAlertsDue, vatAlertText, monthKey, KPI_SETTING_DEFAULTS, KPI_SETTING_KEYS, personKey } from './kpi-owner.js'; // build 62
@@ -344,7 +345,7 @@ const TABLE_GROUPS = {
   'Interviews': 'records', 'Templates': 'records', 'Activity': 'records', 'Invoice Charges': 'records', 'Invoice Edits': 'records',
   'Audit Log': 'system', 'Retention Reviews': 'system', 'Email Log': 'system', 'Engine Log': 'system', 'AI Usage': 'system', 'Settings': 'system', 'Suppression List': 'system', 'Bank Transactions': 'system', 'Bank Rules': 'system',
   'Payroll Settings': 'system', 'Payroll Runs': 'system', 'Commission Ledger': 'system', // build 64
-  'Bridge Pay Runs': 'system', 'Bridge Payslips': 'system', // build 78: weekly bridge payroll, owner only
+  'Bridge Pay Runs': 'system', 'Bridge Payslips': 'system', 'Bridge P45s': 'system', // build 78: weekly bridge payroll, owner only
   'Report Runs': 'system', // build 65
   'Mailbox Log': 'system', 'Mail Suggestions': 'system', 'Mail Do Not Log': 'system', // build 66
   'Company Settings': 'clients', 'Contact Audience': 'clients',
@@ -1083,6 +1084,12 @@ const PUBLIC_API = [
   { method: 'GET', re: /^\/api\/bridge-starter\/[a-f0-9]{48}$/ },
   { method: 'POST', re: /^\/api\/bridge-starter\/[a-f0-9]{48}\/submit$/ },
   { method: 'POST', re: /^\/api\/bridge-starter\/[a-f0-9]{48}\/bank$/ },
+  // build 100: a leaver views their P45 (a secure link plus their date of birth)
+  { method: 'GET', re: /^\/api\/bridge-p45\/[a-f0-9]{48}$/ },
+  { method: 'POST', re: /^\/api\/bridge-p45\/[a-f0-9]{48}\/open$/ },
+  // build 100 fix: the self-certification form from build 95 was missing here, so workers were asked to sign in
+  { method: 'GET', re: /^\/api\/bridge-selfcert\/[a-f0-9]{48}$/ },
+  { method: 'POST', re: /^\/api\/bridge-selfcert\/[a-f0-9]{48}$/ },
   { method: 'GET', re: /^\/api\/bridge-sign\/[a-f0-9]{48}(\/pdf)?$/ },
   // build 78: the site manager and the worker confirm or query a week's hours (a secure link, checked on every call)
   { method: 'GET', re: /^\/api\/bridge-hours\/[a-f0-9]{48}$/ },
@@ -13209,7 +13216,7 @@ app.post('/api/storage/preview-seed', requireAdmin, async (req, res) => {
   } catch (e) { console.error('Preview seed error:', e.message); res.status(500).json({ error: e.message }); }
 });
 
-const NOT_IN_READABLE_BACKUP = new Set(['Bridge Self Certs', 'Bridge Pay Runs', 'Bridge Payslips', 'Bank Transactions', 'Payroll Runs', 'Commission Ledger', 'Payroll Settings', 'Report Runs', 'Mailbox Log', 'Mail Suggestions', 'Mail Do Not Log']);
+const NOT_IN_READABLE_BACKUP = new Set(['Bridge Self Certs', 'Bridge Pay Runs', 'Bridge Payslips', 'Bridge P45s', 'Bank Transactions', 'Payroll Runs', 'Commission Ledger', 'Payroll Settings', 'Report Runs', 'Mailbox Log', 'Mail Suggestions', 'Mail Do Not Log']);
 // Nightly: everything held in the live database, as a readable dated Google Sheet in the backup folder
 async function backupDatabaseToDrive(drive, folderId, date) {
   if (!pgLivePool) return null;
@@ -19324,7 +19331,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '21 Dec 2026 - build 99 (Perm Bridge invoice emails go where Daniel chooses: change address in review, waiting emails follow the placement contact, one waiting copy per email; Shaun at MSF to @cintergroup.co.uk; includes build 98: Venesta Ltd becomes the Cintergroup head office client; The Sanitaryware Company and TBS Amwell folded in as the Gravesend and Royston sites; future invoices to Cinter Group Limited; includes build 97.1)';
+const SERVER_BUILD = '24 Dec 2026 - build 100 (Perm Bridge leavers: leaver notice to the accountant, FINAL PAY - LEAVER in the payroll email and pay file, holiday owed always includes the last week, P45 upload with a private link for the worker, archive; self-certification link works without signing in; includes build 99)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
@@ -26031,6 +26038,11 @@ async function payrollBuildPack(month, state) {
     bridgeRows = bt.filter(t => t.status !== 'draft' && !t.pay_run && (t.payroll_month || monthlyIds.has(t.placement_id))).map(t => { const p = bp.find(x => x.id === t.placement_id) || {}; return { ...t, candidate_name: p.candidate_name || '', company: p.company || '', role: p.role || '' }; });
   } catch (e) { console.error('Payroll input bridge failed:', e.message); }
   const pack = payrollPack({ month, payDate: pd.date, employees, invoices, ledger, cutoffDay: set.get('fin:l2h-payroll-cutoff') || '', niRates: niRatesFrom(k => set.get(k)), today: state.today, bridge: bridgePayroll(bridgeRows, month, bridgePayouts) });
+  // build 100: the last pay for a monthly-paid worker who has left
+  if (pack.bridge) try {
+    const d = await bridgeLoad();
+    pack.bridge.workers.forEach(w => { const p = d.placements.find(x => x.id === w.placement_id); w.final = p && leavers.finalInRun(p, { placements: d.placements, timesheets: d.timesheets, weekIds: w.weeks.map(x => x.id), payout: !!w.payout, runId: 'month-' + month }) ? leavers.leaverFacts(p) : null; });
+  } catch (e) { console.error('Payroll final pay check failed:', e.message); }
   pack.payDateSource = pd.source;
   const clawback = clawbackCheck({ pack, employees, hrEmployees: hrRows, ledger, placements, today: state.today, bank: state.bank, settings: state.settings });
   const bankCheck = payrollBankCheck(bankRows ? bankRows.map(r => ({ ...r, bucket: r.cost_bucket })) : null, pd.date);
@@ -26124,6 +26136,7 @@ async function payrollMarkSent({ month, gross, to, note, actor }) {
   try {
     if (built.pack.bridge && built.pack.bridge.payoutIds) for (const id of built.pack.bridge.payoutIds) { const pl = (await bridgePlacementsTable.list()).find(x => x.id === id); if (pl) await bridgePlacementsTable.upsert({ ...pl, holiday_payout_month: month }); }
     if (built.pack.bridge) for (const id of built.pack.bridge.ids) { const t = (await bridgeTimesheetsTable.list()).find(x => x.id === id); if (t) await bridgeTimesheetsTable.upsert({ ...t, payroll_month: month }); }
+    if (built.pack.bridge) await bridgeFinalPaid(built.pack.bridge.workers.filter(w => w.final).map(w => w.placement_id), 'month-' + month, run.pay_date, actor); // build 100
   } catch (e) { console.error('Payroll: stamping bridge weeks failed:', e.message); run.note = [run.note, 'Bridge weeks not stamped as paid: ' + e.message].filter(Boolean).join(' | '); }
   await payrollRunsTable.upsert(run);
   auditLog(actor, 'payroll_sent', 'payroll', month, `pay date ${run.pay_date}; salary £${run.salary}; commission £${run.commission}; pension £${run.pension}; gross £${run.gross}; employer cost £${run.employer_cost}; invoices ${run.invoices || 'none'}; to ${run.to || 'not recorded'}`);
@@ -28017,7 +28030,10 @@ const bridgePlacementsTable = makeSimpleTable({
     // build 81: joining the client payroll. join_status: planned (future date), raising, joined
     'join_date', 'join_status', 'join_salary', 'join_weeks', 'join_fee', 'join_fee_kind', 'join_fee_rate', 'join_reason', 'join_ext_hire', 'join_consultant', 'join_commission_pct', 'join_at', 'join_by', 'no_final_week',
     // build 92: the days of the week they normally work (qualifying days for SSP), "1,2,3,4,5" = Mon to Fri
-    'qual_days'],
+    'qual_days',
+    // build 100: leavers. end_status: ending (waiting for the last hours). leave_kind: joining or ended. archived_at: in the archive
+    'end_status', 'leave_date', 'leave_kind', 'no_hours_weeks', 'leave_notice_at', 'leave_notice_to', 'leave_notice_date', 'final_pay_run', 'final_pay_date', 'final_pay_at',
+    'p45_request_at', 'archived_at', 'archived_by', 'archive_reason', 'restored_at'],
   path: null,
   label: 'Bridge placement',
 });
@@ -28273,6 +28289,7 @@ app.get('/api/bridge/placements', requireDan, async (req, res) => {
     const d = await bridgeLoad();
     const today = londonToday();
     const feeInvoices = d.placements.some(p => p.perm_invoice) ? await bridgeFeeInvoices() : new Map();
+    const [p45s, runs, starters, waiting] = await Promise.all([bridgeP45Rows(), bridgeRunsReady() ? bridgeRunsTable.list() : [], bridgeStartersTable.list(), bridgeLeaverWaiting()]); // build 100
     const terms = new Map();
     for (const p of d.placements) if (bridge.onSchedule1(p) && !terms.has(p.company)) terms.set(p.company, await bridgeTermsSigned(p.company));
     const out = d.placements.map(p => {
@@ -28289,8 +28306,9 @@ app.get('/api/bridge/placements', requireDan, async (req, res) => {
         // build 81
         schedule1: bridge.onSchedule1(p), weeks: bridge.weekCount(p, d.placements, today), needs_comparator: bridge.needsComparator(p, d.placements, today),
         annual: bridgePermFee(p) ? bridgePermFee(p).salary : null,
-        fee_now: p.status === 'active' && !p.join_status && bridge.typeOf(p) ? bridgeJoinCalc(p, d.placements, { joinDate: today > p.start_date ? today : bridge.addDaysISO(p.start_date, 1), salary: (bridgePermFee(p) || {}).salary }) : null,
-        closing: p.join_status === 'joined' && p.status === 'active' ? bridge.joinClose(p, d.timesheets) : null,
+        fee_now: p.status === 'active' && !p.join_status && !leavers.isEnding(p) && bridge.typeOf(p) ? bridgeJoinCalc(p, d.placements, { joinDate: today > p.start_date ? today : bridge.addDaysISO(p.start_date, 1), salary: (bridgePermFee(p) || {}).salary }) : null,
+        closing: p.status === 'active' && (p.join_status === 'joined' || leavers.isEnding(p)) ? leavers.closeState(p, d.timesheets) : null,
+        leaver: bridgeLeaverOut(p, d, { p45s, runs, starters, waiting }),
         fee_invoice: p.perm_invoice ? (feeInvoices.get(p.perm_invoice) || { number: p.perm_invoice, status: '' }) : null,
         guarantee: bridge.guaranteeCheck(p, { invoices: d.invoices, feeInvoice: p.perm_invoice ? feeInvoices.get(p.perm_invoice) : null, today, st: d.st }),
         terms_signed: terms.get(p.company) || null,
@@ -28324,6 +28342,7 @@ app.post('/api/bridge/placements', requireDan, async (req, res) => {
     const row = { ...built.row, id: bridgeId('bp-'), status: 'active', created_by: actorOf(req), created_at: now, updated_at: now };
     await bridgePlacementsTable.upsert(row);
     auditLog(auditActorOf(req), 'created', 'bridge_placement', `${row.candidate_name} - ${row.company}`, `${bridge.TYPES[row.assignment_type]}${row.client_found === 'Yes' ? ' (client found this worker)' : ''}, pay ${row.pay_rate}, charge ${row.charge_rate}${bridgeMarginNote(row, null, st)}`);
+    for (const o of (await bridgePlacementsTable.list()).filter(x => x.id !== row.id && leavers.isLeaving(x) && !x.archived_at && leavers.movesTo(x, [row]))) await bridgeLeaverSync(o.id, req); // build 100
     res.json({ ok: true, data: { ...row, preview: bridge.ratePreview(row, st) } });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -28357,18 +28376,51 @@ async function bridgeHolidayPayout(p, st) {
   if (bal.mode !== 'accrued' || bal.balance <= 0.004) return {};
   return { holiday_payout_hours: String(bal.balance), holiday_payout_pay: String(bal.value), holiday_payout_date: todayISO(), holiday_payout_month: '', holiday_payout_run: '' };
 }
+// build 100: the assignment ends on the leaving date, but only closes once every week is confirmed and invoiced (or marked as no hours),
+// so the holiday owed always includes the last week. The leaver notice for the accountant is written straight away.
 app.post('/api/bridge/placements/:id/end', requireDan, async (req, res) => {
   try {
-    const cur = (await bridgePlacementsTable.list()).find(p => p.id === req.params.id);
+    if (isPreview()) return res.status(409).json({ error: 'Preview mode: nothing was saved' });
+    const d = await bridgeLoad(), cur = d.placements.find(p => p.id === req.params.id);
     if (!bridgeNeed(res, cur)) return;
-    const reason = String((req.body || {}).reason || '').trim().slice(0, 300);
+    const b = req.body || {}, reason = String(b.reason || '').trim().slice(0, 300), leave = String(b.leave_date || londonToday()).trim();
     if (!reason) return res.status(400).json({ error: 'Write why the bridge is ending (left, not suitable, client ended it)' });
     if (cur.status !== 'active') return res.status(409).json({ error: `This placement is already ${cur.status}` });
     if (cur.join_status) return res.status(409).json({ error: cur.join_status === 'planned' ? 'A move to the client payroll is planned. Cancel the move first.' : 'They have joined the client payroll. The assignment closes by itself once the last week is confirmed and invoiced.' });
-    const payout = cur.holiday_payout_date ? {} : await bridgeHolidayPayout(cur, (await bridgeLoad()).st);
-    await bridgePlacementsTable.upsert({ ...cur, ...payout, status: 'ended', ended_at: todayISO(), end_reason: reason, updated_at: new Date().toISOString() });
-    auditLog(auditActorOf(req), 'ended', 'bridge_placement', `${cur.candidate_name} - ${cur.company}`, reason);
-    res.json({ ok: true });
+    const bad = leavers.leaveDateError(cur, leave, d.timesheets);
+    if (bad) return res.status(400).json({ error: bad });
+    await bridgePlacementsTable.upsert({ ...cur, end_status: 'ending', leave_date: leave, leave_kind: 'ended', ended_at: leave, end_reason: reason, updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), leavers.isEnding(cur) ? 'ending_changed' : 'ending', 'bridge_placement', `${cur.candidate_name} - ${cur.company}`, `leaving ${leave}. ${reason}`);
+    const out = await bridgeLeaverSync(cur.id, req);
+    if (leave <= londonToday()) out.closed = await bridgeJoinClose(cur.id, auditActorOf(req));
+    res.json({ ok: true, ...out, closing: leavers.closeState((await bridgePlacementsTable.list()).find(p => p.id === cur.id), d.timesheets) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// changed your mind, before it has closed
+app.delete('/api/bridge/placements/:id/end', requireDan, async (req, res) => {
+  try {
+    if (isPreview()) return res.status(409).json({ error: 'Preview mode: nothing was saved' });
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (p.status !== 'active' || !leavers.isEnding(p)) return res.status(409).json({ error: p.status === 'active' ? 'This assignment is not ending' : 'This assignment has already closed' });
+    await bridgePlacementsTable.upsert({ ...p, end_status: '', leave_date: '', leave_kind: '', ended_at: '', end_reason: '', updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'ending_cancelled', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `was ${p.leave_date}`);
+    res.json({ ok: true, ...(await bridgeLeaverSync(p.id, req)) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// change the leaving date (their last day on our payroll)
+app.post('/api/bridge/placements/:id/leave-date', requireDan, async (req, res) => {
+  try {
+    if (isPreview()) return res.status(409).json({ error: 'Preview mode: nothing was saved' });
+    const d = await bridgeLoad(), p = d.placements.find(x => x.id === req.params.id), date = String((req.body || {}).leave_date || '').trim();
+    if (!bridgeNeed(res, p)) return;
+    if (!leavers.isLeaving(p)) return res.status(409).json({ error: 'They are not leaving yet. Use Joining client payroll or End bridge.' });
+    if (p.final_pay_at || p.p45_request_at) return res.status(409).json({ error: 'The final pay has already gone to the accountant. Tell them about the new date yourself.' });
+    const bad = leavers.leaveDateError(p, date, d.timesheets);
+    if (bad) return res.status(400).json({ error: bad });
+    await bridgePlacementsTable.upsert({ ...p, leave_date: date, ...(p.leave_kind === 'ended' ? { ended_at: date } : {}), updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'leave_date_changed', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `${p.leave_date || 'none'} to ${date}`);
+    res.json({ ok: true, ...(await bridgeLeaverSync(p.id, req)) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -28421,6 +28473,7 @@ app.post('/api/bridge/placements/:id/join', requireDan, async (req, res) => {
     const p = d.placements.find(x => x.id === req.params.id);
     if (!bridgeNeed(res, p)) return;
     if (!['active', 'ended'].includes(p.status)) return res.status(409).json({ error: `This placement is ${p.status}` });
+    if (p.status === 'active' && leavers.isEnding(p)) return res.status(409).json({ error: 'This assignment is ending. Press Keep them on first, then plan the move.' });
     if (p.join_status && p.join_status !== 'planned') return res.status(409).json({ error: `${p.candidate_name} has already joined the client payroll` });
     const b = req.body || {}, joinDate = String(b.join_date || '').trim(), extHire = b.ext_hire === true || b.ext_hire === 'Yes';
     const f = bridgeJoinCalc(p, d.placements, { joinDate, salary: parseSingleSalary(b.salary), extHire });
@@ -28437,10 +28490,13 @@ app.post('/api/bridge/placements/:id/join', requireDan, async (req, res) => {
     if (live) return res.status(409).json({ error: `${p.candidate_name} already has a placement fee invoice at ${p.company} (${live.number}, ${lc(live.status)}). Credit it first under Cancel an invoice, so they are not charged twice.`, code: 'ALREADY_INVOICED', invoice: live.number });
     if (Number(b.expected_fee) !== f.fee) return res.status(409).json({ error: 'The fee has changed since you opened this. Check it again before confirming.', code: 'FEE_CHANGED', ...calc });
     await bridgePlacementsTable.upsert({ ...p, join_date: joinDate, join_status: 'planned', join_salary: String(f.salary), join_weeks: String(f.weeks), join_fee: String(f.fee), join_fee_kind: f.kind, join_fee_rate: String(f.rate), join_reason: f.reason, join_ext_hire: extHire ? 'Yes' : 'No',
-      join_consultant: String(b.consultant || '').trim().slice(0, 60), join_commission_pct: String(Math.min(100, Math.max(0, parseFloat(b.commissionPct) || 0))), join_by: actorOf(req), updated_at: new Date().toISOString() });
+      join_consultant: String(b.consultant || '').trim().slice(0, 60), join_commission_pct: String(Math.min(100, Math.max(0, parseFloat(b.commissionPct) || 0))), join_by: actorOf(req), updated_at: new Date().toISOString(),
+      ...(p.status === 'active' ? { leave_date: bridge.addDaysISO(joinDate, -1), leave_kind: 'joining' } : {}) });
     auditLog(auditActorOf(req), p.join_status === 'planned' ? 'join_changed' : 'join_planned', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `joins the client payroll on ${joinDate}, salary ${f.salary}. ${f.reason}`);
-    if (!now) return res.json({ ok: true, planned: true, ...calc });
+    if (!now) return res.json({ ok: true, planned: true, ...calc, ...(p.status === 'active' ? await bridgeLeaverSync(p.id, req) : {}) });
     const done = await bridgeJoinRun(p.id, auditActorOf(req), req);
+    // build 100: the notice comes after the fee invoice, so a move that fails never tells the accountant they are leaving
+    if (p.status === 'active') Object.assign(done, await bridgeLeaverSync(p.id, req));
     res.json({ ok: true, ...calc, ...done });
   } catch (e) { console.error('POST bridge join error:', e.message); res.status(e.status || 500).json({ error: e.message }); }
 });
@@ -28450,10 +28506,10 @@ app.delete('/api/bridge/placements/:id/join', requireDan, async (req, res) => {
     const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
     if (!bridgeNeed(res, p)) return;
     if (p.join_status !== 'planned') return res.status(409).json({ error: p.join_status ? 'They have already joined the client payroll. Credit the fee invoice if it was raised by mistake.' : 'No move is planned' });
-    const clear = {}; ['join_date', 'join_status', 'join_salary', 'join_weeks', 'join_fee', 'join_fee_kind', 'join_fee_rate', 'join_reason', 'join_ext_hire', 'join_consultant', 'join_commission_pct', 'join_by'].forEach(k => { clear[k] = ''; });
+    const clear = {}; ['join_date', 'join_status', 'join_salary', 'join_weeks', 'join_fee', 'join_fee_kind', 'join_fee_rate', 'join_reason', 'join_ext_hire', 'join_consultant', 'join_commission_pct', 'join_by', 'leave_date', 'leave_kind'].forEach(k => { clear[k] = ''; });
     await bridgePlacementsTable.upsert({ ...p, ...clear, updated_at: new Date().toISOString() });
     auditLog(auditActorOf(req), 'join_cancelled', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `was ${p.join_date}`);
-    res.json({ ok: true });
+    res.json({ ok: true, ...(await bridgeLeaverSync(p.id, req)) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
 
@@ -28521,23 +28577,30 @@ async function bridgePipelineJoin(p, actor) {
 }
 // close the assignment once the last week is confirmed and invoiced: no more hours, and any untaken holiday goes in the next payroll
 async function bridgeJoinClose(id, actor) {
-  const d = await bridgeLoad(), p = d.placements.find(x => x.id === id);
-  const c = bridge.joinClose(p, d.timesheets);
-  if (!c.ready) return { closed: false, why: c.why };
-  const payout = p.holiday_payout_date ? {} : await bridgeHolidayPayout(p, d.st);
-  const now = new Date().toISOString();
-  await bridgePlacementsTable.upsert({ ...p, ...payout, status: 'transferred', transferred_at: now, updated_at: now });
-  auditLog(actor, 'transferred', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `assignment closed, on the client payroll from ${p.join_date}${payout.holiday_payout_pay ? `. Holiday payout ${bridge.money(payout.holiday_payout_pay)} (${payout.holiday_payout_hours} hours)` : ''}`);
-  return { closed: true, holiday_payout: payout.holiday_payout_pay ? { hours: payout.holiday_payout_hours, pay: payout.holiday_payout_pay } : null };
+  const r = await bridgeLock(async () => { // one at a time, so the sweep and an approval cannot close it twice
+    const d = await bridgeLoad(), p = d.placements.find(x => x.id === id);
+    const c = leavers.closeState(p, d.timesheets);
+    if (!c.ready || (c.kind === 'ended' && p.leave_date > londonToday())) return { closed: false, why: c.why };
+    const payout = p.holiday_payout_date ? {} : await bridgeHolidayPayout(p, d.st);
+    const now = new Date().toISOString(), joined = c.kind === 'joining';
+    const next = { ...p, ...payout, status: joined ? 'transferred' : 'ended', end_status: '', ...(joined ? { transferred_at: now } : {}), leave_date: p.leave_date || (joined ? bridge.addDaysISO(p.join_date, -1) : ''), leave_kind: c.kind, updated_at: now };
+    await bridgePlacementsTable.upsert(next);
+    auditLog(actor, next.status, 'bridge_placement', `${p.candidate_name} - ${p.company}`, `assignment closed, ${joined ? `on the client payroll from ${p.join_date}` : `left on ${next.leave_date}`}${payout.holiday_payout_pay ? `. Holiday payout ${bridge.money(payout.holiday_payout_pay)} (${payout.holiday_payout_hours} hours)` : ''}`);
+    return { closed: true, holiday_payout: payout.holiday_payout_pay ? { hours: payout.holiday_payout_hours, pay: payout.holiday_payout_pay } : null };
+  });
+  if (r.closed) Object.assign(r, await bridgeP45RequestIfPaid(id).catch(e => ({ leaver_note: e.message }))); // build 100
+  return r;
 }
-// they did not work in their last week, so there are no hours to wait for
+// they did not work in a week, so there are no hours to wait for. week: which one (blank = their last week)
 app.post('/api/bridge/placements/:id/no-final-week', requireDan, async (req, res) => {
   try {
-    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    const d = await bridgeLoad(), p = d.placements.find(x => x.id === req.params.id);
     if (!bridgeNeed(res, p)) return;
-    if (p.join_status !== 'joined' || p.status !== 'active') return res.status(409).json({ error: 'This only applies after they have joined the client payroll' });
-    await bridgePlacementsTable.upsert({ ...p, no_final_week: 'Yes', updated_at: new Date().toISOString() });
-    auditLog(auditActorOf(req), 'no_final_week', 'bridge_placement', `${p.candidate_name} - ${p.company}`, 'no hours worked in the last week');
+    if (p.status !== 'active' || (p.join_status !== 'joined' && !leavers.isEnding(p))) return res.status(409).json({ error: 'This only applies once they are leaving' });
+    const c = leavers.closeState(p, d.timesheets), week = String((req.body || {}).week || c.lastWeek);
+    if (!c.missing.includes(week)) return res.status(409).json({ error: 'Hours for that week are already entered' });
+    await bridgePlacementsTable.upsert({ ...p, no_hours_weeks: leavers.noHoursWeeks(p).concat(week).sort().join(','), ...(week === c.lastWeek && p.join_status === 'joined' ? { no_final_week: 'Yes' } : {}), updated_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'no_final_week', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `no hours worked in the week of ${week}`);
     res.json({ ok: true, ...(await bridgeJoinClose(p.id, auditActorOf(req))) });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -28594,7 +28657,7 @@ async function bridgeJoinSweep() {
       await addAutoTasks([{ key: `bridge-join-${p.id}-${p.join_date}`, user: 'dan', title: `Check ${p.candidate_name}'s move to the ${p.company} payroll`, priority: 'High', dueDate: todayISO(), context: `The fee invoice could not be raised: ${e.message} Perm Bridge > Placements.` }]).catch(() => {});
     }
   }
-  for (const p of (await bridgePlacementsTable.list()).filter(x => x.join_status === 'joined' && x.status === 'active')) {
+  for (const p of (await bridgePlacementsTable.list()).filter(x => x.status === 'active' && (x.join_status === 'joined' || (leavers.isEnding(x) && x.leave_date <= today)))) {
     const c = await bridgeJoinClose(p.id, 'system').catch(e => ({ error: e.message })); if (c.closed) out.closed.push(p.id);
   }
   return out;
@@ -28614,7 +28677,7 @@ async function bridgeWeek10Step() {
 // the Monday digest: everyone on a trial and the week they are in
 async function bridgeDigestLines() {
   const d = await bridgeLoad(), today = londonToday();
-  const on = d.placements.filter(p => p.status === 'active' && p.join_status !== 'joined');
+  const on = d.placements.filter(p => p.status === 'active' && p.join_status !== 'joined' && !leavers.isEnding(p));
   const trials = on.filter(p => bridge.typeOf(p) === 'trial').map(p => ({ p, w: bridge.weekCount(p, d.placements, today) })).filter(x => x.w).sort((a, b) => b.w.week - a.w.week);
   if (!on.length) return '';
   return `\n\nPERM BRIDGE\n- On Perm Bridge now: ${on.length} (${trials.length} Trial, ${on.filter(p => bridge.typeOf(p) === 'cover').length} Cover)${trials.map(({ p, w }) => `\n  ${p.candidate_name} at ${p.company}: ${w.week < 1 ? `starts ${formatDateUK(p.start_date)}` : w.week > bridge.TRIAL_WEEKS ? `week ${w.week}, past 12 weeks, equal pay applies` : `week ${w.week} of ${bridge.TRIAL_WEEKS}, 12 weeks on ${formatDateUK(w.twelve_weeks_on)}`}${p.join_status === 'planned' ? `, joining their payroll on ${formatDateUK(p.join_date)}` : ''}`).join('')}`;
@@ -28674,6 +28737,7 @@ app.post('/api/bridge/timesheets', requireDan, async (req, res) => {
     const p = d.placements.find(x => x.id === b.placement_id);
     if (!bridgeNeed(res, p)) return;
     if (p.status !== 'active') return res.status(409).json({ error: `This placement is ${p.status}` });
+    if (leavers.isEnding(p) && String(b.week_start || '') > p.leave_date) return res.status(409).json({ error: `They leave on ${formatDateUK(p.leave_date)}, so no hours can be added after that. Change the leaving date first if they are still working.` });
     const sick = bridgeSickIn(b, null);
     const errs = bridgeValidate(p, b.week_start, b.std_hours, b.ot_hours || 0, d.timesheets, b.hol_hours || 0, d.st, sick);
     if (errs.length) return res.status(400).json({ error: errs.join(' '), errors: errs });
@@ -28684,6 +28748,8 @@ app.post('/api/bridge/timesheets', requireDan, async (req, res) => {
     // build 78: the hours go to the site manager and the worker to confirm, each email waiting in Emails to review
     let ask = null;
     if (b.ask !== false) ask = await bridgeAskConfirm(row, p, req).catch(e => ({ error: e.message }));
+    // build 100: hours entered after all for a week marked as no hours
+    if (leavers.noHoursWeeks(p).includes(row.week_start)) await bridgePlacementsTable.upsert({ ...((await bridgePlacementsTable.list()).find(x => x.id === p.id)), no_hours_weeks: leavers.noHoursWeeks(p).filter(w => w !== row.week_start).join(',') });
     res.json({ ok: true, data: row, ask });
   } catch (e) { res.status(500).json({ error: e.message }); }
 });
@@ -29183,7 +29249,7 @@ async function bridgeMailPlan(pl) {
   if (pl.mail === 'week10') {
     const d = await bridgeLoad(), p = d.placements.find(x => x.id === pl.placement_id);
     if (!p) throw new Error('That placement no longer exists');
-    if (p.status !== 'active' || p.join_status) throw new Error(`${p.candidate_name} is no longer on a trial with nothing decided, so this check-in is not needed. Skip it.`);
+    if (p.status !== 'active' || p.join_status || leavers.isEnding(p)) throw new Error(`${p.candidate_name} is no longer on a trial with nothing decided, so this check-in is not needed. Skip it.`);
     const today = londonToday(), salary = (bridgePermFee(p) || {}).salary, perm = bridgeJoinCalc(p, d.placements, { joinDate: today, salary });
     const em = bridge.week10Email(p, { placements: d.placements, today, name: pl.name, sender: dan.fullName, perm: perm.errors ? null : perm });
     return { ...base, label: 'Week 10 check-in', to: pl.to, subject: em.subject, text: em.text, name: p.candidate_name, company: p.company, after: async actor => auditLog(actor, 'emailed', 'bridge_placement', `${p.candidate_name} - ${p.company}`, `week 10 check-in, to ${pl.to}`) };
@@ -29223,7 +29289,7 @@ async function bridgeMailPlan(pl) {
     if (run.prior && run.prior.status === 'paid') throw new Error('That week has already been marked paid');
     const acc = await accountantDetails();
     const em = bridgePay.payrollEmailWeek(run, { signer: dan.fullName, accountantName: acc.name });
-    const csv = bridge.payFileCsv(run.workers.flatMap(w => w.weeks.map(x => ({ ...((built.ts.find(t => t.id === x.id)) || {}), candidate_name: w.name, company: w.company, pay_rate: w.pay_rate }))));
+    const csv = bridge.payFileCsv(bridge.runPayRows(run, built.ts));
     return { ...base, label: `Weekly payroll to the accountant (${run.workers.length} worker${run.workers.length === 1 ? '' : 's'}, ${bridge.money(run.totals.gross)} gross)`, to: pl.to || acc.to, cc: pl.cc !== undefined ? pl.cc : acc.cc, subject: em.subject, text: em.text, name: run.workers.map(w => w.name).join(', '), company: [...new Set(run.workers.map(w => w.company))].join(', '),
       attachments: [{ filename: `Perm Bridge pay file week ${run.weekStart}.csv`, content: Buffer.from(csv, 'utf8'), contentType: 'text/csv' }],
       after: async actor => bridgeRunEmailed(pl.week, actor, pl.to || acc.to) };
@@ -29266,6 +29332,43 @@ async function bridgeMailPlan(pl) {
     return { ...base, label: 'Self-certification copy to the worker', to: c.sent_to || p.worker_email, subject: em.subject, text: em.text, name: p.candidate_name, company: p.company,
       attachments: [{ filename: `Self-certificate ${p.candidate_name || ''} ${c.spell_start}.pdf`, content: Buffer.from(c.pdf, 'base64'), contentType: 'application/pdf' }],
       after: async actor => { const cur = (await bridgeCertsTable.list()).find(x => x.id === c.id) || c; await bridgeCertsTable.upsert({ ...cur, copy_sent_at: new Date().toISOString(), updated_at: new Date().toISOString() }); auditLog(actor, 'emailed', 'bridge_selfcert', `${p.candidate_name} sick from ${c.spell_start}`, `copy of the completed form, to ${cur.sent_to || p.worker_email}`); } };
+  }
+  // build 100: leavers
+  if (['leaver_notice', 'leaver_cancel', 'p45_request'].includes(pl.mail)) {
+    const d = await bridgeLoad(), p = d.placements.find(x => x.id === pl.placement_id), acc = await accountantDetails();
+    if (!p) throw new Error('That placement no longer exists');
+    const stamp = async (x, act, note) => { const cur = (await bridgePlacementsTable.list()).find(y => y.id === p.id) || p; await bridgePlacementsTable.upsert({ ...cur, ...x, updated_at: new Date().toISOString() }); auditLog(act, 'emailed', 'bridge_leaver', `${p.candidate_name} - ${p.company}`, `${note}, to ${acc.to}`); };
+    const mail = { ...base, to: acc.to, cc: acc.cc, name: p.candidate_name, company: p.company }, who = { accountantName: acc.name, signer: dan.fullName }, now = new Date().toISOString();
+    const other = leavers.movesTo(p, d.placements);
+    if (pl.mail === 'leaver_cancel') {
+      if (leavers.needsNotice(p, d.placements)) throw new Error(`${p.candidate_name} is leaving again, so this is not needed. Skip it.`);
+      const em = leavers.cancelEmail(p, { ...who, stays: other ? `They are going straight on to another assignment with us at ${other.company}` : '' });
+      return { ...mail, label: 'Leaver notice cancelled, to the accountant', subject: em.subject, text: em.text, after: act => stamp({ leave_notice_at: '', leave_notice_to: '', leave_notice_date: '' }, act, 'leaver notice cancelled') };
+    }
+    if (!leavers.needsNotice(p, d.placements)) throw new Error(other ? `${p.candidate_name} is going straight on to another assignment, so they are not a leaver. Skip this.` : `${p.candidate_name} is no longer leaving. Skip this.`);
+    if (pl.mail === 'p45_request') {
+      if (!leavers.nothingLeftToPay(p, d.timesheets)) throw new Error(`${p.candidate_name} still has pay to come, so the P45 is asked for in the payroll email instead. Skip this.`);
+      const em = leavers.p45RequestEmail(p, who);
+      return { ...mail, label: 'P45 request to the accountant', subject: em.subject, text: em.text, after: act => stamp({ p45_request_at: now, final_pay_date: londonToday() }, act, 'P45 asked for, nothing left to pay') };
+    }
+    const monthly = bridge.payFrequency(p) === 'monthly', em = leavers.noticeEmail(p, { ...who, monthly, payDate: await bridgeFinalPayDate(p, monthly), correction: !!p.leave_notice_at });
+    return { ...mail, label: p.leave_notice_at ? 'Corrected leaver notice to the accountant' : 'Leaver notice to the accountant', subject: em.subject, text: em.text,
+      after: act => stamp({ leave_notice_at: now, leave_notice_to: acc.to, leave_notice_date: p.leave_date }, act, `leaver notice, leaving ${p.leave_date}`) };
+  }
+  // the worker's P45: a private link, never the file. Once it has gone the placement is archived if nothing is outstanding
+  if (pl.mail === 'p45') {
+    const r = (await bridgeP45sTable.list()).find(x => x.placement_id === pl.placement_id), p = (await bridgePlacementsTable.list()).find(x => x.id === pl.placement_id);
+    if (!r || !r.file || !p) throw new Error('That P45 no longer exists');
+    const em = leavers.p45Email(p, { link: bridgeP45Link(r), signer: dan.fullName });
+    return { ...base, label: 'P45 link to the worker', to: r.to, subject: em.subject, text: em.text, name: p.candidate_name, company: p.company,
+      after: async act => {
+        const now = new Date();
+        await bridgeP45Lock(async () => { const cur = (await bridgeP45sTable.list()).find(x => x.id === r.id) || r; await bridgeP45sTable.upsert({ ...cur, emailed_at: now.toISOString(), emailed_to: r.to, expires_at: new Date(now.getTime() + leavers.P45_LINK_DAYS * 86400000).toISOString(), fails: '0', locked_until: '', updated_at: now.toISOString() }); });
+        const q = (await bridgePlacementsTable.list()).find(x => x.id === p.id);
+        if (q && q.restored_at) await bridgePlacementsTable.upsert({ ...q, restored_at: '' });
+        auditLog(act, 'emailed', 'bridge_p45', p.candidate_name, `P45 link, to ${r.to}`);
+        await bridgeArchiveSweep(act).catch(e => console.error('Archive after P45 failed:', e.message));
+      } };
   }
   throw new Error('Unknown Perm Bridge email');
 }
@@ -29679,7 +29782,7 @@ async function bridgeAfterApprove(t, p, actor, req) {
     if (EMAIL_OK(to)) { const q = await bridgeMailQueue({ mail: 'invoice', number: inv.number, to, cc: '' }, req || { user: { key: 'system' } }); out.invoice_outbox = q.outbox_id || ''; }
     else out.invoice_note = 'No invoice email address for this client. Open Invoices and press Prepare email.';
   }
-  if (p.join_status === 'joined') out.closed = await bridgeJoinClose(p.id, actor).catch(e => ({ error: e.message })); // build 81: the last week is in, so any untaken holiday goes in this payroll
+  if (p.join_status === 'joined' || leavers.isEnding(p)) out.closed = await bridgeJoinClose(p.id, actor).catch(e => ({ error: e.message })); // build 81: the last week is in, so any untaken holiday goes in this payroll
   out.payroll = await bridgeMaybeQueuePayroll(t.week_start, req).catch(e => ({ error: e.message }));
   return out;
 }
@@ -29693,7 +29796,7 @@ async function bridgeRunBuild(weekStart) {
   // build 78.2: only workers on weekly pay are in the weekly run
   const weeklyPl = d.placements.filter(p => bridge.payFrequency(p) === 'weekly');
   const weeklyIds = new Set(weeklyPl.map(p => p.id));
-  const run = bridgePay.weekRun({ weekStart, payDate, placements: weeklyPl, timesheets: d.timesheets.filter(t => weeklyIds.has(t.placement_id)), confs, invoices: d.invoices, starters, runs, fee: bridgeWeekSt(d.st).accountant_fee_run, today: londonToday() });
+  const run = bridgePay.weekRun({ weekStart, payDate, placements: weeklyPl, allPlacements: d.placements, timesheets: d.timesheets.filter(t => weeklyIds.has(t.placement_id)), confs, invoices: d.invoices, starters, runs, fee: bridgeWeekSt(d.st).accountant_fee_run, today: londonToday() });
   return { run, ts: d.timesheets, d, confs, runs };
 }
 // once every week due for this run is approved (no drafts or queries for the week), write the payroll email to Emails to review.
@@ -29734,9 +29837,215 @@ async function bridgeRunEmailed(weekStart, actor, to) {
   for (const id of run.timesheetIds) { const t = all.find(x => x.id === id); if (t && t.pay_run !== run.id) await bridgeTimesheetsTable.upsert({ ...t, pay_run: run.id }); }
   const pls = await bridgePlacementsTable.list();
   for (const id of run.payoutIds) { const p = pls.find(x => x.id === id); if (p) await bridgePlacementsTable.upsert({ ...p, holiday_payout_run: run.id }); }
+  await bridgeFinalPaid(run.workers.filter(w => w.final).map(w => w.placement_id), run.id, run.payDate, actor); // build 100
   await closeAutoTasks(key => key === `bridge-payroll-email-${run.weekStart}` ? 'weekly payroll email sent' : null).catch(() => {});
   auditLog(actor, 'payroll_emailed', 'bridge_payroll', run.id, `${run.workers.length} worker(s), gross ${bridge.money(run.totals.gross)}, pay date ${run.payDate}, to ${to || ''}`);
 }
+
+/* ======================================================================
+   Build 100: leavers (Daniel Brown only). Rules and wording: leavers.js.
+   Confirming a move or an ending writes the leaver notice. The last payroll email is marked FINAL PAY - LEAVER and asks for the
+   P45. The P45 is uploaded here, the worker gets a private link opened with their date of birth, and the card is archived.
+   Every email waits in Emails to review. P45 files: Postgres system group, left out of the readable backup.
+   ====================================================================== */
+const bridgeP45sTable = makeSimpleTable({
+  tab: 'Bridge P45s',
+  header: ['id', 'placement_id', 'name', 'type', 'file', 'token', 'dob', 'to', 'uploaded_by', 'uploaded_at', 'emailed_at', 'emailed_to', 'expires_at', 'opened_at', 'open_count', 'fails', 'locked_until', 'updated_at'],
+  path: null, label: 'Bridge P45',
+});
+async function bridgeP45Rows() { return bridgeRunsReady() ? bridgeP45sTable.list() : []; }
+let bridgeP45Chain = Promise.resolve(); // one at a time, so wrong dates of birth are always counted
+const bridgeP45Lock = fn => { const run = bridgeP45Chain.then(fn); bridgeP45Chain = run.catch(() => {}); return run; };
+const bridgeP45Link = r => `${BRIDGE_SIGN_URL}p45/?t=${encodeURIComponent(r.token)}`;
+const bridgeStarterDob = (starters, pid) => { const s = starters.find(x => x.placement_id === pid), v = s ? (bridgeParse(s.data, {}) || {}).dob : ''; return leavers.isISO(v) ? v : ''; };
+// leaver emails still waiting in Emails to review, by placement: { notice, cancel, request, p45 }
+async function bridgeLeaverWaiting() {
+  const out = {}, names = { leaver_notice: 'notice', leaver_cancel: 'cancel', p45_request: 'request', p45: 'p45' };
+  (await emailOutboxTable.list().catch(() => [])).filter(o => o.kind === 'bridge_mail' && o.status === 'pending').forEach(o => { try { const pl = JSON.parse(o.payload || '{}'); if (names[pl.mail]) (out[pl.placement_id] = out[pl.placement_id] || {})[names[pl.mail]] = o.id; } catch (e) { /* not ours */ } });
+  return out;
+}
+async function bridgeSkipLeaverMail(id, mails, why) {
+  for (const o of (await emailOutboxTable.list()).filter(x => x.kind === 'bridge_mail' && x.status === 'pending')) {
+    let pl = {}; try { pl = JSON.parse(o.payload || '{}'); } catch (e) { continue; }
+    if (pl.placement_id === id && mails.includes(pl.mail)) await emailOutboxTable.updateWhere(x => x.id === o.id && x.status === 'pending', x => ({ ...x, status: 'skipped', handled_by: 'system', handled_at: new Date().toISOString(), note: why })).catch(() => {});
+  }
+}
+async function bridgeFinalPayDate(p, monthly) {
+  const today = londonToday(), bank = await payrollHolidays().catch(() => new Set());
+  if (monthly) { const m = (p.leave_date > today ? p.leave_date : today).slice(0, 7); return payDateFor(m, readPayrollSettings(await payrollSettingsTable.list().catch(() => [])), bank).date; }
+  const last = bridge.mondayOf(p.leave_date), soonest = bridgePay.weekPaidIn(today);
+  let w = last > soonest ? last : soonest;
+  if (bridgePay.payDateFor(w, bank) < today) w = bridge.addDaysISO(w, 7);
+  return bridgePay.payDateFor(w, bank);
+}
+// keep the accountant's leaver notice in step with the placement: write it, correct it, or cancel it. Never sent from here
+async function bridgeLeaverSync(id, req) {
+  try {
+    if (isPreview()) return {};
+    const all = await bridgePlacementsTable.list(), p = all.find(x => x.id === id);
+    if (!p || !leavers.autoLeaver(p)) return {};
+    await bridgeSkipLeaverMail(id, ['leaver_notice', 'leaver_cancel'], 'Replaced: the leaving details changed');
+    const want = leavers.needsNotice(p, all);
+    if (want ? p.leave_notice_at && p.leave_notice_date === p.leave_date : !p.leave_notice_at) return {};
+    if (want && (p.final_pay_at || p.p45_request_at)) return {};
+    const acc = await accountantDetails();
+    if (!EMAIL_OK(acc.to)) return { leaver_note: 'Add your accountant\'s email address (KPI Reporting, Payroll, Accountant details), then press Prepare leaver notice.' };
+    const q = await bridgeMailQueue({ mail: want ? 'leaver_notice' : 'leaver_cancel', placement_id: id }, req || { user: { key: 'system' } });
+    return { leaver_outbox: q.outbox_id || '' };
+  } catch (e) { console.error('Leaver notice failed:', e.message); return { leaver_note: 'The leaver notice could not be prepared: ' + e.message }; }
+}
+// closed with nothing left to pay, so no payroll email is coming: ask for the P45 on its own
+async function bridgeP45RequestIfPaid(id) {
+  const d = await bridgeLoad(), p = d.placements.find(x => x.id === id);
+  if (isPreview() || !p || p.final_pay_at || p.p45_request_at || !leavers.needsNotice(p, d.placements) || !leavers.nothingLeftToPay(p, d.timesheets)) return {};
+  if (!EMAIL_OK((await accountantDetails()).to)) return { leaver_note: 'Add your accountant\'s email address (KPI Reporting, Payroll, Accountant details), then press Prepare P45 request.' };
+  await bridgeSkipLeaverMail(id, ['leaver_notice'], 'Replaced by the P45 request');
+  const q = await bridgeMailQueue({ mail: 'p45_request', placement_id: id }, { user: { key: 'system' } });
+  return { leaver_outbox: q.outbox_id || '' };
+}
+// the payroll email with their final pay has gone to the accountant
+async function bridgeFinalPaid(ids, runId, payDate, actor) {
+  for (const id of ids) {
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === id); if (!p) continue;
+    await bridgePlacementsTable.upsert({ ...p, final_pay_run: runId, final_pay_date: payDate || '', final_pay_at: new Date().toISOString() });
+    await bridgeSkipLeaverMail(id, ['leaver_notice'], 'The final pay email has gone, so the notice is no longer needed');
+    auditLog(actor, 'final_pay_sent', 'bridge_leaver', `${p.candidate_name} - ${p.company}`, `leaving ${p.leave_date}, pay date ${payDate}. P45 asked for`);
+  }
+}
+const bridgeRunsList = async () => (bridgeRunsReady() ? bridgeRunsTable.list() : []);
+async function bridgeArchiveSweep(actor) {
+  if (isPreview()) return [];
+  const d = await bridgeLoad(), p45s = await bridgeP45Rows(), runs = await bridgeRunsList(), done = [];
+  for (const p of d.placements) {
+    if (!leavers.readyToArchive(p, p45s.find(x => x.placement_id === p.id), { timesheets: d.timesheets, runs })) continue;
+    await bridgePlacementsTable.upsert({ ...p, archived_at: new Date().toISOString(), archived_by: actor, archive_reason: 'P45 sent, nothing outstanding' });
+    auditLog(actor, 'archived', 'bridge_placement', `${p.candidate_name} - ${p.company}`, 'P45 sent, nothing outstanding'); done.push(p.candidate_name);
+  }
+  return done;
+}
+async function bridgeLeaverStep() { // daily
+  const d = await bridgeLoad(), p45s = await bridgeP45Rows();
+  const due = leavers.p45Reminders({ placements: d.placements, p45s, today: londonToday(), bank: await payrollHolidays().catch(() => new Set()) });
+  return { reminders: await addAutoTasks(due.map(t => ({ ...t, user: 'dan', priority: 'High', dueDate: todayISO() }))), archived: await bridgeArchiveSweep('system') };
+}
+// what the card shows. The file, the link token and the date of birth never leave here
+function bridgeLeaverOut(p, d, { p45s, runs, starters, waiting }) {
+  const r = p45s.find(x => x.placement_id === p.id), w = waiting[p.id] || {}, other = leavers.isLeaving(p) ? leavers.movesTo(p, d.placements) : null;
+  return {
+    stage: leavers.stageOf(p), leaving: leavers.isLeaving(p), auto: leavers.autoLeaver(p), moving_to: other ? other.company : '', outstanding: leavers.stageOf(p) === 'finishing' ? leavers.outstanding(p, { timesheets: d.timesheets, runs }) : [],
+    notice_waiting: w.notice || w.cancel || '', request_waiting: w.request || '', needs_request: leavers.needsNotice(p, d.placements) && !p.final_pay_at && !p.p45_request_at && leavers.nothingLeftToPay(p, d.timesheets),
+    can_upload: leavers.canUploadP45(p), has_dob: !!((r && r.dob) || bridgeStarterDob(starters, p.id)),
+    p45: r ? { uploaded_at: r.uploaded_at, name: r.name, to: r.to, emailed_at: r.emailed_at, emailed_to: r.emailed_to, expires_at: r.expires_at, opened_at: r.opened_at, state: leavers.linkState(r), waiting: w.p45 || '' } : null,
+  };
+}
+// write the notice (or the P45 request) again, for example after adding the accountant's email or skipping it by mistake
+app.post('/api/bridge/placements/:id/leaver-notice', requireDan, async (req, res) => {
+  try {
+    const d = await bridgeLoad(), p = d.placements.find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (!leavers.needsNotice(p, d.placements)) return res.status(409).json({ error: leavers.autoLeaver(p) ? 'They are not leaving our payroll' : 'You told the accountant about this worker yourself, so there is no notice' });
+    if (!EMAIL_OK((await accountantDetails()).to)) return res.status(400).json({ error: 'Add your accountant\'s email address first: KPI Reporting, Payroll, Accountant details.', code: 'NO_ACCOUNTANT' });
+    res.json({ ok: true, ...(await bridgeMailQueue({ mail: leavers.nothingLeftToPay(p, d.timesheets) ? 'p45_request' : 'leaver_notice', placement_id: p.id }, req)) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+// upload the P45 (or replace it), then the worker's email opens for review. Without a file: prepare the email again
+app.post('/api/bridge/placements/:id/p45', requireDan, async (req, res) => {
+  try {
+    if (isPreview()) return res.status(409).json({ error: 'Preview mode: nothing was saved' });
+    if (!bridgeRunsReady()) return res.status(409).json({ error: 'P45s need the database' });
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (!leavers.canUploadP45(p)) return res.status(409).json({ error: 'The P45 can be added once they have left. Use Joining client payroll or End bridge first.' });
+    const b = req.body || {}, cur = (await bridgeP45sTable.list()).find(x => x.placement_id === p.id);
+    const f = b.file ? bridgeStarter.fileFromDataUrl(b.file) : null;
+    if (b.file && !f) return res.status(400).json({ error: 'Choose the P45 as a PDF, JPG or PNG (up to 6 MB)' });
+    if (!f && !cur) return res.status(400).json({ error: 'Choose the P45 file' });
+    const to = String(b.to || (cur && cur.to) || p.worker_email || '').trim();
+    if (!EMAIL_OK(to)) return res.status(400).json({ error: 'Enter the worker\'s email address', code: 'NO_EMAIL' });
+    const dob = String(b.dob || '').trim(), held = (cur && cur.dob) || bridgeStarterDob(await bridgeStartersTable.list(), p.id);
+    if (dob && (!leavers.isISO(dob) || dob < '1920-01-01' || dob > londonToday())) return res.status(400).json({ error: 'Check the date of birth' });
+    if (!dob && !held) return res.status(400).json({ error: 'We do not hold their date of birth, and they need it to open the P45. Enter it first.', code: 'NO_DOB' });
+    const now = new Date().toISOString();
+    await bridgeP45Lock(async () => {
+      const c = (await bridgeP45sTable.list()).find(x => x.placement_id === p.id) || {};
+      const row = { ...c, id: `${p.id}-p45`, placement_id: p.id, to, dob: dob || held, updated_at: now };
+      // a new file gets a new link, so an old email can never open it
+      if (f) Object.assign(row, { name: `P45 ${p.candidate_name}.${f.ext}`.replace(/[^\w .()-]/g, ''), type: f.type, file: f.buf.toString('base64'), token: crypto.randomBytes(24).toString('hex'), uploaded_by: auditActorOf(req), uploaded_at: now, emailed_at: '', emailed_to: '', expires_at: '', opened_at: '', open_count: '0', fails: '0', locked_until: '' });
+      await bridgeP45sTable.upsert(row);
+    });
+    if (f) auditLog(auditActorOf(req), cur ? 'p45_replaced' : 'p45_added', 'bridge_p45', p.candidate_name, `for ${p.company}`);
+    await closeAutoTasks(key => key === `bridge-p45-${p.id}` ? 'P45 uploaded' : null).catch(() => {});
+    res.json({ ok: true, ...(await bridgeMailQueue({ mail: 'p45', placement_id: p.id }, req)) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.get('/api/bridge/placements/:id/p45', requireDan, async (req, res) => {
+  try {
+    const r = (await bridgeP45Rows()).find(x => x.placement_id === req.params.id);
+    if (!r || !r.file) return res.status(404).json({ error: 'No P45 uploaded' });
+    auditLog(auditActorOf(req), 'viewed', 'bridge_p45', r.name, 'opened in the workspace');
+    res.setHeader('Content-Type', r.type); res.setHeader('Content-Disposition', `inline; filename="${r.name}"`); res.setHeader('Cache-Control', 'no-store'); res.send(Buffer.from(r.file, 'base64'));
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/bridge/placements/:id/archive', requireDan, async (req, res) => {
+  try {
+    if (isPreview()) return res.status(409).json({ error: 'Preview mode: nothing was saved' });
+    const d = await bridgeLoad(), p = d.placements.find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (p.archived_at) return res.json({ ok: true });
+    const left = leavers.outstanding(p, { timesheets: d.timesheets, runs: await bridgeRunsList() });
+    if (left.length) return res.status(409).json({ error: `Not ready to archive: ${left.join('; ')}.` });
+    const r = (await bridgeP45Rows()).find(x => x.placement_id === p.id), reason = String((req.body || {}).reason || '').trim().slice(0, 300);
+    if (!(r && r.emailed_at) && !reason) return res.status(400).json({ error: 'The P45 has not been sent. Write why it is not needed.', code: 'NEEDS_REASON' });
+    await bridgePlacementsTable.upsert({ ...p, archived_at: new Date().toISOString(), archived_by: auditActorOf(req), archive_reason: reason || 'P45 sent, nothing outstanding', restored_at: '' });
+    await bridgeSkipLeaverMail(p.id, ['leaver_notice', 'p45_request'], 'Placement archived');
+    await closeAutoTasks(key => key === `bridge-p45-${p.id}` ? 'placement archived' : null).catch(() => {});
+    auditLog(auditActorOf(req), 'archived', 'bridge_placement', `${p.candidate_name} - ${p.company}`, reason || 'P45 sent, nothing outstanding');
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+app.post('/api/bridge/placements/:id/restore', requireDan, async (req, res) => {
+  try {
+    if (isPreview()) return res.status(409).json({ error: 'Preview mode: nothing was saved' });
+    const p = (await bridgePlacementsTable.list()).find(x => x.id === req.params.id);
+    if (!bridgeNeed(res, p)) return;
+    if (!p.archived_at) return res.status(409).json({ error: 'This placement is not archived' });
+    await bridgePlacementsTable.upsert({ ...p, archived_at: '', archived_by: '', archive_reason: '', restored_at: new Date().toISOString() });
+    auditLog(auditActorOf(req), 'restored', 'bridge_placement', `${p.candidate_name} - ${p.company}`, 'back from the archive');
+    res.json({ ok: true });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// ---- the worker's P45 page (sign/p45/): the link, then their date of birth ----
+const BRIDGE_P45_SAY = { missing: 'This link is not valid. It may have been replaced by a newer one, please check your email.', not_sent: 'This link is not ready yet.', expired: 'This link has expired. Please call us on 01902 945444 and we will send you a new one.', blocked: 'This link has been stopped because the date of birth was wrong too many times. Please call us on 01902 945444.', locked: 'The date of birth was wrong too many times. Please try again in an hour, or call us on 01902 945444.' };
+async function bridgeP45ByToken(req) { const t = String(req.params.token || ''); return /^[a-f0-9]{48}$/.test(t) ? (await bridgeP45Rows()).find(x => x.token === t) || null : null; }
+app.get('/api/bridge-p45/:token', async (req, res) => {
+  try {
+    res.set('Cache-Control', 'no-store'); res.set('X-Robots-Tag', 'noindex, nofollow');
+    const r = await bridgeP45ByToken(req), state = leavers.linkState(r);
+    if (state !== 'ready') return res.status(state === 'missing' || state === 'not_sent' ? 404 : state === 'expired' ? 410 : 429).json({ error: BRIDGE_P45_SAY[state], code: state });
+    res.json({ ok: true, expires_at: r.expires_at }); // nothing personal until the date of birth is right
+  } catch (e) { res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
+});
+app.post('/api/bridge-p45/:token/open', (req, res) => bridgeP45Lock(async () => {
+  try {
+    res.set('Cache-Control', 'no-store');
+    const r = await bridgeP45ByToken(req), state = leavers.linkState(r);
+    if (state !== 'ready') return res.status(state === 'missing' || state === 'not_sent' ? 404 : state === 'expired' ? 410 : 429).json({ error: BRIDGE_P45_SAY[state], code: state });
+    const dob = String((req.body || {}).dob || '');
+    if (!leavers.isISO(dob)) return res.status(400).json({ error: 'Enter your date of birth' }); // not a guess, so it is not counted
+    const now = new Date().toISOString();
+    if (dob !== r.dob) {
+      const next = { ...r, ...leavers.afterWrongDob(r), updated_at: now };
+      await bridgeP45sTable.upsert(next);
+      const s2 = leavers.linkState(next);
+      if (s2 !== 'ready') { auditLog('P45 link', s2, 'bridge_p45', r.name, `${next.fails} wrong dates of birth`); return res.status(429).json({ error: BRIDGE_P45_SAY[s2], code: s2 }); }
+      return res.status(403).json({ error: 'That does not match the date of birth we hold. Please check it and try again.', code: 'wrong' });
+    }
+    await bridgeP45sTable.upsert({ ...r, opened_at: r.opened_at || now, open_count: String((parseInt(r.open_count, 10) || 0) + 1), fails: '0', locked_until: '', updated_at: now });
+    auditLog('P45 link', 'opened', 'bridge_p45', r.name, 'opened by the worker');
+    res.json({ ok: true, name: r.name, type: r.type, file: r.file });
+  } catch (e) { console.error('POST bridge-p45 error:', e.message); res.status(500).json({ error: 'Something went wrong. Please try again.' }); }
+}));
 
 // ---- confirmations: the sweep (every 10 minutes and in the daily job) ----
 async function bridgeSweepConfirmations(now = new Date()) {
@@ -29792,7 +30101,7 @@ async function bridgeBannerList() {
     const ws = bridge.addDaysISO(bridgePay.weekPaidIn(today), -7 * i);
     if (ws < starts[0]) continue;
     const prior = runs.find(r => r.id === bridgePay.runIdFor(ws));
-    const has = prior ? (prior.timesheet_ids || '').split(/\s+/).filter(Boolean).length : d.timesheets.filter(t => t.week_start <= ws && t.status !== 'draft' && !t.payroll_month && !t.pay_run).length;
+    const has = prior ? (prior.timesheet_ids || '').split(/\s+/).filter(Boolean).length : d.timesheets.filter(t => t.week_start <= ws && t.status !== 'draft' && !t.payroll_month && !t.pay_run).length + d.placements.filter(p => bridge.payFrequency(p) === 'weekly' && parseFloat(p.holiday_payout_pay) > 0 && !p.holiday_payout_run && !p.holiday_payout_month && p.holiday_payout_date <= bridgePay.payDateFor(ws, bank)).length; // build 100: a holiday payout on its own still has to be paid
     weeks.push({ weekStart: ws, workers: has, payDate: bridgePay.payDateFor(ws, bank) });
   }
   return bridgePay.bridgeBanner({ today, runs, weeks });
@@ -29809,6 +30118,7 @@ async function bridgeWeeklyStep({ daily = false } = {}) {
       const d = await bridgeLoad();
       const confs = await bridgeConfTable.list();
       const mt = bridgePay.mondayTasks({ today: londonToday(), placements: d.placements, timesheets: d.timesheets, confs });
+      out.leavers = await bridgeLeaverStep().catch(e => ({ error: e.message })); // build 100
       out.week10 = await bridgeWeek10Step().catch(e => ({ error: e.message })); // build 81
       out.monday = await addAutoTasks(mt.map(t => ({ ...t, user: 'dan', priority: 'High', dueDate: todayISO() }))).catch(() => 0);
       const banners = await bridgeBannerList().catch(() => []);
@@ -29916,7 +30226,7 @@ app.post('/api/bridge/payroll/:week/email', requireDan, async (req, res) => {
 app.get('/api/bridge/payroll/:week/payfile', requireDan, async (req, res) => {
   try {
     const { run, ts } = await bridgeRunBuild(req.params.week);
-    const rows = run.workers.flatMap(w => w.weeks.map(x => ({ ...(ts.find(t => t.id === x.id) || {}), candidate_name: w.name, company: w.company, pay_rate: w.pay_rate })));
+    const rows = bridge.runPayRows(run, ts);
     res.setHeader('Content-Type', 'text/csv; charset=utf-8');
     res.setHeader('Content-Disposition', `attachment; filename=perm-bridge-pay-file-${run.weekStart}.csv`);
     res.send(bridge.payFileCsv(rows));
@@ -29931,7 +30241,7 @@ app.post('/api/bridge/payroll/:week/paid', requireDan, async (req, res) => {
     await bridgeRunSave(run, { status: 'paid', paid_at: date, paid_by: auditActorOf(req) });
     await closeAutoTasks(key => key.startsWith(`bridge-payroll-paid-${run.weekStart}`) || key.startsWith(`bridge-payroll-email-${run.weekStart}`) ? 'weekly payroll marked paid' : null).catch(() => {});
     auditLog(auditActorOf(req), 'payroll_paid', 'bridge_payroll', run.id, `paid ${date}, gross ${bridge.money(run.totals.gross)}`);
-    res.json({ ok: true });
+    res.json({ ok: true, archived: await bridgeArchiveSweep(auditActorOf(req)).catch(() => []) }); // build 100: a leaver whose P45 has gone can now be archived
   } catch (e) { res.status(e.status || 500).json({ error: e.message }); }
 });
 // add a payslip (PDF or photo) for a worker in a run, then the email to the worker waits in Emails to review

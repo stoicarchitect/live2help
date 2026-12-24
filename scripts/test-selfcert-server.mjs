@@ -199,7 +199,7 @@ try {
   ok(r.status === 409 && /fit note/.test(r.text), 'over 7 days refused ' + r.text);
   // the table is kept out of the readable Sheet backup
   ok(/NOT_IN_READABLE_BACKUP = new Set\(\['Bridge Self Certs'/.test((await import('fs')).readFileSync('server.js', 'utf8')), 'not in the readable backup');
-  ok(/build 95/.test(J(await pub('GET', '/api/version')).build), 'server build 95');
+  ok(/build (9[5-9]|\d{3})/.test(J(await pub('GET', '/api/version')).build), 'server build 95 or later');
 
   if (/SyntaxError|ReferenceError|TypeError/.test(log)) { console.log(log.split('\n').filter(l => /Error/.test(l)).slice(0, 10).join('\n')); process.exitCode = 1; }
   console.log(`test-selfcert-server: ${n} checks passed`);

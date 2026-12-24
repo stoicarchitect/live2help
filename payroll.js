@@ -6,6 +6,7 @@
    Dates are plain YYYY-MM-DD strings in London time. Tests: node scripts/test-payroll.mjs */
 
 import { pensionActive, pensionStatusOf, niExemptOf, employerNiMonth, autoEnrolDue } from './employee-pay.js'; // build 70
+import { finalPayLines } from './leavers.js'; // build 100
 
 const DAY = 86400000;
 const round2 = n => Math.round((Number(n) || 0) * 100) / 100;
@@ -150,7 +151,7 @@ export function bridgeWeekMonth(weekStart) {
 export function bridgePayroll(rows, month, payouts = []) {
   const mine = (rows || []).filter(r => r && r.status !== 'draft' && bridgeWeekMonth(r.week_start) === month && (!r.payroll_month || r.payroll_month === month));
   const by = new Map();
-  const get = (key, r) => { if (!by.has(key)) by.set(key, { name: r.candidate_name || r.name || '', company: r.company || '', role: r.role || '', weeks: [], payout: null }); return by.get(key); };
+  const get = (key, r) => { if (!by.has(key)) by.set(key, { placement_id: r.placement_id || r.id || '', name: r.candidate_name || r.name || '', company: r.company || '', role: r.role || '', weeks: [], payout: null }); return by.get(key); };
   mine.forEach(r => {
     // accrued holiday: holiday pay is only paid for hours taken. Weeks made before accrued holiday existed keep the rolled up pay they were made with.
     const accrued = r.hol_mode === 'accrued';
@@ -309,12 +310,14 @@ export function payrollEmail(pack, signer) {
   if (pack.bridge && pack.bridge.workers.length) {
     lines.push('Temporary workers (Perm Bridge, paid weekly through Live 2 Help payroll, invoiced on to the client):');
     pack.bridge.workers.forEach(w => {
-      lines.push(`${w.name}${w.role ? ' (' + w.role + ')' : ''}, placed with ${w.company}`);
+      const fin = finalPayLines(w); // build 100: someone's last pay
+      lines.push(`${w.name}${w.role ? ' (' + w.role + ')' : ''}, placed with ${w.company}`, ...fin.head);
       w.weeks.forEach(x => lines.push(`- Week commencing ${ukDate(x.weekStart)}: ${x.std} standard hours${x.ot ? ' and ' + x.ot + ' overtime hours' : ''}, basic ${gbp(x.basic)}${x.overtime ? ', overtime ' + gbp(x.overtime) : ''}${x.mode === 'accrued' ? (x.holidayHours ? ', holiday taken ' + x.holidayHours + ' hours paid ' + gbp(x.holiday) : '') : ', holiday pay (rolled up) ' + gbp(x.holiday)}${x.ssp ? ', Statutory Sick Pay ' + gbp(x.ssp) + ' for ' + x.sspDays + ' day' + (x.sspDays === 1 ? '' : 's') + ' off sick' : ''}, gross pay ${gbp(x.gross)}`));
       if (w.payout) lines.push(`- Holiday payout on leaving (${w.payout.hours} untaken accrued hours, paid on ${ukDate(w.payout.date)}): ${gbp(w.payout.pay)}`);
       lines.push(`- Total gross pay: ${gbp(w.gross)}${w.holiday ? ' (includes ' + gbp(w.holiday) + ' holiday pay)' : ''}`);
       lines.push(`- Employer National Insurance: ${gbp(w.employerNi)}`);
       if (w.pension) lines.push(`- Employer pension: ${gbp(w.pension)}`);
+      if (fin.foot.length) lines.push('', ...fin.foot);
       lines.push('');
     });
   }

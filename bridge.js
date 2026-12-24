@@ -2,6 +2,8 @@
 // A bridge placement is a person Live 2 Help employs and pays weekly, invoices to the client weekly,
 // and who then moves to the client's payroll as a permanent employee (temp to perm).
 
+import { expectsHours, closeState, isEnding } from './leavers.js'; // build 100
+
 export const DEFAULTS = {
   holiday_pct: 12.07,          // rolled up holiday pay, % of gross
   employer_ni_rate: 0.15,      // 2026/27
@@ -245,7 +247,7 @@ export function summarise({ placements, timesheets, invoices, today, st = DEFAUL
   const thisMonth = today.slice(0, 7);
   const monthMargin = round2(timesheets.filter(t => t.status !== 'draft' && String(t.week_start).slice(0, 7) === thisMonth).reduce((a, t) => a + num(t.margin), 0));
   const lastMon = addDaysISO(mondayOf(today), -7);
-  const missing = active.filter(p => worksWeek(p, lastMon) && !timesheets.some(t => t.placement_id === p.id && t.week_start === lastMon));
+  const missing = active.filter(p => expectsHours(p, lastMon) && !timesheets.some(t => t.placement_id === p.id && t.week_start === lastMon));
   const clocks = placements.filter(p => p.guarantee_start && p.status !== 'ended').map(p => {
     const end = guaranteeEndFor(p, st);
     return { id: p.id, candidate_name: p.candidate_name, company: p.company, guarantee_start: p.guarantee_start, guarantee_end: end, days_left: end ? daysBetween(today, end) : null };
@@ -384,9 +386,9 @@ export function bridgeAlerts({ placements, timesheets, today }) {
   (placements || []).filter(p => p.status === 'active').forEach(p => {
     const who = `${p.candidate_name} at ${p.company}`, w = weekCount(p, placements, today), type = typeOf(p);
     if (!type) out.push({ id: `pb-type:${p.id}`, sig: 'type', level: 'med', kind: 'type', placement_id: p.id, title: `Choose Trial or Cover for ${p.candidate_name}`, detail: `${p.company}. Perm Bridge, Placements, Edit rate and terms.` });
-    if (p.join_status === 'joined') {
-      const c = joinClose(p, timesheets);
-      if (!c.ready) out.push({ id: `pb-close:${p.id}`, sig: c.why.slice(0, 50), level: 'med', kind: 'close', placement_id: p.id, title: `Finish the last week for ${p.candidate_name}`, detail: `Joined ${p.company}'s payroll on ${ukDay(p.join_date)}. Still to do: ${c.why}.` });
+    if (p.join_status === 'joined' || isEnding(p)) { // build 100: ending an assignment early waits for the last hours too
+      const c = closeState(p, timesheets);
+      if (!c.ready && (p.join_status === 'joined' || today >= p.leave_date)) out.push({ id: `pb-close:${p.id}`, sig: c.why.slice(0, 50), level: 'med', kind: 'close', placement_id: p.id, title: `Finish the last week for ${p.candidate_name}`, detail: `${p.join_status === 'joined' ? `Joined ${p.company}'s payroll on ${ukDay(p.join_date)}` : `Leaving on ${ukDay(p.leave_date)}`}. Still to do: ${c.why}.` });
       return;
     }
     if (!w || w.week < 1) return;
@@ -424,9 +426,18 @@ export function bridgeFor(c, placements, st = DEFAULTS) {
 }
 
 // CSV for the accountant: one row per approved week
+// build 100: the rows of a weekly run for the pay file. A holiday payout has a line of its own, and a leaver's final pay is marked
+export function runPayRows(run, timesheets) {
+  return (run.workers || []).flatMap(w => {
+    const who = { candidate_name: w.name, company: w.company, pay_rate: w.pay_rate, final_pay: w.final ? 'Yes' : 'No', leave_date: w.final ? w.final.leave_date : '' };
+    const rows = w.weeks.map(x => ({ ...((timesheets || []).find(t => t.id === x.id) || {}), ...who }));
+    if (w.payout) rows.push({ ...who, week_start: 'Holiday owed on leaving', std_hours: 0, ot_hours: 0, basic: 0, overtime: 0, gross: 0, hol_mode: 'accrued', hol_hours: 0, holiday_paid: 0, pension: 0, payout_hours: w.payout.hours, payout_pay: w.payout.pay });
+    return rows;
+  });
+}
 export function payFileCsv(rows) {
-  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer pension', 'Sick days', 'SSP days paid', 'Statutory Sick Pay']; // build 79.1: no employer NI column (Employment Allowance covers it) and no internal cost column
+  const head = ['Worker', 'Client', 'Week commencing', 'Standard hours', 'Overtime hours', 'Pay rate', 'Basic pay', 'Overtime pay', 'Gross pay', 'Holiday hours taken', 'Holiday pay paid this week', 'Employer pension', 'Sick days', 'SSP days paid', 'Statutory Sick Pay', 'Holiday owed on leaving (hours)', 'Holiday owed on leaving (pay)', 'Final pay', 'Leaving date']; // build 100: the last four // build 79.1: no employer NI column (Employment Allowance covers it) and no internal cost column
   const q = v => { const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s; };
-  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.pension, String(r.sick_dates || '').split(',').filter(Boolean).join(' '), r.ssp_days || 0, r.ssp_pay || 0])] // build 92: SSP columns
+  return [head, ...rows.map(r => [r.candidate_name, r.company, r.week_start, r.std_hours, r.ot_hours, r.pay_rate, r.basic, r.overtime, r.gross, r.hol_mode === 'accrued' ? (r.hol_hours || 0) : '', r.hol_mode === 'accrued' ? (r.holiday_paid || 0) : r.holiday, r.pension, String(r.sick_dates || '').split(',').filter(Boolean).join(' '), r.ssp_days || 0, r.ssp_pay || 0, r.payout_hours || 0, r.payout_pay || 0, r.final_pay || 'No', r.leave_date || ''])] // build 92: SSP columns
     .map(r => r.map(q).join(',')).join('\r\n') + '\r\n';
 }

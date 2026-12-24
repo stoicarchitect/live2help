@@ -170,6 +170,8 @@ try {
   ok(tess.status === 'active' && tess.closing && !tess.closing.ready && tess.guarantee.state === 'pending', 'open until the last week is in ' + JSON.stringify([tess.closing, tess.guarantee]));
   const lastW = bridge.mondayOf(bridge.addDaysISO(today, -1));
   const tl = await week(tess, lastW, 24);
+  // build 100: weeks never entered have to be marked as no hours before it closes
+  for (let i = 0, t; i < 20 && (t = await get(tess.id)).status === 'active'; i++) ok((await call('POST', '/api/bridge/placements/' + tess.id + '/no-final-week', { week: t.closing.missing[0] })).status === 200, 'week marked as no hours');
   tess = await get(tess.id);
   ok(tess.status === 'transferred' && parseFloat(tess.holiday_payout_pay) > 0, 'closed after the last week, holiday paid out ' + JSON.stringify([tess.status, tess.holiday_payout_pay]));
   const pls = J(await call('GET', '/api/placements')).data.find(x => x.name === 'Tess Trial');
@@ -219,6 +221,7 @@ try {
   await sql("update st_bridge_placements set join_status = 'raising', perm_invoice = '', perm_start_date = '' where id = $1", [cora.id]);
   await daily(); await settle();
   ok((await get(cora.id)).perm_invoice === cInv.number && (await invoices()).length === nBefore + 1, 'a restart part way never raises a second invoice');
+  for (let i = 0, t; i < 30 && (t = await get(cora.id)).closing && t.closing.missing.length > 1; i++) await call('POST', '/api/bridge/placements/' + cora.id + '/no-final-week', { week: t.closing.missing[0] }); // build 100: every week is settled first
   ok(J(await call('POST', '/api/bridge/placements/' + cora.id + '/no-final-week', {})).closed === true, 'no hours in the last week: closes');
   // credited, then raised again on a corrected salary
   ok((await call('POST', '/api/bridge/placements/' + cora.id + '/fee-invoice', {})).status === 409, 'cannot raise again while the first is live');
