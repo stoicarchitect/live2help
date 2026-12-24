@@ -521,6 +521,9 @@ export function computeOwnerKpi(input) {
   vat.note = 'Steering estimate from invoices raised, client payments in the bank with no invoice in the workspace, income added by hand and Talent Suite sales in the last 12 months. Confirm with the accountant before acting.';
   // build 84: this year at a glance (top of Finance): turnover, personal transfers in, spending
   const yearSummary = yearAtAGlance({ input, vin, yS, tomorrow, invoicedYtd: invoiced(yS, tomorrow) });
+  // build 101: turnover year to date for the Overview, the same sum as This year at a glance. Money outside the workspace invoices has already been received, so it is all in paidIn.
+  const tp = yearSummary.turnoverParts;
+  money.turnoverYtd = { total: yearSummary.turnover, parts: tp, paidIn: round2(paidIn(yS, tomorrow) + tp.bankNoInvoice + tp.manual + tp.talentSuite), bankConnected: yearSummary.bankConnected };
   // rolling total month by month, so the direction of travel is visible
   vat.monthly = [];
   for (let i = 11; i >= 0; i--) {

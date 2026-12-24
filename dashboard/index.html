@@ -19106,7 +19106,7 @@ async function secSave(){
 
 <script>
 /* Shows which versions are live, so it is easy to tell whether an update has been deployed */
-var PAGE_BUILD = '21 Dec 2026 - build 99 (Perm Bridge: Change address in the review pop-up, Invoice to keeps an address that is not a client contact as Another address; includes build 98.1: client groups in the client and CRM lists: Cintergroup parent row with website and head office, + to open its companies, Cintergroup head office listed first; includes build 98)';
+var PAGE_BUILD = '24 Dec 2026 - build 101 (KPI Overview: turnover year to date includes bank payments with no workspace invoice; includes build 99)';
 function buildTagApply(){
   const chip = document.getElementById('userChip');
   if(!chip) return;
@@ -25997,6 +25997,15 @@ async function g76Kpi(){
   }catch(e){ host.innerHTML = ''; }
 }
 
+/* build 101: turnover year to date on the Overview, the same figure as This year at a glance on Finance */
+function k101TurnoverTile(m){
+  var n = m.invoiceCountYtd, t = m.turnoverYtd, inv = n + ' workspace invoice' + (n === 1 ? '' : 's');
+  if(!t) return k62Tile('Invoiced year to date', k62Money(m.invoiced.ytd.now), {sub: 'Paid in: ' + k62Money(m.paid.ytd.now) + '. From ' + inv});
+  var p = t.parts;
+  return k62Tile('Turnover year to date', k62Money(t.total), {sub: 'Paid in: ' + k62Money(t.paidIn) + '. Made up of ' + inv + ' ' + k62Money(p.invoices) +
+    (p.bankNoInvoice ? ', bank payments with no workspace invoice ' + k62Money(p.bankNoInvoice) : '') + (p.manual ? ', added by hand ' + k62Money(p.manual) : '') + (p.talentSuite ? ', Talent Suite ' + k62Money(p.talentSuite) : '') +
+    (t.bankConnected ? '' : '. Bank feed not connected, so bank payments are not counted')});
+}
 function k62Render(k){
   var host = document.getElementById('k62Owner');
   var m = k.money, p = k.pipeline, c = k.clients, co = k.cost, s = k.staff, v = k.vat, vs = k.comparedWith;
@@ -26012,7 +26021,7 @@ function k62Render(k){
   h += '<div class="k62-h">Money <small>invoiced against paid</small></div><div class="tile-grid">' +
     k62Tile('Invoiced this month', k62Money(m.invoiced.month.now), {arrow: k62Arrow(m.invoiced.month, true, vs), sub: 'Paid in: ' + k62Money(m.paid.month.now) + k62Arrow(m.paid.month, true, vs), cls: 'gold'}) +
     k62Tile('Invoiced this quarter', k62Money(m.invoiced.quarter.now), {arrow: k62Arrow(m.invoiced.quarter, true, 'Last quarter'), sub: 'Paid in: ' + k62Money(m.paid.quarter.now) + k62Arrow(m.paid.quarter, true, 'Last quarter')}) +
-    k62Tile('Invoiced year to date', k62Money(m.invoiced.ytd.now), {arrow: k62Arrow(m.invoiced.ytd, true, 'Same point last year'), sub: 'Paid in: ' + k62Money(m.paid.ytd.now) + ' from ' + m.invoiceCountYtd + ' invoice' + (m.invoiceCountYtd === 1 ? '' : 's')}) +
+    k101TurnoverTile(m) +
     k62Tile('Owed by clients', k62Money(m.outstanding.now), {arrow: k62Arrow(m.outstanding, true, 'Start of the month'), sub: 'Debtor days: ' + (m.debtorDays == null ? '-' : m.debtorDays) + '. Clients take ' + (m.avgDaysToPay == null ? '-' : m.avgDaysToPay) + ' days to pay on average'}) +
     k62Tile('Overdue', k62Money(m.overdue.now), {arrow: k62Arrow(m.overdue, true, 'Start of the month'), cls: m.overdue.now > 0 ? 'warn' : '', sub: m.overdueInvoices.length + ' invoice' + (m.overdueInvoices.length === 1 ? '' : 's') + ' past the due date'}) +
     k62Tile('Average fee', k62Money(m.avgFee), {sub: 'Revenue per client: ' + k62Money(m.revenuePerClient)}) +

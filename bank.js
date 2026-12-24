@@ -307,9 +307,22 @@ export function monthlyFlows(rows, months, todayISO) {
   rows.filter(r => counts(r) && r.kind !== 'transfer').forEach(r => { const x = m.get(monthKey(r.date)); if (x) x[r.direction === 'IN' ? 'in' : 'out'] += num(r.amount); });
   return keys.map(k => { const x = m.get(k); return { month: k, in: round2(x.in), out: round2(x.out) }; });
 }
+// build 101: the bank can hold one payer under a short and a long name ("Venesta" and "VENESTA WASHROOM S"). The long one joins the short one
+// when it starts with the same whole words. If the short name could belong to more than one longer name, nothing is joined.
+function mergeShortNames(by) {
+  [...by.keys()].sort((a, b) => a.length - b.length).forEach(k => {
+    if (!by.has(k) || k.length < 5) return;
+    const longer = [...by.keys()].filter(x => x.startsWith(k + ' '));
+    if (longer.length !== 1) return;
+    const g = by.get(k), l = by.get(longer[0]);
+    g.total += l.total; g.count += l.count;
+    by.delete(longer[0]);
+  });
+}
 export function topCounterparties(rows, direction, fromISO, limit = 5) {
   const by = new Map();
   rows.filter(r => counts(r) && r.kind !== 'transfer' && r.direction === direction && r.date >= fromISO).forEach(r => { const k = normCounterparty(r.counterparty); const g = by.get(k) || { name: r.counterparty, total: 0, count: 0 }; g.total += num(r.amount); g.count++; by.set(k, g); });
+  if (direction === 'IN') mergeShortNames(by);
   return [...by.values()].map(g => ({ ...g, total: round2(g.total) })).sort((a, b) => b.total - a.total).slice(0, limit);
 }
 

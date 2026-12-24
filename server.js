@@ -19331,7 +19331,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '24 Dec 2026 - build 100 (Perm Bridge leavers: leaver notice to the accountant, FINAL PAY - LEAVER in the payroll email and pay file, holiday owed always includes the last week, P45 upload with a private link for the worker, archive; self-certification link works without signing in; includes build 99)';
+const SERVER_BUILD = '24 Dec 2026 - build 101 (KPI Overview: turnover year to date with bank payments that have no invoice, Top payers joins short and long names of one payer; includes build 100)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
