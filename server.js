@@ -257,6 +257,17 @@ app.use(cors({
 // keep the exact bytes for the Stripe webhook so its signature can be checked
 app.use(express.json({ limit: '15mb', verify: (req, res, buf) => { if (req.originalUrl.startsWith('/api/stripe/webhook')) req.rawBody = buf; } }));
 
+/* Build 102: Venesta Ltd became the client Cintergroup (build 98). A dashboard tab opened before the change can still send the old
+   name when it saves a candidate, interview and so on, so it is corrected on the way in. Clients, invoices and bank records are not touched. */
+const RETIRED_CLIENT_PATHS = /^\/api\/(candidates|interviews|interview-pack-drafts|submission-drafts|client-feedback|candidate-details|offer-details|compliance|comms|role-notes|roles)(\/|$)/;
+function isRetiredClient(c) { return /^\s*venesta(\s+(ltd|limited)\.?)?\s*$/i.test(String(c == null ? '' : c)); }
+app.use((req, res, next) => {
+  if (['POST', 'PUT', 'PATCH'].includes(req.method) && RETIRED_CLIENT_PATHS.test(req.path) && req.body && typeof req.body === 'object') {
+    for (const o of [req.body, req.body.candidate, req.body.to]) if (o && typeof o === 'object' && isRetiredClient(o.company)) o.company = 'Cintergroup';
+  }
+  next();
+});
+
 /* ======================================================================
    Build 48.0: storage switch (Google Sheets or Postgres)
 
@@ -11695,6 +11706,110 @@ async function cinterHeadOffice() {
 }
 setTimeout(cinterHeadOffice, 75000);
 
+/* Build 102: the rest of the pipeline follows Venesta Ltd to Cintergroup (26 Dec 2026, approved by Daniel Brown). Build 98 renamed the
+   roles, but not the Company column on the Applications tabs or the Candidate Pool, so the board still showed the old Venesta roles, and
+   anything saved from those cards carried the old name. Offer, compliance and placement records are keyed by company + name + role, so
+   they move to the new key with their candidate. Stages, dates, notes and contacts are never touched, and nothing is emailed to a
+   candidate or client. Every change is written to client_rename_log first (record id and old value only), so it can be reversed.
+   Runs shortly after a start and then hourly, and does nothing when there is nothing under the old name. */
+const RENAME_102_KEY = '__cinter-pipeline-v1';
+let renameRunning = false;
+async function cinterPipeline() {
+  if (renameRunning || isPreview() || !pgLivePool) return;
+  renameRunning = true;
+  try {
+    const marks = await settingsTable.listAll();
+    if (!marks.some(o => o.id === CINTER_HQ_KEY)) return;
+    const firstRun = !marks.some(o => o.id === RENAME_102_KEY);
+    const sheets = getSheetsClient();
+    const counts = {}, warnings = [], roleCounts = {};
+    const bump = (k, n = 1) => { counts[k] = (counts[k] || 0) + n; };
+    const oldPrefix = 'venesta-ltd-', newPrefix = slugifyRole(CINTER_NAME) + '-';
+    await pgLivePool.query('create table if not exists client_rename_log (id bigserial primary key, at timestamptz not null default now(), place text not null, record_id text not null, old_company text not null, new_id text not null default \'\')');
+    const logOld = async (place, recs) => {
+      for (const r of recs) await pgLivePool.query('insert into client_rename_log (place, record_id, old_company, new_id) values ($1,$2,$3,$4)', [place, String(r.id), String(r.company || ''), String(r.newId || '')]);
+    };
+    // 1. Applications tabs: column R
+    const tabs = (await applicationTabTitles(sheets)).filter(n => n.startsWith('Applications -'));
+    for (const tab of tabs) {
+      await rfLock(tab, async () => {
+        const ref = `'${tab.replace(/'/g, "''")}'`;
+        const rows = (await sheets.spreadsheets.values.get({ spreadsheetId: SHEET_ID, range: `${ref}!A2:T` })).data.values || [];
+        const hits = rows.map((r, i) => ({ r, i })).filter(x => x.r && x.r[0] && isRetiredClient(x.r[17]));
+        if (!hits.length) return;
+        await logOld(tab, hits.map(x => ({ id: x.r[0], company: x.r[17] })));
+        await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: SHEET_ID, requestBody: { valueInputOption: 'RAW', data: hits.map(x => ({ range: `${ref}!R${x.i + 2}`, values: [[CINTER_NAME]] })) } });
+        bump('Applications', hits.length); roleCounts[tab.replace('Applications - ', '')] = hits.length;
+      });
+    }
+    // 2. Candidate Pool: column E
+    await withPoolLock(async () => {
+      poolCacheClear();
+      const hits = (await readPoolRows()).map((r, i) => ({ r, i })).filter(x => x.r && x.r[0] && isRetiredClient(x.r[4]));
+      if (!hits.length) return;
+      await logOld(POOL_TAB, hits.map(x => ({ id: x.r[0], company: x.r[4] })));
+      await sheets.spreadsheets.values.batchUpdate({ spreadsheetId: SHEET_ID, requestBody: { valueInputOption: 'RAW', data: hits.map(x => ({ range: `'${POOL_TAB}'!E${x.i + 2}`, values: [[CINTER_NAME]] })) } });
+      bump('Talent pool', hits.length);
+    });
+    // 3. Records that carry the client as a field
+    for (const [nm, t] of [['Roles', rolesTable], ['Role notes', roleNotesTable], ['Interviews', interviewsTable], ['Interview packs', interviewPackDraftsTable], ['Submissions', submissionDraftsTable],
+      ['Client feedback', feedbackTable], ['Candidate details', candidateDetailsTable], ['Client reply links', replyLinksTable], ['Previous employers', candidateEmployersTable],
+      ['Communication log', commsTable], ['Activity', activityTable]]) {
+      const hits = (await t.list()).filter(o => isRetiredClient(o.company));
+      if (!hits.length) continue;
+      await logOld(nm, hits);
+      bump(nm, await t.updateWhere(o => isRetiredClient(o.company), o => { o.company = CINTER_NAME; return o; }));
+    }
+    // 4. Records keyed by the client name: same record under the new key
+    for (const [nm, t, from, to] of [['Offer details', offerDetailsTable, oldPrefix, newPrefix], ['Compliance', complianceTable, oldPrefix, newPrefix], ['Placements', placementsTable, oldPrefix, newPrefix],
+      ['Payment terms', clientTermsTable, 'terms-venesta-ltd', clientTermsKey(CINTER_NAME)]]) {
+      const rows = await t.list(), ids = new Set(rows.map(o => o.id));
+      const hits = rows.filter(o => (nm === 'Payment terms' ? o.id === from : o.id.startsWith(from))).map(o => ({ ...o, newId: to + o.id.slice(from.length) }));
+      const free = hits.filter(o => !ids.has(o.newId));
+      hits.filter(o => ids.has(o.newId)).forEach(o => warnings.push(`${nm}: ${o.id} was left as it is, because ${o.newId} already exists`));
+      if (!free.length) continue;
+      await logOld(nm, free);
+      const map = new Map(free.map(o => [o.id, o.newId]));
+      bump(nm, await t.updateWhere(o => map.has(o.id), o => { o.id = map.get(o.id); if ('company' in o) o.company = CINTER_NAME; return o; }));
+    }
+    // 5. Online offer pages: the links already sent are held by token, so they keep working
+    await offerPortal.ensureSchema(pgLivePool);
+    const pages = (await pgLivePool.query("select id, company from offer_portal where id like 'venesta-ltd-%'")).rows;
+    for (const p of pages) {
+      const newId = newPrefix + p.id.slice(oldPrefix.length);
+      if ((await pgLivePool.query('select 1 from offer_portal where id = $1', [newId])).rows.length) { warnings.push(`Offer page: ${p.id} was left as it is, because ${newId} already exists`); continue; }
+      await logOld('Offer pages', [{ ...p, newId }]);
+      const c = await pgLivePool.connect();
+      try {
+        await c.query('begin');
+        await c.query('update offer_portal set id = $2, company = $3 where id = $1', [p.id, newId, CINTER_NAME]);
+        await c.query('update offer_portal_files set offer_id = $2 where offer_id = $1', [p.id, newId]);
+        await c.query('commit');
+      } catch (e) { await c.query('rollback').catch(() => {}); throw e; } finally { c.release(); }
+      bump('Offer pages');
+    }
+    const total = Object.values(counts).reduce((a, n) => a + n, 0);
+    if (total) { candidatesCache = null; publicRolesCache = { at: 0, list: null }; }
+    if (!total && !firstRun) return;
+    // 6. Check: read it all back
+    const left = (await readApplicationsRows(true)).filter(c => isRetiredClient(c.company)).length;
+    const board = await buildCandidatesGrouped();
+    const oldOnBoard = Object.keys(board).filter(isRetiredClient).length;
+    const now = Object.entries(board[CINTER_NAME] || {}).map(([r, l]) => `- ${r}: ${l.length} (${Object.entries(l.reduce((a, x) => { const k = normStage(x.stage); a[k] = (a[k] || 0) + 1; return a; }, {})).map(([k, n]) => `${n} ${k}`).join(', ')})`);
+    const summary = [...Object.entries(counts).map(([k, n]) => `- ${k}: ${n}`), ...Object.entries(roleCounts).map(([k, n]) => `  - ${k}: ${n}`)].join('\n') || '- nothing was left to move';
+    console.log(`Cintergroup pipeline (build 102): moved ${total}\n${summary}\nLeft under the old name: ${left} application(s), ${oldOnBoard} board group(s)\nCintergroup board now:\n${now.join('\n')}${warnings.length ? '\nWarnings:\n' + warnings.join('\n') : ''}`);
+    if (total) auditLog('system', 'moved', 'client', `Venesta Ltd pipeline to ${CINTER_NAME}`, `build 102: ${Object.entries(counts).map(([k, n]) => `${k} ${n}`).join(', ')}`);
+    if (firstRun) {
+      if (left || oldOnBoard) throw new Error(`${left} application(s) are still under the old name`);
+      await settingsTable.upsert({ id: RENAME_102_KEY, value: rfxNow(), updated_by: 'system' });
+      await mailDan('Done: the Venesta pipeline is now under Cintergroup', `Moved to ${CINTER_NAME}:\n${summary}\n\nStill under Venesta Ltd: ${left}\n\nCintergroup board now:\n${now.join('\n')}\n${warnings.length ? '\nLeft for you to check:\n' + warnings.map(w => '- ' + w).join('\n') + '\n' : ''}\nStages, notes and dates were not changed, and nothing was sent to candidates or clients. Past invoices, sent emails and completed tasks keep the Venesta name.`);
+    }
+  } catch (e) { console.error('Cintergroup pipeline (build 102):', e.message); }
+  finally { renameRunning = false; }
+}
+setTimeout(cinterPipeline, 90000);
+setInterval(cinterPipeline, 3600000).unref();
+
 /* Build 80.1: Venesta Business Coordinator (Sales and Projects), Gravesend office, contact Gary Edkins.
    Added once with the next free reference (R010 was already taken). The log names the reference so
    the form file can be published under it. */
@@ -19331,7 +19446,7 @@ app.post('/api/competitors/adverts/:id/to-role-finder', async (req, res) => {
 });
 
 
-const SERVER_BUILD = '24 Dec 2026 - build 101 (KPI Overview: turnover year to date with bank payments that have no invoice, Top payers joins short and long names of one payer; includes build 100)';
+const SERVER_BUILD = '26 Dec 2026 - build 102 (Cintergroup: the remaining Venesta Ltd applications, talent pool, offer and linked records moved to Cintergroup; old name corrected on save; includes build 101)';
 app.get('/api/version', (req, res) => res.json({ build: SERVER_BUILD }));
 
 // Recent client answers from the one-click reply links, for the pop-up on the dashboard.
